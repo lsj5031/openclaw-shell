@@ -16,7 +16,10 @@
       "width": 760,
       "height": 520
     },
-        "titleBar": { "style": "hidden", "height": 44 },
+    "titleBar": {
+      "style": "hidden",
+      "height": 44
+    },
     "frame": "none",
     "defaultVisible": false,
     "closeOnPress": false
