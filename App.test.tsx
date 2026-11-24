@@ -1,0 +1,124 @@
+// Reducer tests use the shapes recorded from the live gateway (JOURNAL.md).
+import { expect, open, test } from "nsh/test";
+
+import { applyChatEvent, commitMessage, historyMessages, textOf } from "./lib/model/timeline";
+
+const history = {
+  messages: [
+    {
+      role: "user",
+      timestamp: 1000,
+      content: [{ type: "text", text: "hello" }],
+    },
+    {
+      role: "assistant",
+      timestamp: 1100,
+      responseId: "resp-1",
+      content: [
+        { type: "thinking", thinking: "think" },
+        { type: "toolCall", id: "call-1", name: "device.status", arguments: { a: 1 } },
+        { type: "text", text: "working on it" },
+      ],
+    },
+    {
+      role: "toolResult",
+      timestamp: 1200,
+      content: [
+        { type: "toolResult", toolCallId: "call-1", toolName: "device.status", isError: false, content: "ok" },
+      ],
+    },
+    { role: "custom", timestamp: 1300, content: [{ type: "text", text: "marker" }] },
+    { role: "assistant", timestamp: 1400, content: ["a bare string block"] },
+  ],
+};
+
+test("settings scroll on a small window and Close stays reachable", async () => {
+  const app = await open("./tests/ChatFixture.tsx", { platform: "windows", width: 760, height: 360 });
+  await app.press("label:Settings");
+  await app.scroll("id:settings-content", 700);
+  expect(app.texts()).toContain("Start hidden in tray");
+  await app.press("label:Close settings");
+  expect(app.count("id:settings-content")).toBe(0);
+});
+
+test("history becomes one flat timeline", () => {
+  const messages = historyMessages(history, { showThinking: false });
+  expect(messages.length).toBe(3);
+  expect(messages[0].role).toBe("user");
+  expect(textOf(messages[0])).toBe("hello");
+  expect(messages[1].blocks.length).toBe(2);
+  expect(messages[1].blocks[0].kind).toBe("tool");
+  expect((messages[1].blocks[0] as any).status).toBe("ok");
+  expect((messages[1].blocks[0] as any).result).toBe("ok");
+  expect(textOf(messages[1])).toBe("working on it");
+  expect(textOf(messages[2])).toBe("a bare string block");
+});
+
+test("thinking is opt-in", () => {
+  const messages = historyMessages(history, { showThinking: true });
+  expect(messages[1].blocks[0].kind).toBe("thinking");
+});
+
+test("a streamed delta updates one assistant row, a final closes it", () => {
+  let list = historyMessages({ messages: [] }, { showThinking: false });
+  list = applyChatEvent(list, { runId: "run-1", delta: { text: "Hel" } }, { showThinking: false });
+  list = applyChatEvent(list, { runId: "run-1", delta: { text: "lo" } }, { showThinking: false });
+  expect(list.length).toBe(1);
+  expect(textOf(list[0])).toBe("Hello");
+  expect(list[0].streaming).toBe(true);
+  list = applyChatEvent(list, { runId: "run-1", delta: { text: "!" }, final: true }, { showThinking: false });
+  expect(list.length).toBe(1);
+  expect(textOf(list[0])).toBe("Hello!");
+  expect(list[0].streaming).toBe(false);
+});
+
+test("a full live message is upserted once", () => {
+  let list = historyMessages({ messages: [] }, { showThinking: false });
+  const message = { role: "assistant", timestamp: 2000, content: [{ type: "text", text: "done" }] };
+  list = applyChatEvent(list, { message }, { showThinking: false });
+  list = applyChatEvent(list, { message }, { showThinking: false });
+  expect(list.length).toBe(1);
+  list = applyChatEvent(list, { ...message, __openclaw: { id: "m1" } }, { showThinking: false });
+  list = applyChatEvent(list, { ...message, __openclaw: { id: "m1" } }, { showThinking: false });
+  expect(list.length).toBe(1);
+});
+
+test("snapshots, replacement, append, final and commit produce one completed row", () => {
+  const opts = { showThinking: false };
+  const run = { runId: "run", state: "delta" };
+  let list = applyChatEvent([], { ...run, seq: 1, message: { role: "assistant", content: "Hi" }, deltaText: "Hi" }, opts);
+  expect(textOf(list[0])).toBe("Hi");
+  list = applyChatEvent(list, { ...run, seq: 2, replace: true, deltaText: "Hello" }, opts);
+  list = applyChatEvent(list, { ...run, seq: 3, deltaText: " there" }, opts);
+  list = applyChatEvent(list, { ...run, seq: 3, deltaText: " there" }, opts);
+  expect(textOf(list[0])).toBe("Hello there");
+  list = applyChatEvent(list, { ...run, seq: 4, state: "final", message: { role: "assistant", content: "Hello there!" } }, opts);
+  list = commitMessage(list, { messageId: "committed", message: { role: "assistant", content: "Hello there!" } }, opts);
+  list = applyChatEvent(list, { ...run, seq: 2, deltaText: "late" }, opts);
+  expect(list.length).toBe(1);
+  expect(list[0].id).toBe("committed");
+  expect(textOf(list[0])).toBe("Hello there!");
+  expect(!!list[0].streaming).toBe(false);
+});
+
+test("textless terminal frames settle only their run", () => {
+  const opts = { showThinking: false };
+  for (const state of ["aborted", "error", "final"]) {
+    let list = applyChatEvent([], { runId: "a", state: "delta", deltaText: "One" }, opts);
+    list = applyChatEvent(list, { runId: "b", state: "delta", deltaText: "Two" }, opts);
+    list = applyChatEvent(list, { runId: "a", state, errorMessage: "failed" }, opts);
+    expect(list.length).toBe(2);
+    expect(list[0].streaming).toBe(false);
+    expect(list[1].streaming).toBe(true);
+  }
+});
+
+test("uncorrelated tool calls stay unknown and correlated live failures update their call", () => {
+  const opts = { showThinking: false };
+  const messages = [{ role: "assistant", content: [{ type: "toolCall", id: "call", name: "read" }] }];
+  const history = historyMessages({ messages }, { ...opts, historical: true });
+  expect((history[0].blocks[0] as any).status).toBe("unknown");
+  const live = commitMessage(history, { message: { role: "toolResult", toolCallId: "call", isError: true, content: "failure" } }, opts);
+  expect((live[0].blocks[0] as any).status).toBe("error");
+  expect((live[0].blocks[0] as any).result).toBe("failure");
+});
