@@ -1,0 +1,48 @@
+{
+  "name": "OpenClaw Shell",
+  "id": "dev.openclaw.shell",
+  "version": "0.1.0",
+  "build": 1,
+  "rust": ".",
+  "theme": "./theme.json",
+  "singleInstance": true,
+  "window": {
+    "title": "OpenClaw Shell",
+    "defaultSize": {
+      "width": 1040,
+      "height": 720
+    },
+    "minSize": {
+      "width": 760,
+      "height": 520
+    },
+        "titleBar": { "style": "hidden", "height": 44 },
+    "frame": "none",
+    "defaultVisible": false,
+    "closeOnPress": false
+  },
+  "capabilities": {
+    "network": {
+      "hosts": [
+        "192.168.1.164"
+      ]
+    },
+    "notifications": true,
+    "statusBar": true,
+    "windows": {
+      "kinds": [
+        "normal",
+        "dialog",
+        "panel",
+        "popup"
+      ],
+      "max": 3
+    },
+    "application": true
+  },
+  "resolve": {
+    "alias": {
+      "@": "./"
+    }
+  }
+}

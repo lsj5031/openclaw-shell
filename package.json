@@ -1,0 +1,10 @@
+{
+  "name": "openclaw-shell",
+  "private": true,
+  "scripts": {
+    "test": "node --experimental-transform-types --test \"lib/gateway/*.test.mjs\" \"tools/*.test.mjs\" \"tests/*.test.mjs\""
+  },
+  "dependencies": {
+    "lucide": "^1.79.0"
+  }
+}
