@@ -5,6 +5,11 @@ const releases = new Set(["2026.10.8", "2026.11.8"]);
 const requestLimit = 8 * 1024 * 1024;
 const imageLimit = 2 * 1024 * 1024;
 const pngSignature = "89504e470d0a1a0a";
+const crcTable = Array.from({ length: 256 }, (_, index) => {
+  let crc = index;
+  for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  return crc;
+});
 
 export type ChatAttachment = { fileName: string; mimeType: string; content: string };
 export type SendParams = Readonly<{
@@ -48,13 +53,31 @@ function isPng(bytes: Buffer): boolean {
     const size = view.getUint32(offset);
     const type = bytes.toString("ascii", offset + 4, offset + 8);
     const end = offset + size + 12;
-    if (end > bytes.length || (offset === 8 && (type !== "IHDR" || size !== 13 ||
-      !view.getUint32(16) || !view.getUint32(20)))) return false;
+    if (end > bytes.length) return false;
+    if (offset === 8) {
+      if (type !== "IHDR" || size !== 13) return false;
+      const width = view.getUint32(16);
+      const height = view.getUint32(20);
+      if (!width || !height || width > 4096 || height > 4096) return false;
+    }
+    let crc = 0xffffffff;
+    for (let index = offset + 4; index < end - 4; index++) {
+      crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[index]!) & 0xff]!;
+    }
+    if ((~crc >>> 0) !== view.getUint32(end - 4)) return false;
     if (type === "IDAT" && size > 0) hasData = true;
     if (type === "IEND") return hasData && size === 0 && end === bytes.length;
     offset = end;
   }
   return false;
+}
+
+export function decodeChatPng(content: string): Buffer | null {
+  if (content.length > Math.ceil(imageLimit / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) return null;
+  const bytes = Buffer.from(content, "base64");
+  const canonical = bytes.toString("base64");
+  return bytes.length <= imageLimit && canonical.replace(/=+$/, "") === content.replace(/=+$/, "") && isPng(bytes)
+    ? bytes : null;
 }
 
 export function prepareSend(
@@ -65,16 +88,12 @@ export function prepareSend(
   if (images.length && !capabilities.images) throw Error("Image delivery is unavailable on this gateway. Remove the image to send text.");
   if (images.length > 4) throw Error("Attach up to four PNG images.");
   const attachments = images.map(({ fileName, mimeType, content }) => {
-    if (mimeType !== "image/png" || !/^[^/\\\x00-\x1f]{1,240}\.png$/i.test(fileName) ||
-        content.length > Math.ceil(imageLimit / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) {
+    if (mimeType !== "image/png" || !/^[^/\\\x00-\x1f]{1,240}\.png$/i.test(fileName)) {
       throw Error("Choose a PNG image of up to 2 MiB.");
     }
-    const bytes = Buffer.from(content, "base64");
-    const canonical = bytes.toString("base64");
-    if (bytes.length > imageLimit || canonical.replace(/=+$/, "") !== content.replace(/=+$/, "") || !isPng(bytes)) {
-      throw Error("Choose a valid PNG image of up to 2 MiB.");
-    }
-    return Object.freeze({ type: "image" as const, fileName, mimeType, content: canonical });
+    const bytes = decodeChatPng(content);
+    if (!bytes) throw Error("Choose a valid PNG image of up to 2 MiB and 4096 pixels per side.");
+    return Object.freeze({ type: "image" as const, fileName, mimeType, content: bytes.toString("base64") });
   });
   const params = Object.freeze({
     sessionKey, idempotencyKey, message: text.trim(),

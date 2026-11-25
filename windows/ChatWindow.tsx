@@ -4,6 +4,7 @@
 import {
   Clipboard,
   Easing,
+  Image,
   Picker,
   Scroll,
   Text,
@@ -17,6 +18,7 @@ import {
   reduceMotion,
   signal,
 } from "nsh";
+import { decodeChatPng } from "../lib/gateway/chat-protocol";
 import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
 import type { ViewStyle } from "nsh";
 import { Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Server, Settings as SettingsIcon, Trash2, User, X } from "lucide";
@@ -44,11 +46,14 @@ import {
   acceptPlaintext,
   activeKey,
   abort,
+  allowChatReplacement,
   attentionKeep,
   attentionRank,
   banner,
   config,
   chatApprovals,
+  canSubmitChat,
+  chatControls,
   decideChatApproval,
   creatingSession,
   deleteSession,
@@ -72,12 +77,12 @@ import {
   requestSessionPreviews,
   openOrSaveArtifact,
   requestSessionFirstMessages,
-  send,
+  retainedChatInput,
   sendErrors,
-  sending,
   sessions,
   sessionsLoaded,
   setupOpen,
+  submitChat,
   timeline,
   type ChatAttachment,
 } from "../lib/state";
@@ -85,8 +90,7 @@ import {
 /** An image waiting in the composer, before `chat.send` takes its base64 content. */
 type PendingImage = ChatAttachment & { id: string; size: number };
 
-/** The gateway's decoded-image ceiling (`policy.attachments.maxImageBytes`). */
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 /** NSH passes text styles down from a view; its TS `ViewStyle` omits them. */
 const rootFont = { fontFamily } as unknown as ViewStyle;
 
@@ -536,6 +540,31 @@ function DayDivider(props: { label: string }) {
   );
 }
 
+function InlinePng(props: { file: CardFile }) {
+  const source = signal("");
+  effect(() => {
+    const data = props.file.data;
+    const bytes = data && decodeChatPng(data);
+    if (!bytes) {
+      source.set("");
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+    source.set(url);
+    cleanup(() => URL.revokeObjectURL(url));
+  });
+  return (
+    <View style={{ gap: 4 }}>
+      <If when={!!source()}>
+        <Image src={source()} fadeDuration={0}
+          accessibilityLabel={`Image ${props.file.name ?? props.file.path}`}
+          style={{ width: 96, height: 96, objectFit: "contain" }} />
+      </If>
+      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.file.name ?? props.file.path}</Text>
+    </View>
+  );
+}
+
 function MessageBlocks(props: { message: ChatMessage }) {
   return (
     <View style={{ flexDirection: "column" }}>
@@ -551,7 +580,10 @@ function MessageBlocks(props: { message: ChatMessage }) {
             </View>
           ) : block().kind === "file" ? (
             <View style={{ marginTop: 4 }}>
-              <ArtifactCard file={() => block() as CardFile} />
+              <If when={(block() as CardFile).mimeType === "image/png" && !!(block() as CardFile).data}
+                else={<ArtifactCard file={() => block() as CardFile} />}>
+                <InlinePng file={block() as CardFile} />
+              </If>
             </View>
           ) : (
             <RichText text={(block() as Extract<Block, {kind: "text"}>).text} streaming={props.message.streaming === true} />
@@ -1090,8 +1122,10 @@ function ChatContent() {
   const draft = () => drafts()[activeKey()] ?? "";
   const pendingImages = signal<PendingImage[]>([]);
   const attachmentError = signal("");
-  const canSend = () => !!activeKey() && operatorState() === "ready" && !sending()[activeKey()] &&
-    (!!draft().trim() || pendingImages().length > 0);
+  const reviewing = signal(false);
+  const controls = computed(chatControls);
+  const canSend = (text = draft()) => canSubmitChat(text, pendingImages().length) &&
+    (!pendingImages().length || controls().imageAvailable);
   let attachmentVersion = 0;
   const captureAttachmentScope = () => {
     const version = attachmentVersion;
@@ -1106,6 +1140,7 @@ function ChatContent() {
       attachmentVersion++;
       pendingImages.set([]);
       attachmentError.set("");
+      reviewing.set(false);
     });
   });
   async function attachImages(files: File[], isCurrent = captureAttachmentScope()): Promise<void> {
@@ -1114,7 +1149,7 @@ function ChatContent() {
     for (const file of images) {
       if (!isCurrent()) return;
       if (file.size > MAX_IMAGE_BYTES) {
-        attachmentError.set(`${file.name || "This image"} is larger than 6 MB.`);
+        attachmentError.set(`${file.name || "This image"} is larger than 2 MiB.`);
         continue;
       }
       try {
@@ -1133,8 +1168,9 @@ function ChatContent() {
       }
     }
     if (accepted.length > 0) {
-      attachmentError.set("");
-      pendingImages.update((list) => [...list, ...accepted]);
+      const room = Math.max(0, 4 - pendingImages().length);
+      if (accepted.length > room) attachmentError.set("Attach up to four PNG images.");
+      pendingImages.update((list) => [...list, ...accepted.slice(0, room)]);
     }
   }
   async function pickImages(): Promise<void> {
@@ -1147,16 +1183,23 @@ function ChatContent() {
     }
   }
   function submit(text: string): void {
+    if (!canSend(text)) return;
     const images = pendingImages();
-    if (!activeKey() || operatorState() !== "ready" || sending()[activeKey()] ||
-      (!text.trim() && images.length === 0)) return;
-    const isCurrent = captureAttachmentScope();
-    void send(text, images).then((sent) => {
-      if (sent && isCurrent()) {
-        pendingImages.set([]);
-        attachmentError.set("");
-      }
-    });
+    const captured = new Set(images.map((image) => image.id));
+    if (!submitChat(text, images)) return;
+    pendingImages.update((list) => list.filter((image) => !captured.has(image.id)));
+    attachmentError.set("");
+    reviewing.set(false);
+  }
+  function restoreInput(): void {
+    const retained = retainedChatInput();
+    if (!retained || draft() || pendingImages().length) return;
+    editDraft(retained.params.message);
+    pendingImages.set((retained.params.attachments ?? []).map((image) => ({
+      ...image, size: Math.floor(image.content.length * 3 / 4), id: crypto.randomUUID(),
+    })));
+    if (retained.ambiguous) allowChatReplacement();
+    reviewing.set(false);
   }
   // The list paints without transcript reads; only the rows on screen ask for their preview.
   effect(() => {
@@ -1385,7 +1428,7 @@ function ChatContent() {
           </Each>
           <If when={!!sendErrors()[activeKey()]}>
             <Text style={{ paddingHorizontal: 14, paddingBottom: 8, fontSize: 12, color: colors.destructive }}>
-              Send failed · {sendErrors()[activeKey()]} · Submit again to retry.
+              {sendErrors()[activeKey()]}
             </Text>
           </If>
 
@@ -1400,6 +1443,51 @@ function ChatContent() {
           borderTopColor: colors.line,
         }}
       >
+          <If when={!!controls().status || controls().unavailable || controls().expired ||
+            (pendingImages().length > 0 && !controls().imageAvailable && operatorState() === "ready")}>
+            <View style={{ gap: 4, paddingBottom: 6 }}>
+              <If when={!!controls().status}>
+                <Text android={{ accessibilityLiveRegion: "polite" }} style={{ fontSize: 12, color: colors.mutedForeground }}>
+                  {controls().status}
+                </Text>
+              </If>
+              <If when={controls().unavailable}>
+                <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Sending is unavailable on this gateway.</Text>
+              </If>
+              <If when={controls().expired}>
+                <Text style={{ fontSize: 12, color: colors.mutedForeground }}>The retained message is no longer available.</Text>
+              </If>
+              <If when={pendingImages().length > 0 && !controls().imageAvailable && operatorState() === "ready"}>
+                <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Image delivery is unavailable. Remove the images to send text.</Text>
+              </If>
+              <If when={!!controls().review}>
+                <View style={{ alignItems: "flex-start", gap: 4 }}>
+                  <Button size="sm" variant="secondary" onPress={() => reviewing.set(!reviewing())}>Review message</Button>
+                  <If when={reviewing()}>
+                    <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+                      {retainedChatInput()?.params.message}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+                      {retainedChatInput()?.params.attachments?.map((image) => image.fileName).join(", ")}
+                    </Text>
+                    <If when={controls().review !== "notSent"}>
+                      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+                        The gateway may already have received this message. Sending a replacement can create a duplicate turn.
+                      </Text>
+                    </If>
+                    <Button size="sm" variant="secondary" disabled={!!draft() || pendingImages().length > 0} onPress={restoreInput}>
+                      Restore to empty composer
+                    </Button>
+                    <If when={controls().review === "uncertain"}>
+                      <Button size="sm" variant="secondary" onPress={() => { allowChatReplacement(); reviewing.set(false); }}>
+                        Allow replacement
+                      </Button>
+                    </If>
+                  </If>
+                </View>
+              </If>
+            </View>
+          </If>
           <Collapsible
             open={pendingImages().length > 0 || !!attachmentError()}
             reveal
@@ -1471,7 +1559,7 @@ function ChatContent() {
               />
             </View>
             <If
-              when={timeline().some((message) => message.streaming)}
+              when={!!controls().target || !!controls().stopping}
               else={
                 <Button
                   disabled={!canSend()}
@@ -1487,28 +1575,18 @@ function ChatContent() {
                     transitionDuration: 100,
                   }}
                 >
-                  {sending()[activeKey()] ? "Sending…" : "Send"}
+                  Send
                 </Button>
               }
             >
-              <View
-                role="button"
+              <Button
                 accessibilityLabel="Stop"
+                variant="secondary"
                 onPress={() => void abort()}
-                focusable
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 9,
-                  borderRadius: 8,
-                  backgroundColor: colors.sidebarAccent,
-                  ...pressTransition("background-color, opacity"),
-                }}
-                hoverStyle={{ backgroundColor: colors.card }}
-                activeStyle={{ opacity: 0.82 }}
-                focusVisibleStyle={focusRing()}
+                disabled={!controls().target}
               >
-                <Text style={{ fontSize: 12, color: colors.foreground }}>Stop</Text>
-              </View>
+                Stop
+              </Button>
             </If>
           </View>
       </View>

@@ -141,9 +141,10 @@ function attachmentBlock(part: any): Extract<Block, { kind: "file" }> | null {
   const payload = field(attachment.data, attachment.source?.data, attachment.content, url?.startsWith("data:") ? url : undefined);
   const dataUrl = payload?.match(/^data:([^;,]+);base64,/i);
   const mimeType = field(attachment.mimeType, attachment.contentType, attachment.media_type, attachment.source?.media_type, dataUrl?.[1]);
-  const data = payload && (mimeType === "application/pdf" || /\.pdf$/i.test(name ?? ""))
+  const data = payload && (mimeType === "image/png" || mimeType === "application/pdf" || /\.pdf$/i.test(name ?? ""))
     ? payload.slice(dataUrl?.[0].length ?? 0) : undefined;
-  const path = field(attachment.path, url?.startsWith("data:") ? undefined : url, name, artifactId, data ? "document.pdf" : undefined);
+  const path = field(attachment.path, url?.startsWith("data:") ? undefined : url, name, artifactId,
+    data ? mimeType === "image/png" ? "image.png" : "document.pdf" : undefined);
   if (!path) return null;
   return { kind: "file", path, ...(name && { name }), ...(artifactId && { artifactId }), ...(mimeType && { mimeType }), ...(data && { data }) };
 }
@@ -164,6 +165,8 @@ function blockOf(part: any, results: Map<string, { text: string; isError: boolea
     case "document":
     case "file":
       return attachmentBlock(part);
+    case "image":
+      return part.mimeType === "image/png" || part.source?.media_type === "image/png" ? attachmentBlock(part) : null;
     case "toolCall": {
       const id = String(part.id ?? part.toolCallId ?? crypto.randomUUID());
       const result = results.get(id);

@@ -107,6 +107,22 @@ acknowledgements, and the Fourier mark.
 The window tests open `tests/SidebarFixture.tsx` and `tests/TimelineFixture.tsx`
 with the native module attached.
 
+`nsh test chat-recovery-ui.test.tsx` opens the native composer with an in-memory
+scripted operator Gateway. It checks a PNG send interrupted before the ACK,
+recovery of one user turn, Stop before the first token, and a follow-up with a
+fresh key. It also checks an indistinguishable drop with no admission. Neither
+case automatically resends. The fixture uses disposable storage and a simulated
+socket, with no Gateway installation required.
+
+For the two pinned Gateway releases, Shell enables basic text chat when the
+authenticated operator advertises `chat.send` with write authorization.
+Image delivery, cross-connection receipt adoption, and Stop remain disabled
+for those releases pending qualification. The composer keeps unsupported
+images editable. **Delivery unconfirmed** offers review while the original
+input is retained in memory. A replacement is a separate send and can duplicate
+a turn that the Gateway already accepted. See the chat compatibility record in
+`DESIGN.md` for the pinned source evidence.
+
 ## Verify the window chrome
 
 Content screenshots do not prove the system caption is gone, so the repository
