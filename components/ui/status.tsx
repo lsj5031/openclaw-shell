@@ -1,13 +1,18 @@
-// A quiet state mark (dot + word).
+// A quiet state mark (dot + word, or an icon with the dot on its corner).
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
+import type { IconNode } from "lucide";
 import { colors, terminal, toneColor, type Tone, font } from "../../lib/ui/theme";
 import { Text, View } from "nsh";
 
+import { Icon } from "../../lib/ui/icons";
 import { type Live, read } from "../../lib/ui/live-value";
 
 /** The dot's diameter; half of it is its corner, a full circle. */
 const dotSide = 7;
+
+/** The box an icon-only mark keeps, so a status line sits on one baseline. */
+const markSide = 18;
 
 /** The dot's color crosses over as the state changes, rather than snapping. */
 const toneTransition = 160;
@@ -17,12 +22,16 @@ export type StatusProps = {
   label: string;
   /** The dot's and the word's tone: the text's quiet colors by default; a function is read where they are drawn. */
   tone?: Live<Tone>;
+  /** Draw this instead of the word, with the dot on its bottom-end corner. The label stays for
+   * screen readers. */
+  icon?: IconNode;
 };
 
 /** A state in a list row or a header, quieter than a `Badge`: a round dot
  * and a word, tinted only for a tone that matters (an active window); the
  * dot's color crosses over as the state changes. The word alone in the
- * terminal. */
+ * terminal. With `icon`, the word gives way to the icon and the dot moves to
+ * its corner. */
 export function Status(props: StatusProps) {
   // Read where the dot and the word are drawn, so a function follows a value the app changes.
   // Only a tone that matters tints them: the neutral one stays quiet.
@@ -30,6 +39,38 @@ export function Status(props: StatusProps) {
     const tone = read(props.tone);
     return tone != null && tone !== "neutral" ? toneColor(tone) : undefined;
   };
+  if (props.icon) {
+    return (
+      <View
+        accessibilityLabel={props.label}
+        role="image"
+        style={{
+          width: markSide,
+          height: markSide,
+          position: "relative",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon icon={props.icon} size={14} tint={colors.mutedForeground} />
+        <View
+          style={{
+            position: "absolute",
+            right: 0,
+            bottom: 0,
+            width: dotSide,
+            height: dotSide,
+            borderRadius: dotSide / 2,
+            backgroundColor: tint() ?? colors.faint,
+            borderWidth: 1.5,
+            borderColor: colors.background,
+            transitionProperty: "colors",
+            transitionDuration: toneTransition,
+          }}
+        />
+      </View>
+    );
+  }
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <If when={!terminal}>

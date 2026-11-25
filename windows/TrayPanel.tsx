@@ -6,9 +6,13 @@ import { Application, Window, currentWindow } from "nsh/desktop";
 
 import { Status } from "../components/ui/status";
 import { Badge } from "../components/ui/badge";
-import { colors, font, stroke } from "../lib/ui/theme";
+import { Logo } from "../lib/ui/logo-mark";
+import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
+import type { ViewStyle } from "nsh";
+
+import { colors, focusRing, font, fontFamily, stroke } from "../lib/ui/theme";
 import { pressSink, pressTransition } from "../lib/ui/press";
-import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile } from "../lib/state";
+import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile, restartNode } from "../lib/state";
 
 function tone(state: string) {
   if (state === "ready") return "up" as const;
@@ -39,6 +43,7 @@ function Action(props: { label: string; hint: string; onPress: () => void; prima
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
+      focusable
       style={{
         paddingHorizontal: 12,
         paddingVertical: 9,
@@ -48,7 +53,8 @@ function Action(props: { label: string; hint: string; onPress: () => void; prima
         ...pressTransition("background-color, opacity"),
       }}
       hoverStyle={{ opacity: 0.9 }}
-      activeStyle={sink.activeStyle}
+      activeStyle={[sink.activeStyle, { opacity: 0.78 }]}
+      focusVisibleStyle={focusRing()}
     >
       <Text
         style={{
@@ -66,6 +72,8 @@ function Action(props: { label: string; hint: string; onPress: () => void; prima
   );
 }
 
+const rootFont = { fontFamily } as unknown as ViewStyle;
+
 export function TrayPanel() {
   const win = currentWindow();
   const close = () => {
@@ -82,13 +90,14 @@ export function TrayPanel() {
         padding: 14,
         gap: 10,
         backgroundColor: colors.background,
+        ...rootFont,
         borderWidth: stroke.hairline,
         borderColor: colors.line,
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <View style={{ width: 18, height: 18, borderRadius: 5, backgroundColor: colors.foreground, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontSize: 11, color: colors.background, fontWeight: font.weight("label") }}>O</Text>
+        <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
+          <Logo size={18} tint={LOGO_CLAW} />
         </View>
         <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, flexShrink: 1 }}>
           OpenClaw Shell
@@ -123,10 +132,12 @@ export function TrayPanel() {
         }}
       />
       <Action
-        label={nodeState() === "ready" ? "Node is live" : "Node is not connected"}
-        hint="Tier A only unless tier B is enabled in Settings"
+        label={
+          !config().nodeEnabled ? "Turn node on" : nodeState() === "ready" ? "Restart node" : "Retry node"
+        }
+        hint="Reconnect or enable the local node socket"
         onPress={() => {
-          showMain();
+          restartNode();
           close();
         }}
       />
@@ -134,9 +145,11 @@ export function TrayPanel() {
         role="button"
         accessibilityLabel="Quit OpenClaw Shell"
         onPress={() => Application.quit()}
-        style={{ paddingVertical: 6, alignItems: "center", borderRadius: 6, ...pressTransition("background-color") }}
+        focusable
+        style={{ paddingVertical: 6, alignItems: "center", borderRadius: 6, ...pressTransition("background-color, opacity") }}
         hoverStyle={{ backgroundColor: colors.sidebarAccent }}
         activeStyle={{ opacity: 0.7 }}
+        focusVisibleStyle={focusRing()}
       >
         <Text style={{ fontSize: 11, color: colors.mutedForeground }}>Quit</Text>
       </View>

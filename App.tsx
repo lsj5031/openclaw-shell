@@ -3,6 +3,8 @@
 import { effect, mount, untracked } from "nsh";
 import { Tray, Window } from "nsh/desktop";
 
+import trayIcon from "./assets/claw.svg";
+
 import { ChatWindow } from "./windows/ChatWindow";
 import { TrayPanel } from "./windows/TrayPanel";
 import { config, nodeState, operatorState, restartNode, start, stop, turnOffNode } from "./lib/state";
@@ -15,7 +17,7 @@ function showMain(): void {
 
 function showTrayPanel(bounds: { origin: { x: number; y: number }; size: { width: number; height: number } } | null): void {
   const width = 340;
-  const height = 396;
+  const height = 372;
   const options: Parameters<typeof Window.open>[1] = {
     id: "tray-panel",
     kind: "popup",
@@ -57,6 +59,7 @@ function App() {
     const op = operatorState();
     const nd = nodeState();
     Tray.set({
+      icon: trayIcon,
       tooltip: `OpenClaw · operator ${op} · node ${nd}`,
       menu: [
         { label: "Open chat", onSelect: showMain },

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "build": 1,
   "rust": ".",
+  "icon": "assets/icon.png",
   "theme": "./theme.json",
   "singleInstance": true,
   "window": {

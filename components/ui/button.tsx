@@ -217,7 +217,14 @@ function restLook(variant: ButtonVariant, selected: boolean, disabled = false): 
     };
   // Selected stays on: `on`, apart from rest and from hover in both
   // appearances (a sunk `pressed` is a press's, too faint to hold).
-  return selected ? { ...finish.accent } : { ...finish.raised };
+  return selected
+    ? { ...finish.accent }
+    : {
+        ...finish.raised,
+        borderTopColor: finish.raised.borderColor,
+        borderBottomColor: finish.raised.borderColor,
+        boxShadow: "none",
+      };
 }
 
 /**
@@ -419,7 +426,14 @@ export function iconButtonLook(o: IconButtonLookOptions = {}) {
         borderWidth: stroke.control,
         borderColor: "transparent",
         backgroundColor: selected ? tints.brand : ghostFill(),
-        ...(raised && !selected ? finish.raised : {}),
+        ...(raised && !selected
+          ? {
+              ...finish.raised,
+              borderTopColor: finish.raised.borderColor,
+              borderBottomColor: finish.raised.borderColor,
+              boxShadow: "none",
+            }
+          : {}),
         ...transition,
       };
     },

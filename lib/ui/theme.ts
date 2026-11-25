@@ -859,6 +859,23 @@ export const font = {
   letterSpacing: (role: TypeName) => style().typography[role].letterSpacing,
 };
 
+/**
+ * The app's font: Segoe UI for Latin, Microsoft YaHei UI for Chinese. NSH keeps
+ * the list's order per paragraph on Windows, so mixed text keeps Segoe's Latin
+ * shapes and takes a CJK face with real UI weights instead of the platform's
+ * implicit fallback.
+ */
+export const fontFamily =
+  "Segoe UI, 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif";
+
+/**
+ * The app's code font: Consolas/Cascadia for Latin, then the same CJK UI faces
+ * as body text. Windows' bare `monospace` fallback picks a Song-style face for
+ * Chinese, which is why code blocks spell the stack out.
+ */
+export const fontMono =
+  "Consolas, 'Cascadia Mono', 'Microsoft YaHei UI', 'Microsoft YaHei', monospace";
+
 /** Radius used by `shape.button` when `shape.corners.button === "full"` (capsule-shaped buttons). */
 const CAPSULE_RADIUS = 999;
 
