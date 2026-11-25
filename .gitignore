@@ -1,3 +1,5 @@
 .nsh/
+.agents/
 node_modules/
+skills-lock.json
 target/
