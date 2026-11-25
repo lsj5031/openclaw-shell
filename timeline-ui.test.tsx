@@ -9,6 +9,7 @@ test("the transcript separates days and keeps tool-only turns out of the thread"
   expect(text()).toContain("healthy");
   expect(text()).not.toContain("**");
   expect(text()).toContain("gateway-health.md");
+  expect(text()).not.toContain("/home/user/");
   expect(text()).not.toContain("MEDIA:");
   expect(text()).not.toContain("device.status");
   expect(text()).not.toContain("device.info");
@@ -33,6 +34,8 @@ test("Open and Download on a gateway PDF card pass the fetched PDF to the select
     } },
   });
   expect(actions).toEqual([]);
+  expect(app.texts()).toContain("Kitchenware-Hard-A4.pdf");
+  expect(app.texts().join("\n")).not.toContain("fixture-ticket");
   await app.press("label:Open artifact Kitchenware-Hard-A4.pdf");
   await app.press("label:Download Kitchenware-Hard-A4.pdf");
   expect(actions).toEqual(["open Kitchenware-Hard-A4.pdf JVBERi0xLjQKJSVFT0Y=", "save Kitchenware-Hard-A4.pdf JVBERi0xLjQKJSVFT0Y="]);

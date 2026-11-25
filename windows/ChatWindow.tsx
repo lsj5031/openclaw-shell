@@ -156,12 +156,11 @@ function submit(text: string): void {
   });
 }
 
-function emptyCopy(): { title: string; hint: string } {
-  if (operatorState() !== "ready") return { title: "Waiting for the gateway", hint: "The conversation opens as soon as the operator is ready." };
-  if (!sessionsLoaded() && !activeKey()) return { title: "Loading conversations", hint: "Fetching your sessions from the gateway." };
-  if (activeKey()) return { title: "Start the conversation", hint: "Send a message below; replies and tool steps stay in one thread." };
-  if (sessions().length) return { title: "Choose a conversation", hint: "Pick a session in the sidebar, or start a new one." };
-  return { title: "No conversations yet", hint: "Start a chat with OpenClaw to see replies and artifacts here." };
+function emptyTitle(): string {
+  if (operatorState() !== "ready") return "Waiting for the gateway…";
+  if (activeKey()) return "Send your first message";
+  if (!sessionsLoaded()) return "Loading chats…";
+  return sessions().length ? "Choose a chat" : "No chats yet";
 }
 const showSettings = signal(false);
 const sessionQuery = signal("");
@@ -379,8 +378,13 @@ function ArtifactCard(props: { file: () => CardFile }) {
   const sink = pressSink();
   const name = () => {
     const file = props.file();
-    if (file.name) return file.name;
-    const raw = file.path.split("?")[0]?.split(/[\\/]/).pop() || file.path;
+    const source = file.name?.trim() || file.path;
+    const ticketPath = /\/(?:api\/(?:artifacts\/download|chat\/media)|__openclaw__\/assistant-media)(?:[/?#]|$)/i;
+    if (/^(?:data|blob):/i.test(source) || ticketPath.test(source)) return "Attachment";
+    const remote = /^https?:\/\//i.test(source);
+    const path = remote ? source.split(/[?#]/, 1)[0] : source;
+    const raw = path?.split(/[\\/]/).pop();
+    if (!raw || (remote && !/\.\w{1,8}$/.test(raw))) return "Attachment";
     try {
       return decodeURIComponent(raw);
     } catch {
@@ -433,8 +437,9 @@ function ArtifactCard(props: { file: () => CardFile }) {
         maxWidth: 540,
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        padding: 10,
+        gap: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
         borderRadius: 10,
         borderWidth: stroke.hairline,
         borderColor: colors.line,
@@ -452,9 +457,13 @@ function ArtifactCard(props: { file: () => CardFile }) {
         <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, numberOfLines: 1 }}>
           {name()}
         </Text>
-        <Text style={{ fontSize: 10, color: colors.mutedForeground, numberOfLines: 1 }}>{savedPath() || props.file().path}</Text>
+        <If when={!!savedPath()}>
+          <Text style={{ fontSize: 10, color: colors.mutedForeground, numberOfLines: 1 }}>{savedPath()}</Text>
+        </If>
       </View>
-      <Text style={{ fontSize: 9, letterSpacing: 0.4, color: colors.faint }}>{opening() ? "OPENING…" : extension()}</Text>
+      <If when={opening() || (!name().includes(".") && extension() !== "FILE")}>
+        <Text style={{ fontSize: 10, color: colors.mutedForeground }}>{opening() ? "Working…" : extension()}</Text>
+      </If>
       <IconButton
         size="xs"
         variant="ghost"
@@ -568,7 +577,7 @@ function splitFences(source: string): Part[] {
 
 function DayDivider(props: { label: string }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 2, marginBottom: 14 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
       <View style={{ flex: 1, height: stroke.hairline, backgroundColor: colors.line }} />
       <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{props.label}</Text>
       <View style={{ flex: 1, height: stroke.hairline, backgroundColor: colors.line }} />
@@ -649,7 +658,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
             <Logo size={28} tint={LOGO_CLAW} />
           </MessageAvatar>
         </If>
-        <MessageContent style={{ gap: 6 }}>
+        <MessageContent style={{ gap: 4 }}>
           <View
             style={{
               width: "100%",
@@ -663,7 +672,9 @@ function Turn(props: { message: ChatMessage; day?: string }) {
               <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>
                 {mine() ? "You" : "OpenClaw"}
               </Text>
-              <Text style={{ fontSize: 11, color: colors.faint }}>{clock(props.message.ts)}</Text>
+              <If when={!!props.message.ts}>
+                <Text style={{ fontSize: 11, color: colors.faint }}>{clock(props.message.ts)}</Text>
+              </If>
               <If when={props.message.streaming === true}>
                 <Text style={{ fontSize: 10, color: colors.brand }}>responding</Text>
               </If>
@@ -1069,6 +1080,7 @@ function SettingsPanel() {
 }
 
 export function ChatWindow() {
+  const gatewayName = () => profile()?.friendlyName?.trim() || hostOf(profile()?.gatewayUrl);
   // A draft's images belong to the conversation it was written in.
   effect(() => {
     activeKey();
@@ -1100,18 +1112,13 @@ export function ChatWindow() {
           <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground }}>
             OpenClaw
           </Text>
-          <Text
-            style={{
-              maxWidth: 190,
-              fontSize: 11,
-              color: colors.mutedForeground,
-              numberOfLines: 1,
-            }}
-          >
-            {profile()?.friendlyName ?? hostOf(profile()?.gatewayUrl)}
-          </Text>
+          <If when={!!gatewayName() && gatewayName() !== "OpenClaw"}>
+            <Text style={{ maxWidth: 190, fontSize: 11, color: colors.mutedForeground, numberOfLines: 1 }}>
+              {gatewayName()}
+            </Text>
+          </If>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Status label={`Operator ${operatorState()}`} tone={tone(operatorState())} icon={User} />
           <Status label={`Node ${nodeState()}`} tone={tone(nodeState())} icon={Server} />
           <IconButton
@@ -1172,25 +1179,11 @@ export function ChatWindow() {
             borderRightColor: colors.sidebarBorder,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 7 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text style={{ fontSize: 10, fontWeight: font.weight("label"), letterSpacing: 0.5, color: colors.mutedForeground }}>
-                SESSIONS
-              </Text>
-              <Text style={{ fontSize: 10, color: colors.faint }}>{sessions().length}</Text>
-            </View>
-            <IconButton
-              size="sm"
-              variant="secondary"
-              icon={Plus}
-              accessibilityLabel="New chat"
-              disabled={operatorState() !== "ready" || creatingSession()}
-              onPress={() => void newSession()}
-            />
-          </View>
-          <View style={{ paddingHorizontal: 10, paddingBottom: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 8 }}>
             <View
               style={{
+                flex: 1,
+                minWidth: 0,
                 height: 32,
                 flexDirection: "row",
                 alignItems: "center",
@@ -1219,18 +1212,22 @@ export function ChatWindow() {
                 <IconButton size="xs" variant="ghost" icon={X} accessibilityLabel="Clear search" onPress={() => sessionQuery.set("")} />
               </If>
             </View>
+            <IconButton
+              size="sm"
+              variant="secondary"
+              icon={Plus}
+              accessibilityLabel="New chat"
+              disabled={operatorState() !== "ready" || creatingSession()}
+              onPress={() => void newSession()}
+            />
           </View>
           <Scroll style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
-              <If when={filteredGroups().length === 0}>
-                <Text style={{ paddingHorizontal: 10, paddingVertical: 16, fontSize: 12, color: colors.mutedForeground }}>
+              <If when={filteredGroups().length === 0 && (!!sessionQuery().trim() || (sessionsLoaded() && timeline().length > 0))}>
+                <Text style={{ paddingHorizontal: 10, paddingVertical: 8, fontSize: 12, color: colors.mutedForeground }}>
                   {sessionQuery().trim()
-                    ? "No sessions match."
-                    : sessionsLoaded()
-                      ? "No sessions yet."
-                      : operatorState() === "ready"
-                        ? "Loading sessions…"
-                        : "Waiting for the gateway…"}
+                    ? "No matching chats"
+                    : "No chats yet"}
                 </Text>
               </If>
               <Each of={filteredGroups()} key={(group) => group.key}>
@@ -1249,7 +1246,7 @@ export function ChatWindow() {
         <View style={{ flex: 1, flexDirection: "column", minWidth: 0 }}>
           <If when={loadingHistory() && timeline().length === 0}>
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 8 }}>
-              <Text style={{ fontSize: 13, color: colors.mutedForeground }}>Loading conversation…</Text>
+              <Text style={{ fontSize: 13, color: colors.mutedForeground }}>Loading messages…</Text>
             </View>
           </If>
           <If when={!loadingHistory() && timeline().length === 0}>
@@ -1269,10 +1266,7 @@ export function ChatWindow() {
                 <Logo size={29} tint={LOGO_CLAW} />
               </View>
               <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
-                {emptyCopy().title}
-              </Text>
-              <Text style={{ maxWidth: 340, fontSize: 12, lineHeight: 18, color: colors.mutedForeground, textAlign: "center" }}>
-                {emptyCopy().hint}
+                {emptyTitle()}
               </Text>
               <If when={operatorState() === "ready" && !activeKey()}>
                 <Button icon={Plus} disabled={creatingSession()} onPress={() => void newSession()}>
@@ -1286,7 +1280,7 @@ export function ChatWindow() {
               <MessageScrollerViewport
                 each={timelineRows()}
                 keyExtractor={(row) => row.key}
-                contentStyle={{ padding: 18 }}
+                contentStyle={{ padding: 16, gap: 20 }}
                 onLoadMoreAtStart={() => {
                   if (hasOlderHistory() && !loadingHistory()) void loadHistory(true);
                 }}
@@ -1325,7 +1319,8 @@ export function ChatWindow() {
           width: "100%",
           flexDirection: "column",
           gap: 8,
-          padding: 12,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
           borderTopWidth: stroke.hairline,
           borderTopColor: colors.line,
         }}
@@ -1387,9 +1382,9 @@ export function ChatWindow() {
                 onPaste={(event) => {
                   if (event.files.length > 0) void attachImages(event.files);
                 }}
-                placeholder={
-                  operatorState() === "ready" ? "Message OpenClaw…  (Enter to send, Shift+Enter for a line)" : "Waiting for the gateway…"
-                }
+                placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : "Message OpenClaw…"}
+                accessibilityLabel="Message OpenClaw"
+                accessibilityHint="Enter to send. Shift+Enter for a new line."
                 multiline
                 submitBehavior="submit"
                 style={{ maxHeight: 140 }}
