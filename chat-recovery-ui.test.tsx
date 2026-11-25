@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { expect, open, test } from "nsh/test";
-import { fixturePng, imageName, prompt, secondPng } from "./tests/chat-recovery-peer";
+import { fixturePng, imageName, invalidPng, managedPng, prompt, secondPng } from "./tests/chat-recovery-peer";
 
 const editor = "label:Message OpenClaw";
 
@@ -59,6 +59,36 @@ test("indistinguishable unaccepted drop stays reviewable and sends nothing on re
   expect(app.texts()).toContain(imageName);
   expect(app.texts()).toContain("The gateway may already have received this message. Sending a replacement can create a duplicate turn.");
   expect(app.texts()).toContain("Sockets 2 · Sends 1 · Admissions 0 · Stops 0");
+});
+
+test("the current terminal beats stale activity during lost-ACK PNG recovery", async () => {
+  const app = await openFixture();
+  await app.press("text:Finish before recovery history");
+  await app.type(editor, prompt);
+  await app.press("label:Attach images");
+  await app.submit(editor);
+  await app.wait(1400);
+  expect(app.texts()).toContain("Sockets 2 · Sends 1 · Admissions 1 · Stops 0");
+  expect(app.texts()).toContain("Finished during recovery");
+  expect(app.texts()).not.toContain("Stale recovery text");
+  expect(app.texts()).not.toContain("Stopped");
+  expect(app.count("label:Stop")).toBe(0);
+  expect(app.count(`label:Image ${imageName}`)).toBe(1);
+  await app.type(editor, "Follow up");
+  await app.submit(editor);
+  expect(app.texts()).toContain("Follow-up complete");
+});
+
+test("managed PNG previews and invalid-preview fallbacks keep Open and Download", async () => {
+  const app = await openFixture();
+  await app.press("text:Show PNG artifacts");
+  expect(app.count(`label:Image ${managedPng.name}`)).toBe(1);
+  expect(app.count(`label:Image ${invalidPng.name}`)).toBe(0);
+  for (const png of [managedPng, invalidPng]) {
+    await app.press(`label:Open artifact ${png.name}`);
+    await app.press(`label:Download ${png.name}`);
+  }
+  expect(app.openedUrls()).toEqual([managedPng.url, managedPng.url, invalidPng.url, invalidPng.url]);
 });
 
 test("the composer submits once and preserves text and replacement image through a held ACK", async () => {

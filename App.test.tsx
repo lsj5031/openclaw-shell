@@ -91,14 +91,16 @@ test("a streamed delta updates one assistant row, a final closes it", () => {
 });
 
 test("a full live message is upserted once", () => {
-  let list = historyMessages({ messages: [] }, { showThinking: false });
-  const message = { role: "assistant", timestamp: 2000, content: [{ type: "text", text: "done" }] };
-  list = applyChatEvent(list, { message }, { showThinking: false });
-  list = applyChatEvent(list, { message }, { showThinking: false });
+  const opts = { showThinking: false };
+  const message = { role: "assistant", timestamp: 2000, content: [{ type: "text", text: "done" }], __openclaw: { id: "m1" } };
+  const final = { sessionKey: "main", runId: "run", seq: 4, state: "final", message };
+  let list = applyChatEvent([], final, opts);
+  list = applyChatEvent(list, final, opts);
   expect(list.length).toBe(1);
-  list = applyChatEvent(list, { ...message, __openclaw: { id: "m1" } }, { showThinking: false });
-  list = applyChatEvent(list, { ...message, __openclaw: { id: "m1" } }, { showThinking: false });
-  expect(list.length).toBe(1);
+  list = commitMessage(list, { sessionKey: "main", messageId: "m1", message }, opts);
+  expect(list.map(({ canonicalId }) => canonicalId)).toEqual(["m1"]);
+  list = commitMessage(list, { sessionKey: "main", messageId: "peer", message: { ...message, __openclaw: { id: "peer" } } }, opts);
+  expect(list.map(({ canonicalId }) => canonicalId)).toEqual(["m1", "peer"]);
 });
 
 test("snapshots, replacement, append, final and commit produce one completed row", () => {
@@ -110,13 +112,20 @@ test("snapshots, replacement, append, final and commit produce one completed row
   list = applyChatEvent(list, { ...run, seq: 3, deltaText: " there" }, opts);
   list = applyChatEvent(list, { ...run, seq: 3, deltaText: " there" }, opts);
   expect(textOf(list[0])).toBe("Hello there");
-  list = applyChatEvent(list, { ...run, seq: 4, state: "final", message: { role: "assistant", content: "Hello there!" } }, opts);
-  list = commitMessage(list, { messageId: "committed", message: { role: "assistant", content: "Hello there!" } }, opts);
-  list = applyChatEvent(list, { ...run, seq: 2, deltaText: "late" }, opts);
-  expect(list.length).toBe(1);
-  expect(list[0].id).toBe("committed");
-  expect(textOf(list[0])).toBe("Hello there!");
-  expect(!!list[0].streaming).toBe(false);
+  const message = { role: "assistant", content: "Hello there!", __openclaw: { id: "committed" } };
+  const final = { ...run, seq: 4, state: "final", message };
+  const commit = { sessionKey: "main", messageId: "committed", message };
+  const completions = [
+    commitMessage(applyChatEvent(list, final, opts), commit, opts),
+    applyChatEvent(commitMessage(list, commit, opts), final, opts),
+  ];
+  for (const completed of completions) {
+    const settled = applyChatEvent(completed, { ...run, seq: 2, deltaText: "late" }, opts);
+    expect(settled.length).toBe(1);
+    expect(settled[0].canonicalId).toBe("committed");
+    expect(textOf(settled[0])).toBe("Hello there!");
+    expect(!!settled[0].streaming).toBe(false);
+  }
 });
 
 test("textless terminal frames settle only their run", () => {

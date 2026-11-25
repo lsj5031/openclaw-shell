@@ -3,6 +3,8 @@ export const secondPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
 export const prompt = "Recover this PNG";
 export const imageName = "recovery.png";
 export const scope = { sessionKey: "fixture-chat", sessionId: "fixture-instance" };
+export const managedPng = { name: "Managed.png", url: "https://example.invalid/managed.png" };
+export const invalidPng = { name: "Invalid.png", url: "https://example.invalid/invalid.png" };
 
 type Request = { id: string; method: string; params: Record<string, any> };
 
@@ -11,6 +13,7 @@ export function installRecoveryPeer(changed: () => void) {
   let admissions = 0;
   let terminal = "";
   let active = "";
+  let completeBeforeHistory = false;
   let holdAck = false;
   let pendingAck: (() => void) | undefined;
   let pendingStop: (() => void) | undefined;
@@ -60,13 +63,27 @@ export function installRecoveryPeer(changed: () => void) {
       } else if (method === "chat.history") {
         const recovered = acceptFirst && messages.some((message) => message.id === "user-initial");
         const initial = sends[0]?.params.idempotencyKey;
+        const earlyRun = recovered && completeBeforeHistory ? active : "";
+        if (earlyRun) {
+          active = "";
+          activeRuns.delete(earlyRun);
+          this.event("chat", { ...scope, sessionId: "retired-instance", runId: earlyRun, state: "aborted" });
+          this.event("chat", { ...scope, runId: earlyRun, state: "final", message: {
+            role: "assistant", content: "Finished during recovery", timestamp: 20, __openclaw: { id: "early-reply" },
+          } });
+        }
         this.respond(id, {
           ...scope, messages,
           ...(recovered && params.inputRunIds?.includes(initial) ? {
             inputReceipts: [{ runId: initial, state: "consumed", consumedByEventId: "user-initial" }],
           } : {}),
-          ...(active || terminal ? { inFlightRun: { runId: active || terminal, text: "" } } : {}),
+          ...(earlyRun || active || terminal ? {
+            inFlightRun: { runId: earlyRun || active || terminal, text: earlyRun ? "Stale recovery text" : "" },
+          } : {}),
         });
+      } else if (method === "artifacts.download" && params.sessionKey === scope.sessionKey) {
+        const png = params.artifactId === "managed-png" ? managedPng : params.artifactId === "invalid-png" ? invalidPng : null;
+        this.respond(id, png ? { url: png.url, artifact: { id: params.artifactId, mimeType: "image/png" } } : {});
       } else if (method === "chat.send") {
         sends.push(request);
         if (holdAck) {
@@ -119,6 +136,13 @@ export function installRecoveryPeer(changed: () => void) {
 
   Object.assign(globalThis, { WebSocket: ScriptedSocket });
   return {
+    completeBeforeHistory: () => { completeBeforeHistory = true; },
+    showArtifactExamples: () => sockets.at(-1)?.event("session.message", { ...scope, messageId: "png-examples", message: {
+      role: "assistant", timestamp: 30, content: [
+        { type: "attachment", attachment: { ...managedPng, artifactId: "managed-png", mimeType: "image/png", data: fixturePng } },
+        { type: "attachment", attachment: { ...invalidPng, artifactId: "invalid-png", mimeType: "image/png", data: "broken" } },
+      ],
+    } }),
     holdAcknowledgments: () => { holdAck = true; },
     finishAcknowledgment: () => { pendingAck?.(); pendingAck = undefined; },
     composerWire: () => sends.map(({ params }) => `${params.message}:${params.attachments?.[0]?.content === fixturePng ? "first" :

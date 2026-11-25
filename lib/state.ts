@@ -16,7 +16,7 @@ import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGateway
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
 import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, isAbortNoOp, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
-import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, type Message } from "./model/timeline";
+import { applyChatEvent, chatMessageId, commitMessage, historyMessages, prependHistoryPage, type Message } from "./model/timeline";
 
 export interface SessionSummary {
   key: string;
@@ -393,8 +393,9 @@ function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): v
         setDelivery(session, { ...session.delivery, phase: "unconfirmed", params: undefined });
         session.owner = null;
       }
-      session.physicalId = undefined;
+      if (next.recoveryOwner !== lastRecoveryOwner) session.physicalId = undefined;
       session.physicalEpoch = null;
+      session.verifiedView = undefined;
       session.runs.clear();
       session.overflow = false;
       session.stop = undefined;
@@ -427,6 +428,8 @@ function createOperator(
         if (state !== "ready") {
           chatPolicy.set(chatCapabilities(null));
           ++historyVersion;
+          ++listVersion;
+          pendingChatView = undefined;
           loadingHistory.set(false);
         }
         operatorState.set(state);
@@ -563,6 +566,7 @@ type ChatSession = {
   owner: string | null;
   physicalId?: string;
   physicalEpoch: number | null;
+  verifiedView?: number;
   snapshotRun?: string;
   reads: number;
   trailingRead?: boolean;
@@ -571,6 +575,10 @@ type ChatSession = {
   stop?: { runId: string; phase: "stopping" | "unconfirmed" | "denied" };
 };
 const chatSessions = new Map<string, ChatSession>();
+type ScopedChatEvent = { event: "chat" | "session.message"; payload: any; context: EventContext; physicalId: string };
+let pendingChatView: {
+  key: string; view: number; epoch: number; frames: ScopedChatEvent[]; size: number; overflow: boolean;
+} | undefined;
 const notifyChat = () => chatChanged.update((value) => value + 1);
 
 function sessionChat(key: string): ChatSession {
@@ -583,6 +591,8 @@ function sessionChat(key: string): ChatSession {
 }
 
 function retireChatSession(key: string): void {
+  if (key === activeKey()) ++viewGeneration;
+  if (pendingChatView?.key === key) pendingChatView = undefined;
   const session = chatSessions.get(key);
   if (session?.timer !== undefined) clearTimeout(session.timer);
   chatSessions.delete(key);
@@ -594,6 +604,16 @@ function retireChatSession(key: string): void {
   });
   sending.update((values) => { const next = { ...values }; delete next[key]; return next; });
   sendErrors.update((values) => { const next = { ...values }; delete next[key]; return next; });
+  notifyChat();
+}
+
+function retireActiveObservations(session: ChatSession | undefined): void {
+  if (!session) return;
+  for (const [id, run] of session.runs) {
+    if (run.phase === "active") session.runs.delete(id);
+  }
+  session.snapshotRun = undefined;
+  session.verifiedView = undefined;
   notifyChat();
 }
 
@@ -615,6 +635,7 @@ function clearChat(keepDraftText: boolean): void {
   ++historyVersion;
   ++listVersion;
   ++viewGeneration;
+  pendingChatView = undefined;
   sessionLimit = 100;
   previewChecked.clear();
   previewPending.clear();
@@ -796,21 +817,49 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
     return;
   }
   if (event === "chat" || event === "session.message") {
-    if (event === "chat" && context && key && typeof payload?.runId === "string" && payload.runId &&
+    if (!key || (context && operatorState() !== "ready")) return;
+    const physicalId = payload?.sessionId ?? (event === "session.message" ? payload?.session?.sessionId : undefined);
+    const pending = pendingChatView;
+    if (physicalId !== undefined) {
+      if (typeof physicalId !== "string" || !physicalId) return;
+      if (context && pending && pending.key === key && pending.view === viewGeneration && pending.epoch === context.epoch) {
+        if (!pending.overflow) {
+          pending.size += JSON.stringify(payload).length;
+          if (pending.frames.length >= 64 || pending.size > 4 * 1024 * 1024) pending.overflow = true;
+          else pending.frames.push({ event, payload, context, physicalId });
+        }
+        return;
+      }
+      if (physicalId !== chatSessions.get(key)?.physicalId) return;
+    } else if (event === "chat" && chatPolicy().recoveryOwner) {
+      return;
+    }
+    if (event === "chat" && context && typeof payload?.runId === "string" && payload.runId &&
       (key === activeKey() || chatSessions.has(key))) {
       const session = sessionChat(key);
       const phase = payload.state;
       const runId = payload.runId;
-      if (chatPolicy().recoveryOwner && payload.sessionId !== session.physicalId) return;
       if (phase === "final" || phase === "error" || phase === "aborted") {
         if (!storeRun(session, { runId, phase }) && session.runs.has(runId)) return;
       } else if (phase === "delta" || phase === "status") {
+        if (key !== activeKey()) return;
         if (session.runs.get(runId)?.phase && session.runs.get(runId)?.phase !== "active") return;
         storeRun(session, { runId, phase: "active", epoch: context.epoch, route: false,
           responding: phase === "delta" && (!!payload.text || !!payload.deltaText || !!payload.message?.content?.length) });
       }
     }
-    updateConversation(key, (list) => event === "chat" ? applyChatEvent(list, payload, transcriptOptions) : commitMessage(list, payload, transcriptOptions));
+    const needsCanonicalRead = event === "chat" && !!context && key === activeKey() &&
+      payload.state === "final" && typeof payload.runId === "string" && !chatMessageId(payload.message);
+    if (needsCanonicalRead) {
+      updateConversation(key, (list) => list.some((message) => message.transient && message.runId === payload.runId)
+        ? list.filter((message) => !message.transient || message.runId !== payload.runId)
+        : list);
+      requestChatRefresh(sessionChat(key), key);
+    } else {
+      updateConversation(key, (list) => event === "chat"
+        ? applyChatEvent(list, payload, transcriptOptions)
+        : commitMessage(list, payload, transcriptOptions));
+    }
     return;
   }
   if (event === "sessions.changed" || event === "session.created" || event === "session.deleted") {
@@ -839,23 +888,39 @@ export async function decideChatApproval(id: string, decision: "allow-once" | "d
 }
 
 export async function refreshSessions(keepSelection = false): Promise<void> {
-  if (!operator || operatorState() !== "ready") return;
+  const socket = operator;
+  if (!socket || operatorState() !== "ready") return;
+  const epoch = socket.epoch;
   const version = ++listVersion;
   const previous = new Map(sessions().map((row) => [row.key, row]));
+  const previousIdentities = new Map([...chatSessions].map(([key, session]) => [key, session.physicalId]));
+  let reopen = false;
   try {
     // `sessions.list` returns the index only. Preview text is a transcript read per row, so it is
     // fetched after the list paints, for the visible attention/recent rows only.
-    const page = await operator.request("sessions.list", { limit: sessionLimit });
-    if (version !== listVersion) return;
+    const page = await socket.request("sessions.list", { limit: sessionLimit });
+    if (operator !== socket || socket.epoch !== epoch || version !== listVersion) return;
     const rows: SessionSummary[] = (page?.sessions ?? [])
       .map((row: any) => {
         const key = String(row.key ?? "");
         const updatedAt = Number(row.updatedAt ?? row.lastActivityAt ?? 0);
         const before = previous.get(key);
         const current = before?.updatedAt === updatedAt ? before : undefined;
-        const sessionId = typeof row.sessionId === "string" && row.sessionId
+        const knownId = chatSessions.get(key)?.physicalId;
+        const listedId = typeof row.sessionId === "string" && row.sessionId
           ? row.sessionId
-          : before?.sessionId;
+          : undefined;
+        if (key && listedId && knownId === previousIdentities.get(key)) {
+          if (knownId && knownId !== listedId) {
+            retireChatSession(key);
+            if (key === activeKey()) {
+              reopen = true;
+              timeline.set([]);
+            }
+          }
+          sessionChat(key).physicalId = listedId;
+        }
+        const sessionId = chatSessions.get(key)?.physicalId ?? before?.sessionId;
         const sameIncarnation = !before?.sessionId || !sessionId || before.sessionId === sessionId;
         return {
           key,
@@ -871,7 +936,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
           markedUnreadAt: typeof row.markedUnreadAt === "number" ? row.markedUnreadAt : null,
           preview: typeof row.lastMessagePreview === "string" && row.lastMessagePreview.trim()
             ? row.lastMessagePreview
-            : current?.preview,
+            : sameIncarnation ? current?.preview : undefined,
           firstMessage: sameIncarnation ? before?.firstMessage : undefined,
         };
       })
@@ -885,6 +950,10 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
     // Never navigate away from what the user is reading: choose once, then
     // only refresh the list.
     const current = activeKey();
+    if (reopen) {
+      await openSession(current);
+      return;
+    }
     if (keepSelection || (creatingSession() && !current)) return;
     const currentConfig = config();
     const saved = currentConfig.gatewayId === profile()?.gatewayId ? currentConfig.activeSession : null;
@@ -905,7 +974,7 @@ const previewPending = new Set<string>();
 
 /** A row's preview identity: a newer `updatedAt` makes its preview eligible again. */
 function previewSignature(row: SessionSummary): string {
-  return `${row.key}\u0000${row.updatedAt}`;
+  return `${row.key}\u0000${row.sessionId ?? ""}\u0000${row.updatedAt}`;
 }
 
 /** The newest user/assistant line in a `sessions.preview` item list (the list is chronological). */
@@ -930,6 +999,7 @@ function latestPreview(items: unknown): string | undefined {
 export function requestSessionPreviews(keys: readonly string[]): void {
   const socket = operator;
   if (!socket || operatorState() !== "ready") return;
+  const epoch = socket.epoch;
   const wanted = [...new Set(keys)].filter(Boolean);
   if (!wanted.length) return;
   const rows = new Map(sessions().map((row) => [row.key, row]));
@@ -945,13 +1015,14 @@ export function requestSessionPreviews(keys: readonly string[]): void {
   // The gateway caps one preview request at 64 keys; the normal sidebar sends ten or fewer.
   for (let index = 0; index < batch.length; index += 64) {
     const chunk = batch.slice(index, index + 64);
+    const signatures = new Map(chunk.map((row) => [row.key, previewSignature(row)]));
     for (const row of chunk) previewPending.add(previewSignature(row));
     void socket.request("sessions.preview", {
       keys: chunk.map((row) => row.key),
       limit: 4,
       maxChars: 240,
     }).then((page: any) => {
-      if (operator !== socket) return;
+      if (operator !== socket || socket.epoch !== epoch) return;
       const updates = new Map<string, string>();
       for (const entry of page?.previews ?? []) {
         const key = String(entry?.key ?? "");
@@ -960,6 +1031,7 @@ export function requestSessionPreviews(keys: readonly string[]): void {
       }
       if (updates.size) {
         sessions.update((list) => list.map((row) => {
+          if (signatures.get(row.key) !== previewSignature(row)) return row;
           const preview = updates.get(row.key);
           return preview && preview !== row.preview ? { ...row, preview } : row;
         }));
@@ -1135,8 +1207,10 @@ export async function openSession(key: string): Promise<void> {
   const opening = sessions().find((row) => row.key === key);
   if (opening && opening.unread > 0) keepInAttention([opening]);
   if (previous && previous !== key) {
+    retireActiveObservations(chatSessions.get(previous));
     void operator?.request("sessions.messages.unsubscribe", { key: previous }).catch((error) => log(String(error)));
   }
+  pendingChatView = undefined;
   ++historyVersion;
   const view = ++viewGeneration;
   activeKey.set(key);
@@ -1154,6 +1228,8 @@ export async function openSession(key: string): Promise<void> {
 
 async function subscribeToChat(socket: GatewaySocket, key: string, view: number): Promise<void> {
   const epoch = socket.epoch;
+  retireActiveObservations(chatSessions.get(key));
+  if (epoch !== null) pendingChatView = { key, view, epoch, frames: [], size: 0, overflow: false };
   const subscribed = socket.request("sessions.messages.subscribe", { key }).catch(() => false);
   if (chatPolicy().recoveryOwner && await subscribed === false) return;
   if (operator === socket && socket.epoch === epoch && view === viewGeneration && activeKey() === key) {
@@ -1383,20 +1459,39 @@ export async function loadHistory(earlier: boolean): Promise<void> {
       sessionKey: key, ...selector, ...(receiptId ? { inputRunIds: [receiptId] } : {}),
     });
     if (!current() || !page || (page.sessionKey && page.sessionKey !== key)) return;
-    if (!earlier && policy.recoveryOwner && page.sessionKey === key &&
-      typeof page.sessionId === "string" && page.sessionId && epoch !== null) {
+    const pending = pendingChatView?.key === key && pendingChatView.view === viewGeneration &&
+      pendingChatView.epoch === epoch ? pendingChatView : undefined;
+    if (earlier && page.sessionId && session.physicalId && page.sessionId !== session.physicalId) return;
+    if (!earlier && page.sessionKey === key && typeof page.sessionId === "string" && page.sessionId && epoch !== null) {
       if (session.physicalId && session.physicalId !== page.sessionId) {
         retireChatSession(key);
         session = sessionChat(key);
         timeline.set([]);
+        older.set(null);
       }
       session.physicalId = page.sessionId;
       session.physicalEpoch = epoch;
+      session.verifiedView = viewGeneration;
+      if (sessions().some((row) => row.key === key && row.sessionId !== page.sessionId)) {
+        sessions.update((rows) => rows.map((row) => row.key === key
+          ? { ...row, sessionId: page.sessionId, preview: undefined, firstMessage: undefined, hasActiveRun: false }
+          : row));
+      }
+      if (pending) {
+        pendingChatView = undefined;
+        if (pending.overflow) session.overflow = true;
+        for (const frame of pending.frames) {
+          if (frame.physicalId === page.sessionId) onOperatorEvent(frame.event, frame.payload, frame.context);
+        }
+      }
+    }
+    if (!earlier && policy.recoveryOwner && session.verifiedView === viewGeneration &&
+      page.sessionKey === key && page.sessionId === session.physicalId && epoch !== null) {
       if (receiptId && session.delivery?.id === receiptId && session.owner === policy.recoveryOwner) {
         const id = consumedUser(page, receiptId);
         if (id) setDelivery(session, settleDelivery(session.delivery, "accepted", chatSources.now(), id));
       }
-      const snapshot = activeSnapshot(page);
+      const snapshot = pending?.overflow ? null : activeSnapshot(page);
       session.snapshotRun = snapshot?.runId;
       if (snapshot && storeRun(session, {
         runId: snapshot.runId, phase: "active", epoch, route: true, responding: !!snapshot.text,
@@ -1413,7 +1508,7 @@ export async function loadHistory(earlier: boolean): Promise<void> {
       ? { cursor: page.olderCursor }
       : Number.isInteger(nextOffset) && nextOffset > offset ? { offset: nextOffset } : null);
     let merged = prependHistoryPage(reduced, timeline());
-    if (!earlier && !policy.recoveryOwner) {
+    if (!earlier && !policy.recoveryOwner && !pending?.overflow) {
       const snapshot = activeSnapshot(page);
       if (snapshot?.text && !session.runs.has(snapshot.runId)) {
         merged = applyChatEvent(merged, { ...snapshot, replace: true, state: "delta" }, transcriptOptions);
@@ -1449,7 +1544,7 @@ export function canSubmitChat(text: string, imageCount: number): boolean {
   const session = chatSessions.get(key);
   return !!key && operatorState() === "ready" && policy.text && (imageCount > 0 || !!text.trim()) &&
     (imageCount === 0 || policy.images) &&
-    (!policy.recoveryOwner || session?.physicalEpoch === operator?.epoch) &&
+    (!policy.recoveryOwner || (session?.physicalEpoch === operator?.epoch && session?.verifiedView === viewGeneration)) &&
     !blocksSend(session?.delivery) && ![...(session?.runs.values() ?? [])].some(
       (run) => run.phase === "active" && run.epoch === operator?.epoch,
     );
@@ -1525,7 +1620,8 @@ export function chatControls() {
   const session = chatSessions.get(activeKey());
   const delivery = session?.delivery;
   const epoch = ready ? operator?.epoch ?? null : null;
-  const target = session && !session.overflow && policy.stop && session.physicalEpoch === epoch &&
+  const target = session && !session.overflow && policy.stop && !!session.physicalId && session.physicalEpoch === epoch &&
+    session.verifiedView === viewGeneration && session.owner === policy.recoveryOwner &&
     session.snapshotRun === delivery?.id ? stopTarget(session.runs.values(), delivery, epoch) : null;
   const run = delivery ? session?.runs.get(delivery.id) : undefined;
   const busy = sessions().find((row) => row.key === activeKey())?.hasActiveRun ||

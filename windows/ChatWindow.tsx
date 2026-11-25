@@ -523,10 +523,10 @@ function DayDivider(props: { label: string }) {
   );
 }
 
-function InlinePng(props: { file: CardFile }) {
+function InlinePng(props: { file: () => CardFile }) {
   const source = signal("");
   effect(() => {
-    const data = props.file.data;
+    const data = props.file().data;
     const bytes = data && decodeChatPng(data);
     if (!bytes) {
       source.set("");
@@ -540,10 +540,13 @@ function InlinePng(props: { file: CardFile }) {
     <View style={{ gap: 4 }}>
       <If when={!!source()}>
         <Image src={source()} fadeDuration={0}
-          accessibilityLabel={`Image ${props.file.name ?? props.file.path}`}
+          accessibilityLabel={`Image ${props.file().name ?? props.file().path}`}
           style={{ width: 96, height: 96, objectFit: "contain" }} />
       </If>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.file.name ?? props.file.path}</Text>
+      <If when={!!source() && !props.file().artifactId}
+        else={<ArtifactCard file={() => ({ ...props.file(), data: undefined })} />}>
+        <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.file().name ?? props.file().path}</Text>
+      </If>
     </View>
   );
 }
@@ -565,7 +568,7 @@ function MessageBlocks(props: { message: ChatMessage }) {
             <View style={{ marginTop: 4 }}>
               <If when={(block() as CardFile).mimeType === "image/png" && !!(block() as CardFile).data}
                 else={<ArtifactCard file={() => block() as CardFile} />}>
-                <InlinePng file={block() as CardFile} />
+                <InlinePng file={() => block() as CardFile} />
               </If>
             </View>
           ) : (

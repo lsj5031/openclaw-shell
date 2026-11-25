@@ -255,6 +255,11 @@ export function prependHistoryPage(earlier: Message[], existing: Message[]): Mes
   return existing.reduce((list, message) => upsert(list, recoverPdfBlocks(message, listings)), earlier);
 }
 
+export function chatMessageId(raw: any): string | undefined {
+  const id = raw?.__openclaw?.id ?? raw?.id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
 export function historyMessages(payload: unknown, opts: ReduceOptions): Message[] {
   const messages = (payload as any)?.messages;
   if (!Array.isArray(messages)) return [];
@@ -334,10 +339,10 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
     }
     for (const path of filesOf(raw)) addFile(path);
     if (!blocks.length) return;
-    const canonicalId = raw?.__openclaw?.id ?? raw?.id;
+    const canonicalId = chatMessageId(raw);
     const message: Message = {
       id: String(canonicalId ?? raw?.responseId ?? `h-${raw?.timestamp ?? 0}-${raw?.__openclaw?.seq ?? index}`),
-      canonicalId: typeof canonicalId === "string" && canonicalId ? canonicalId : undefined,
+      canonicalId,
       runId: raw?.runId ?? raw?.__openclaw?.runId,
       role,
       blocks,
@@ -366,12 +371,18 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   if (!payload || typeof payload !== "object") return list;
   const full = payload.message ?? payload;
   const runId = payload.runId ?? payload.run_id ?? full?.runId ?? undefined;
+  const canonicalId = chatMessageId(full);
 
   const previous = list.find((message) => message.role === "assistant" && (runId
-    ? message.runId === runId : !message.runId && message.streaming));
+    ? message.runId === runId && (!canonicalId || !message.canonicalId || message.canonicalId === canonicalId)
+    : !message.runId && message.streaming));
   const seq = typeof payload.seq === "number" ? payload.seq : undefined;
   if (seq !== undefined && previous?.seq !== undefined && seq <= previous.seq) return list;
   const snapshot = historyMessages({ messages: [full] }, opts)[0];
+  const committed = snapshot?.canonicalId && previous?.transient
+    ? list.find((message) => message !== previous && message.role === snapshot.role &&
+      message.canonicalId === snapshot.canonicalId)
+    : undefined;
   const text = payload.deltaText ?? (typeof payload.delta === "string" ? payload.delta : payload.delta?.text ?? payload.delta?.content) ?? payload.text;
   const terminal = ["final", "error", "aborted"].includes(payload.state) || payload.final === true || payload.done === true;
   const streaming = !terminal && (payload.state === "delta" || typeof text === "string");
@@ -388,11 +399,12 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
       else blocks.push({ kind: "text", text });
     }
   }
-  return upsert(list, {
-    id: previous?.id ?? (runId ? `live-${runId}` : snapshot?.id ?? `live-${crypto.randomUUID()}`),
+  return upsert(committed ? list.filter((message) => message !== previous) : list, {
+    id: committed?.id ?? previous?.id ?? snapshot?.canonicalId ??
+      (runId ? `live-${runId}` : snapshot?.id ?? `live-${crypto.randomUUID()}`),
     canonicalId: snapshot?.canonicalId ?? previous?.canonicalId,
     role: snapshot?.role ?? "assistant", blocks, ts: previous?.ts ?? snapshot?.ts ?? Date.now(),
-    runId, seq: seq ?? previous?.seq, streaming, transient: !!runId, notice,
+    runId, seq: seq ?? previous?.seq, streaming, transient: !!runId && !snapshot?.canonicalId, notice,
   });
 }
 
@@ -419,19 +431,30 @@ export function upsert(list: Message[], message: Message): Message[] {
   return next;
 }
 
-function preserveFiles(blocks: Block[], previous: Block[]): Block[] {
-  let next = blocks;
-  for (const file of previous) {
-    if (file.kind !== "file") continue;
-    const index = next.findIndex((block) => block.kind === "file" &&
-      (file.artifactId ? block.artifactId === file.artifactId : block.path === file.path));
-    if (index < 0) next = [...next, file];
-    else if (next[index] !== file) {
-      if (next === blocks) next = blocks.slice();
-      next[index] = { ...file, ...next[index] } as Block;
-    }
+type FileBlock = Extract<Block, { kind: "file" }>;
+
+function sameAttachment(file: FileBlock, other: FileBlock): boolean {
+  if (file.artifactId && other.artifactId) return file.artifactId === other.artifactId;
+  if (file.data || other.data) {
+    return !!file.data && file.data === other.data && file.path === other.path && file.mimeType === other.mimeType;
   }
-  return next;
+  return !file.artifactId && !other.artifactId && file.path === other.path;
+}
+
+function preserveFiles(blocks: Block[], previous: Block[]): Block[] {
+  const files = previous.filter((block) => block.kind === "file");
+  if (!files.length) return blocks;
+  const incoming = blocks.filter((block) => block.kind === "file");
+  const used = new Set<number>();
+  const merged = files.map((file) => {
+    const index = incoming.findIndex((block, position) => !used.has(position) && sameAttachment(file, block));
+    if (index < 0) return file;
+    used.add(index);
+    return { ...file, ...incoming[index] };
+  });
+  merged.push(...incoming.filter((_, index) => !used.has(index)));
+  let index = 0;
+  return [...blocks.map((block) => block.kind === "file" ? merged[index++]! : block), ...merged.slice(index)];
 }
 
 export function commitMessage(list: Message[], payload: any, opts: ReduceOptions): Message[] {
