@@ -5,7 +5,7 @@ import { Notifications } from "nsh";
 import { Profile } from "openclaw-shell/native";
 
 import type { GatewaySocket } from "./socket";
-import { actionPermission, type LocalAction } from "./protocol";
+import { actionPermission, type ActionPolicy } from "./protocol";
 
 export interface InvokeEvent {
   id: string;
@@ -36,7 +36,7 @@ class NodeError extends Error {
   }
 }
 
-async function execute(event: InvokeEvent, params: any, options: { tierB: boolean; allowlist: LocalAction[] }): Promise<unknown> {
+async function execute(event: InvokeEvent, params: any, options: ActionPolicy): Promise<unknown> {
   const { command } = event;
   switch (command) {
     case "device.info":
@@ -60,13 +60,13 @@ async function execute(event: InvokeEvent, params: any, options: { tierB: boolea
 
     default: {
       const denied = actionPermission(options, command, params);
-      if (denied) throw new NodeError(denied, `Cannot authorize ${command}`);
+      if (denied) throw new NodeError(denied, `Cannot authorize ${command} (${denied})`);
       const timeout = event.timeoutMs ?? 30_000;
       if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new NodeError("INVALID_ARGS", "Invalid invoke timeout");
       const budget = Math.min(timeout, params.timeoutMs ?? 30_000, 30_000);
       const result = JSON.parse(await Profile.invokeAction(command, event.paramsJSON ?? "{}", budget));
       if (result.error) throw new NodeError(result.error.code, result.error.message);
-      if (command === "system.which") {
+      if (command === "system.which" && !options.allowAllCommands) {
         const permitted = new Set(options.allowlist.map(action => action.executable));
         return { bins: Object.fromEntries(Object.entries(result.payload.bins).filter(([, path]) => permitted.has(path as string))) };
       }
@@ -78,7 +78,7 @@ async function execute(event: InvokeEvent, params: any, options: { tierB: boolea
 export async function dispatchInvoke(
   socket: GatewaySocket,
   event: InvokeEvent,
-  options: { tierB: boolean; allowlist: LocalAction[] },
+  options: ActionPolicy,
 ): Promise<void> {
   if (!event?.id) return;
   if (inFlight >= MAX_IN_FLIGHT) {

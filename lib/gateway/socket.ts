@@ -155,8 +155,8 @@ export class GatewaySocket {
     ws.onclose = () => {
       if (generation === this.generation) this.retry("connection closed");
     };
-    ws.onerror = () => {
-      if (generation === this.generation) this.retry("socket error");
+    ws.onerror = (event) => {
+      if (generation === this.generation) this.retry(event?.message ? `socket error · ${event.message}` : "socket error");
     };
     this.hooks.onState(this.attempt === 0 ? "connecting" : "reconnecting");
   }
