@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { fixturePng } from "./chat-recovery-peer.ts";
 
 const existingProfile = {
   gatewayUrl: "wss://fixture.invalid",
@@ -174,6 +175,7 @@ for (const scenario of ["unaccepted", "accepted", "capability downgrade"]) {
       frames.push({ method, args });
       if (method === "sessions.list") return { sessions: [{ key: "A" }] };
       if (method === "chat.history") {
+        if (args.sessionKey !== "A") return { sessionKey: args.sessionKey, sessionId: "B-instance", messages: [] };
         if (heldHistory) await heldHistory.promise;
         return {
           ...scope, messages: recovered ? accepted ? [peer, own] : [peer] : [],
@@ -232,6 +234,16 @@ for (const scenario of ["unaccepted", "accepted", "capability downgrade"]) {
       return;
     }
     assert.equal(state.chatControls().status, "Starting");
+    await state.openSession("B");
+    heldHistory = Promise.withResolvers();
+    const reopening = state.openSession("A");
+    await new Promise(setImmediate);
+    assert.equal(state.loadingHistory(), true);
+    assert.equal(state.chatControls().target, null);
+    await state.abort();
+    assert.equal(frames.some(({ method }) => method === "chat.abort"), false);
+    heldHistory.resolve();
+    await reopening;
     const emit = (payload, epoch = socket.epoch) => socket.hooks.onEvent("chat", { ...scope, ...payload }, socket, { epoch });
     emit({ runId: run, state: "final" }, 1);
     assert.equal(state.chatControls().target, run);
@@ -341,6 +353,78 @@ test("an opened unread session stays in Needs attention without its badge", asyn
   } finally {
     state.stop();
   }
+});
+
+test("a basic list replacement retires an off-view draft and fences a delayed file read", async (context) => {
+  setupFixture(context);
+  let physicalId = "A-original";
+  globalThis.fixtureRequest = async (method, params) => {
+    if (method === "sessions.list") return { sessions: [{ key: "A", sessionId: physicalId }, { key: "B" }] };
+    if (method === "chat.history") return { sessionKey: params.sessionKey, sessionId: params.sessionKey === "A" ? physicalId : "B", messages: [] };
+    return {};
+  };
+  const socket = globalThis.fixtureSocket;
+  socket.hooks.onHello(basicHello);
+  await new Promise(setImmediate);
+  state.editDraft("Old draft");
+  const read = Promise.withResolvers();
+  const file = { name: "late.png", type: "image/png", arrayBuffer: () => read.promise };
+  const picking = state.readDraftImages([file], state.captureComposerView());
+  await state.openSession("B");
+  physicalId = "A-replacement";
+  await state.refreshSessions();
+  await state.openSession("A");
+  assert.equal(state.composerDraft().text, "");
+  state.editDraft("Replacement draft");
+  read.resolve(Uint8Array.from(Buffer.from(fixturePng, "base64")).buffer);
+  await picking;
+  assert.equal(state.composerDraft().text, "Replacement draft");
+  assert.equal(state.composerDraft().images.length, 0);
+  assert.equal(state.composerDraft().error, "");
+  const commit = (sessionId, id) => socket.hooks.onEvent("session.message", {
+    sessionKey: "A", session: { sessionId }, messageId: id, message: { role: "user", content: id },
+  }, socket, { epoch: socket.epoch });
+  commit("A-original", "retired");
+  commit(physicalId, "current");
+  assert.deepEqual(turns(), ["current"]);
+});
+
+test("basic re-entry keeps fresh run evidence and reloads canonical replies after an unlinked final", async (context) => {
+  setupFixture(context);
+  const scope = { sessionKey: "A", sessionId: "A-instance" };
+  const canonical = ["answer", "peer"].map((id) => ({
+    __openclaw: { id }, role: "assistant", content: "Same answer", timestamp: 100,
+  }));
+  let held;
+  let finished = false;
+  globalThis.fixtureRequest = async (method, params) => {
+    if (method === "sessions.list") return { sessions: [{ key: "A" }, { key: "B" }] };
+    if (method === "chat.history" && params.sessionKey === "A") {
+      if (held) await held.promise;
+      return { ...scope, messages: finished ? canonical : [] };
+    }
+    return {};
+  };
+  const socket = globalThis.fixtureSocket;
+  socket.hooks.onHello(basicHello);
+  await new Promise(setImmediate);
+  const emit = (runId, status, content) => socket.hooks.onEvent("chat", {
+    sessionKey: "A", runId, state: status, message: { role: "assistant", content },
+  }, socket, { epoch: socket.epoch });
+  emit("stale", "delta", "Old partial");
+  await state.openSession("B");
+  held = Promise.withResolvers();
+  const opening = state.openSession("A");
+  emit("fresh", "delta", "Fresh partial");
+  held.resolve();
+  await opening;
+  assert.deepEqual(turns(), ["Fresh partial"]);
+  assert.equal(state.canSubmitChat("Follow up", 0), false);
+  finished = true;
+  emit("fresh", "final", "Same answer");
+  await new Promise(setImmediate);
+  assert.deepEqual(state.timeline().map(({ canonicalId }) => canonicalId), ["answer", "peer"]);
+  assert.equal(state.canSubmitChat("Follow up", 0), true);
 });
 
 test("first-chat creation migrates the current empty-view draft and fences a stale create", async () => {

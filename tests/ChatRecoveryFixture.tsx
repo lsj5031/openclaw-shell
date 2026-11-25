@@ -24,6 +24,10 @@ mount(() => (
       <Button size="sm" onPress={peer.finishAcknowledgment}>Release ACK</Button>
       <Text>{(revision(), peer.composerWire())}</Text>
     </View>
+    <View style={{ flexDirection: "row", gap: 6 }}>
+      <Button size="sm" onPress={peer.completeBeforeHistory}>Finish before recovery history</Button>
+      <Button size="sm" onPress={peer.showArtifactExamples}>Show PNG artifacts</Button>
+    </View>
     <ChatWindow />
   </View>
 ));
