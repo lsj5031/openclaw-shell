@@ -1,12 +1,13 @@
 // Entry point: one tray icon, one chat window that closes into it.
 
 import { effect, mount, untracked } from "nsh";
-import { Tray, Window } from "nsh/desktop";
+import { displays, Tray, Window, type TrayClickEvent } from "nsh/desktop";
 
 import trayIcon from "./assets/claw.svg";
 
 import { ChatWindow } from "./windows/ChatWindow";
 import { TrayPanel } from "./windows/TrayPanel";
+import { trayPanelPosition, trayPanelSize } from "./windows/tray-placement";
 import { config, nodeState, operatorState, restartNode, start, stop, turnOffNode } from "./lib/state";
 
 function showMain(): void {
@@ -15,22 +16,14 @@ function showMain(): void {
   main?.focus();
 }
 
-function showTrayPanel(bounds: { origin: { x: number; y: number }; size: { width: number; height: number } } | null): void {
-  const width = 340;
-  const height = 372;
-  const options: Parameters<typeof Window.open>[1] = {
+function showTrayPanel({ bounds }: TrayClickEvent): void {
+  const panel = Window.open(() => <TrayPanel />, {
     id: "tray-panel",
     kind: "popup",
-    defaultSize: { width, height },
+    defaultSize: trayPanelSize,
+    defaultPosition: trayPanelPosition(bounds, displays()),
     closeOnBlur: true,
-  };
-  if (bounds) {
-    options.defaultPosition = {
-      x: Math.max(8, Math.round(bounds.origin.x + bounds.size.width - width)),
-      y: Math.max(8, Math.round(bounds.origin.y - height - 8)),
-    };
-  }
-  const panel = Window.open(() => <TrayPanel />, options);
+  });
   panel.show();
   panel.focus();
 }
@@ -69,7 +62,7 @@ function App() {
         { type: "separator" },
         { label: "Quit", role: "quit" },
       ],
-      onClick: (event) => showTrayPanel(event.bounds),
+      onClick: showTrayPanel,
     });
     return () => Tray.set(null);
   });
