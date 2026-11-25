@@ -1,7 +1,8 @@
 import { mount, signal, Text, View } from "nsh";
 import type { Message } from "../lib/model/timeline";
-import { timeline } from "../lib/state";
+import { profile, timeline } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
+import { fixtureProfile } from "./fixture-profile";
 
 const midnight = new Date();
 midnight.setHours(0, 0, 0, 0);
@@ -22,6 +23,7 @@ const reply: Message = {
   blocks: [{ kind: "text", text: "Live reply" }],
 };
 let sequence = 0;
+profile.set(fixtureProfile);
 timeline.set([...history, reply]);
 
 function advance() {

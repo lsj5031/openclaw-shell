@@ -1,20 +1,20 @@
 // A visual fixture for the transcript: two days, a tool result, and a reply.
-// Run `nsh run tests/TimelineFixture.tsx`; it uses no gateway or profile.
+// Run `nsh run tests/TimelineFixture.tsx`; it uses a local fixture profile.
 
 import { mount } from "nsh";
 
 import { profile, timeline } from "../lib/state";
 import { historyMessages } from "../lib/model/timeline";
 import { ChatWindow } from "../windows/ChatWindow";
+import { fixtureProfile } from "./fixture-profile";
 
 const now = Date.now();
 const yesterday = now - 24 * 60 * 60 * 1000;
 
 profile.set({
-  gatewayUrl: "wss://192.0.2.10:49199", gatewayId: "fixture", friendlyName: "Fixture", isLocal: false,
-  appDir: "", profileRoot: "", stateDir: "", deviceId: "", publicKey: "", requiresV2Signature: false,
-  sharedGatewayToken: "fixture-token", operatorToken: null, operatorScopes: null, nodeToken: null,
-  nodeScopes: null, createdAt: null, settings: {},
+  ...fixtureProfile,
+  gatewayUrl: "wss://192.0.2.10:49199",
+  sharedGatewayToken: "fixture-token",
 });
 
 timeline.set([
