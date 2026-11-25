@@ -284,18 +284,23 @@ function sessionTime(ts: number): string {
 
 type TimelineRow = { kind: "message"; key: string; message: ChatMessage; day?: string };
 const rowsByMessage = new WeakMap<ChatMessage, TimelineRow>();
+const showThinking = computed(() => config().showThinking);
+
+function visibleBlock(block: Block): boolean {
+  return block.kind !== "tool" && (block.kind !== "thinking" || showThinking());
+}
 
 /** Tool-only turns are internal: the transcript shows what OpenClaw said, not its steps. */
 const timelineRows = computed((): TimelineRow[] => {
   const rows: TimelineRow[] = [];
   let lastDay = "";
   for (const message of timeline()) {
-    const toolOnly =
+    const hidden =
       message.role === "assistant" &&
       !message.notice &&
       message.blocks.length > 0 &&
-      message.blocks.every((block) => block.kind === "tool");
-    if (toolOnly) continue;
+      !message.blocks.some(visibleBlock);
+    if (hidden) continue;
     const key = dayKey(message.ts);
     const day = key && key !== lastDay ? dayLabel(message.ts) : undefined;
     if (key) lastDay = key;
@@ -574,13 +579,16 @@ function DayDivider(props: { label: string }) {
 function MessageBlocks(props: { message: ChatMessage }) {
   return (
     <View style={{ flexDirection: "column" }}>
-      <Each of={props.message.blocks.filter((block) => block.kind !== "tool")}
+      <Each of={props.message.blocks.filter(visibleBlock)}
         key={(item, index) => item.kind === "file" ? `${index}:file:${item.artifactId ?? ""}:${item.path}` : `${index}:${item.kind}`}>
         {(block) =>
           block().kind === "thinking" ? (
-            <Text style={{ fontSize: 12, lineHeight: 19, color: colors.mutedForeground }}>
-              {(block() as Extract<Block, {kind: "thinking"}>).text}
-            </Text>
+            <View style={{ borderLeftWidth: 2, borderColor: colors.line, paddingLeft: 8, marginBottom: 4 }}>
+              <Text style={{ fontSize: 10, color: colors.faint }}>Thinking</Text>
+              <Text style={{ fontSize: 12, lineHeight: 18, color: colors.mutedForeground }}>
+                {(block() as Extract<Block, {kind: "thinking"}>).text}
+              </Text>
+            </View>
           ) : block().kind === "file" ? (
             <View style={{ marginTop: 4 }}>
               <ArtifactCard file={() => block() as CardFile} />
@@ -968,6 +976,8 @@ function SessionGroupView(props: { group: () => { key: string; label: string; ro
   );
 }
 
+import { Switch } from "../components/ui/switch";
+
 function SettingsPanel() {
   const panel = createAnimatedValue(0);
   effect(() => {
@@ -978,40 +988,19 @@ function SettingsPanel() {
     }
     void animate(panel, open ? 1 : 0, open ? motion.default : motion.fast);
   });
-  const row = (label: string, value: boolean, onPress: () => void, hint: string) => {
-    const sink = pressSink();
-    return (
-      <View
-        role="button"
-        accessibilityLabel={`${label}: ${value ? "on" : "off"}`}
-        onPress={onPress}
-        focusable
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingVertical: 10,
-          paddingHorizontal: 6,
-          marginHorizontal: -6,
-          borderRadius: 6,
-          borderBottomWidth: stroke.hairline,
-          borderBottomColor: colors.line,
-          gap: 12,
-          ...pressTransition("background-color, opacity"),
-        }}
-        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-        activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
-        focusVisibleStyle={focusRing()}
-      >
-        <View style={{ flexDirection: "column", gap: 2 }}>
-          <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>{label}</Text>
-          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{hint}</Text>
-        </View>
-        <Badge tone={value ? "accent" : "neutral"} variant="outline" size="sm">
-          {value ? "on" : "off"}
-        </Badge>
-      </View>
-    );
+  const thinkingHint = () => {
+    if (showSettings() && config().showThinking && !loadingHistory()) {
+      const messages = timeline();
+      if (messages.length && !messages.some(message =>
+        message.blocks.some(block => block.kind === "thinking" && block.text.trim()))) {
+        return "No thinking text in the loaded messages.";
+      }
+    }
+    return "Only thinking text supplied by the model is available.";
+  };
+  const switchRow: ViewStyle = {
+    flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between",
+    minHeight: 36, paddingHorizontal: 4, borderRadius: 6,
   };
 
   return (
@@ -1022,7 +1011,7 @@ function SettingsPanel() {
         position: "absolute",
         top: 52,
         right: 12,
-        bottom: 12,
+        maxHeight: "80%",
         width: 336,
         padding: 16,
         gap: 8,
@@ -1049,23 +1038,30 @@ function SettingsPanel() {
         />
       </View>
       <View style={{ height: stroke.hairline, backgroundColor: colors.line }} />
-      <Scroll testID={showSettings() ? "settings-content" : undefined} style={{ flex: 1, minHeight: 0 }}>
-        <View style={{ flexDirection: "column", gap: 4 }}>
-          <Text style={{ fontSize: 11, color: colors.mutedForeground, marginBottom: 6 }}>
-            {profile()?.gatewayUrl ?? ""} · device {profile()?.deviceId.slice(0, 10) ?? ""}…
-          </Text>
-          {row("Show thinking", config().showThinking, () => patchConfig({ showThinking: !config().showThinking }), "Render the model's thinking blocks")}
+      <Scroll testID={showSettings() ? "settings-content" : undefined} style={{ flexShrink: 1, minHeight: 0 }}>
+        <View style={{ gap: 8, padding: 2 }}>
+          <View style={{ gap: 2 }}>
+            <Switch
+              accessibilityLabel="Show thinking"
+              checked={config().showThinking}
+              onChange={({ checked }) => patchConfig({ showThinking: checked })}
+              style={switchRow}
+              focusVisibleStyle={focusRing()}
+            >
+              <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Show thinking</Text>
+            </Switch>
+            <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{thinkingHint()}</Text>
+          </View>
           <NodeSettings />
-          {row("Start hidden in tray", config().startHidden, () => patchConfig({ startHidden: !config().startHidden }), "Launch without the chat window")}
-          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-            operator: {operatorState()} {operatorDetail() ? `· ${operatorDetail()}` : ""}
-          </Text>
-          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-            node: {nodeState()} {nodeDetail() ? `· ${nodeDetail()}` : ""}
-          </Text>
-          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-            active session: {activeKey() || "none"}
-          </Text>
+          <Switch
+            accessibilityLabel="Start hidden in tray"
+            checked={config().startHidden}
+            onChange={({ checked }) => patchConfig({ startHidden: checked })}
+            style={switchRow}
+            focusVisibleStyle={focusRing()}
+          >
+            <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Start hidden in tray</Text>
+          </Switch>
         </View>
       </Scroll>
     </View>
