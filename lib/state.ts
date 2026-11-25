@@ -32,6 +32,7 @@ interface Config {
   showTools: boolean;
   nodeEnabled: boolean;
   tierB: boolean;
+  allowAllCommands: boolean;
   startHidden: boolean;
   allowlist: Array<{ executable: string; args: string[] }>;
   activeSession: string | null;
@@ -46,6 +47,7 @@ const DEFAULT_CONFIG: Config = {
   showTools: true,
   nodeEnabled: true,
   tierB: false,
+  allowAllCommands: false,
   startHidden: false,
   allowlist: [],
   activeSession: null,
@@ -86,9 +88,11 @@ function loadConfig(): Config {
     const allowlist = Array.isArray(parsed.allowlist) ? parsed.allowlist.filter(entry =>
       entry && typeof entry.executable === "string" && Array.isArray(entry.args) &&
       entry.args.every(arg => typeof arg === "string")) : [];
-    return { ...DEFAULT_CONFIG, ...parsed, tokens: parsed.tokens ?? {}, allowlist,
+    const next = { ...DEFAULT_CONFIG, ...parsed, tokens: parsed.tokens ?? {}, allowlist,
       nodeEnabled: parsed.nodeEnabled === undefined || parsed.nodeEnabled === true,
-      tierB: parsed.tierB === true && allowlist.length > 0 };
+      tierB: parsed.tierB === true && allowlist.length > 0,
+      allowAllCommands: parsed.allowAllCommands === true };
+    return next;
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -128,9 +132,10 @@ export function patchConfig(patch: Partial<Config>): boolean {
     const retained = current.allowlist.filter(existing => next.allowlist.some(entry =>
       entry.executable === existing.executable && JSON.stringify(entry.args) === JSON.stringify(existing.args)));
     config.set({ ...current, nodeEnabled: current.nodeEnabled && next.nodeEnabled,
-      tierB: current.tierB && next.tierB, allowlist: retained });
+      tierB: current.tierB && next.tierB, allowAllCommands: current.allowAllCommands && next.allowAllCommands,
+      allowlist: retained });
   }
-  if (started && (patch.tierB !== undefined || patch.allowlist !== undefined)) refreshNode();
+  if (started && (patch.tierB !== undefined || patch.allowAllCommands !== undefined || patch.allowlist !== undefined)) refreshNode();
   return saved;
 }
 
@@ -505,7 +510,7 @@ async function maybeStartNode(force = false): Promise<void> {
     nodeDetail.set("Another OpenClaw Shell owns this node.");
     return;
   }
-  const commands = config().tierB ? [...TIER_A, ...TIER_B] : [...TIER_A];
+  const commands = config().allowAllCommands || config().tierB ? [...TIER_A, ...TIER_B] : [...TIER_A];
   node?.stop();
   node = new GatewaySocket(
     "node",
@@ -529,6 +534,7 @@ async function maybeStartNode(force = false): Promise<void> {
           void dispatchInvoke(socket, invoke, {
             tierB: config().tierB,
             allowlist: config().allowlist,
+            allowAllCommands: config().allowAllCommands,
           });
         }
       },

@@ -34,7 +34,7 @@ globalThis.nodeLifecycleFixture = {
   },
 };
 const mocks = {
-  nsh: "export const { signal } = globalThis.nodeLifecycleFixture",
+  nsh: "export const { signal } = globalThis.nodeLifecycleFixture; export function openUrl() { throw Error('unexpected openUrl'); }",
   "openclaw-shell/native": "export const { Profile } = globalThis.nodeLifecycleFixture",
   "./gateway/socket": "export const { Socket: GatewaySocket } = globalThis.nodeLifecycleFixture",
   "./gateway/node": "export function dispatchInvoke() {}",
@@ -72,6 +72,7 @@ test("node off survives watcher checks, restart and a failed attempt to re-enabl
   writable = true;
   state.restartNode();
   assert.equal(nodes().length, 2);
+  assert.equal(nodes().at(-1).commands.includes("system.run"), false);
   const approval = { executable: "C:\\Tools\\sample.exe", args: ["--version"] };
   assert.equal(state.patchConfig({ tierB: true }), false);
   assert.equal(state.patchConfig({ allowlist: [approval], tierB: true }), true);
@@ -85,4 +86,24 @@ test("node off survives watcher checks, restart and a failed attempt to re-enabl
   state.stop();
   context.mock.timers.tick(15000);
   assert.equal(nodes().length, starts);
+});
+
+test("unrestricted commands require an explicit saved choice and revocation takes effect immediately", async context => {
+  const state = await import("../lib/state.ts");
+  context.after(() => { state.stop(); writable = true; });
+  const allowlist = [{ executable: "C:\\Tools\\sample.exe", args: [] }];
+  for (const policy of [null, {}, { allowAllCommands: "true" }, { tierB: true, allowlist }, { allowAllCommands: true }]) {
+    persisted = policy === null ? "" : JSON.stringify(policy);
+    const original = persisted;
+    state.start();
+    assert.equal(state.config().allowAllCommands, policy?.allowAllCommands === true);
+    assert.equal(state.config().tierB, policy?.tierB === true);
+    assert.equal(persisted, original);
+    state.stop();
+  }
+  state.start();
+  writable = false;
+  assert.equal(state.patchConfig({ allowAllCommands: false }), false);
+  assert.equal(state.config().allowAllCommands, false);
+  assert.equal(sockets.at(-1).commands.includes("system.run"), false);
 });

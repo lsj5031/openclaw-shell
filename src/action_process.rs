@@ -1,8 +1,10 @@
-use super::actions::Action;
+use super::actions::{Action, ROUTING_NAMES, RoutingEnv};
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read};
 use std::mem::{size_of, size_of_val, zeroed};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -86,9 +88,29 @@ fn command_line(action: &Action) -> io::Result<Vec<u16>> {
     Ok(wide)
 }
 
-fn launch(action: &Action, job: &OwnedHandle, deadline: Instant) -> io::Result<(OwnedHandle, File, File)> {
+fn child_environment(routing: &RoutingEnv, inherited: impl Iterator<Item = (OsString, OsString)>) -> Vec<u16> {
+    let mut vars: Vec<_> = inherited.filter(|(name, _)| {
+        !ROUTING_NAMES.iter().any(|marker| name.eq_ignore_ascii_case(marker))
+    }).collect();
+    vars.extend(routing.entries().iter().map(|(name, value)| (OsString::from(name), OsString::from(value))));
+    vars.sort_by_cached_key(|(name, _)| name.to_string_lossy().to_uppercase().encode_utf16().collect::<Vec<_>>());
+    let mut block = Vec::new();
+    for (name, value) in vars {
+        block.extend(name.encode_wide());
+        block.push(u16::from(b'='));
+        block.extend(value.encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+fn launch(action: &Action, cwd: Option<&str>, routing: Option<&RoutingEnv>, job: &OwnedHandle, deadline: Instant) -> io::Result<(OwnedHandle, File, File)> {
     let executable: Vec<_> = action.executable.encode_utf16().chain([0]).collect();
+    let directory: Option<Vec<u16>> = cwd.map(|path| path.encode_utf16().chain([0]).collect());
     let mut line = command_line(action)?;
+    let environment = routing.filter(|env| !env.entries().is_empty())
+        .map(|env| child_environment(env, std::env::vars_os()));
     let (stdin, input) = pipe()?;
     drop(input);
     let (stdout, out) = pipe()?;
@@ -115,8 +137,9 @@ fn launch(action: &Action, job: &OwnedHandle, deadline: Instant) -> io::Result<(
         let mut info = zeroed();
         if Instant::now() >= deadline { return Err(io::ErrorKind::TimedOut.into()); }
         checked(CreateProcessW(executable.as_ptr(), line.as_mut_ptr(), null(), null(), 1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED, null(), null(), &startup.StartupInfo,
-            &mut info))?;
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+            environment.as_ref().map_or(null(), |block| block.as_ptr().cast()),
+            directory.as_ref().map_or(null(), |path| path.as_ptr()), &startup.StartupInfo, &mut info))?;
         let process = OwnedHandle::from_raw_handle(info.hProcess);
         let thread = OwnedHandle::from_raw_handle(info.hThread);
         if Instant::now() >= deadline { return Err(io::ErrorKind::TimedOut.into()); }
@@ -145,9 +168,9 @@ fn read_available(pipe: &mut File, output: &mut Vec<u8>, remaining: &mut usize,
     Ok(count)
 }
 
-pub(super) fn run(action: &Action, started: Instant, timeout: Duration) -> io::Result<Value> {
+pub(super) fn run(action: &Action, cwd: Option<&str>, routing: Option<&RoutingEnv>, started: Instant, timeout: Duration) -> io::Result<Value> {
     let job = job()?;
-    let (child, mut stdout, mut stderr) = launch(action, &job, started + timeout)?;
+    let (child, mut stdout, mut stderr) = launch(action, cwd, routing, &job, started + timeout)?;
     let mut out = Vec::new();
     let mut err = Vec::new();
     let mut remaining = OUTPUT_LIMIT;
@@ -215,8 +238,34 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn read_routing_fixture() {
+        let context: Value = serde_json::from_str(&std::env::var("OPENCLAW_CHANNEL_CONTEXT").unwrap()).unwrap();
+        assert_eq!(context, json!({"sender":{"id":"alice"},"chat":{"id":"room:雪"}}));
+        assert_eq!(std::env::var("OPENCLAW_SUBAGENT_EXEC").unwrap(), "1");
+        assert!(std::env::var_os("SystemRoot").is_some());
+    }
+
+    #[test]
+    fn launches_child_with_validated_routing_environment() {
+        let routing: RoutingEnv = serde_json::from_value(json!({"OPENCLAW_SUBAGENT_EXEC":"1",
+            "OPENCLAW_CHANNEL_CONTEXT":r#"{"sender":{"id":"alice"},"chat":{"id":"room:雪"}}"#})).unwrap();
+        let result = run(&fixture("read_routing_fixture"), None, Some(&routing), Instant::now(), Duration::from_secs(5)).unwrap();
+        assert_eq!(result["exitCode"], 0, "{result}");
+        assert!(result["stdout"].as_str().unwrap().contains("1 passed"));
+    }
+
+    #[test]
+    fn routing_block_replaces_both_inherited_markers_case_insensitively() {
+        let inherited = [("openclaw_channel_CONTEXT", "stale"), ("OpenClaw_Subagent_Exec", "stale"), ("Path", "本地")];
+        let routing: RoutingEnv = serde_json::from_value(json!({"OPENCLAW_SUBAGENT_EXEC":"1"})).unwrap();
+        let block = child_environment(&routing, inherited.into_iter().map(|(name, value)| (name.into(), value.into())));
+        assert_eq!(String::from_utf16(&block).unwrap(), "OPENCLAW_SUBAGENT_EXEC=1\0Path=本地\0\0");
+    }
+
+    #[test]
     fn completes_and_caps_combined_output() {
-        let result = run(&fixture("write_output"), Instant::now(), Duration::from_secs(5)).unwrap();
+        let result = run(&fixture("write_output"), None, None, Instant::now(), Duration::from_secs(5)).unwrap();
         assert_eq!(result["success"], true);
         assert_eq!(result["exitCode"], 0);
         assert!(result["error"].is_null());
@@ -227,7 +276,7 @@ mod tests {
     #[test]
     fn timeout_closes_job_including_descendant_holding_pipes() {
         let started = Instant::now();
-        let result = run(&fixture("parent_fixture"), started, Duration::from_secs(2)).unwrap();
+        let result = run(&fixture("parent_fixture"), None, None, started, Duration::from_secs(2)).unwrap();
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(result["timedOut"], true);
         assert_eq!(result["success"], false);

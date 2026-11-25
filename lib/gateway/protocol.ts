@@ -22,6 +22,12 @@ export interface LocalAction {
   args: string[];
 }
 
+export interface ActionPolicy {
+  tierB: boolean;
+  allowlist: LocalAction[];
+  allowAllCommands?: boolean;
+}
+
 const shellPrograms = /^(?:cmd|powershell|pwsh|sh|bash|wsl)\.exe$/i;
 
 export function isLocalAction(value: unknown): value is LocalAction {
@@ -39,14 +45,42 @@ export function isLocalAction(value: unknown): value is LocalAction {
 const runFields = new Set(["command", "rawCommand", "cwd", "timeoutMs", "agentId", "sessionKey",
   "approved", "approvalDecision", "approvalSource", "runId", "suppressNotifyOnExit",
   "needsScreenRecording", "systemRunPlan", "env", "executionContext"]);
+const prepareFields = new Set(["command", "rawCommand", "cwd", "agentId", "sessionKey",
+  "security", "ask", "strictInlineEval", "env", "executionContext"]);
 const planFields = new Set(["argv", "commandText", "commandPreview", "cwd", "agentId", "sessionKey"]);
 
 function displayCommand(argv: string[]): string {
   return argv.map(arg => !arg || /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg).join(" ");
 }
 
-function validRunMetadata(params: Record<string, unknown>, argv: string[]): boolean {
-  if (params.cwd != null || params.env != null || params.executionContext != null) return false;
+function validRoutingEnv(env: unknown): boolean {
+  if (env === null || typeof env !== "object" || Array.isArray(env)) return false;
+  return Object.entries(env).every(([name, value]) => {
+    if (name === "OPENCLAW_SUBAGENT_EXEC") return value === "1";
+    if (name !== "OPENCLAW_CHANNEL_CONTEXT" || typeof value !== "string") return false;
+    try {
+      const context = JSON.parse(value);
+      if (!context || typeof context !== "object" || Array.isArray(context)) return false;
+      const entries = Object.entries(context);
+      return entries.length > 0 && entries.every(([key, entry]) => {
+        if ((key !== "sender" && key !== "chat") || !entry || typeof entry !== "object") return false;
+        const id = (entry as { id?: unknown }).id;
+        return Object.keys(entry).length === 1 && typeof id === "string" && id.trim().length > 0 &&
+          !/[\u0000-\u001f\u007f-\u009f]/u.test(id);
+      });
+    } catch {
+      return false;
+    }
+  });
+}
+
+function validRunMetadata(params: Record<string, unknown>, argv: string[], allowAll: boolean): boolean {
+  if (!allowAll && (params.cwd != null || params.env != null || params.executionContext != null)) return false;
+  if (allowAll) {
+    if (params.cwd != null && (typeof params.cwd !== "string" || !params.cwd.trim() || params.cwd.includes("\0"))) return false;
+    if (params.env != null && !validRoutingEnv(params.env)) return false;
+    if (params.executionContext != null) return false;
+  }
   for (const key of ["agentId", "sessionKey", "runId"]) {
     if (params[key] != null && typeof params[key] !== "string") return false;
   }
@@ -57,25 +91,29 @@ function validRunMetadata(params: Record<string, unknown>, argv: string[]): bool
   if (params.approvalDecision != null && params.approvalDecision !== "allow-once" && params.approvalDecision !== "allow-always") return false;
   if (params.approvalSource != null && params.approvalSource !== "ask-fallback" && params.approvalSource !== "auto-review") return false;
   const text = displayCommand(argv);
-  if (params.rawCommand != null && params.rawCommand !== text) return false;
+  const preview = allowAll && argv.length === 5 && argv[0].toLowerCase() === "cmd.exe" &&
+    argv[1] === "/d" && argv[2] === "/s" && argv[3] === "/c" ? argv[4] : null;
+  if (params.rawCommand != null && params.rawCommand !== text && params.rawCommand !== preview) return false;
   if (params.systemRunPlan == null) return true;
   if (typeof params.systemRunPlan !== "object" || Array.isArray(params.systemRunPlan)) return false;
   const plan = params.systemRunPlan as Record<string, unknown>;
   const planned = plan.argv;
-  return Object.keys(plan).every(key => planFields.has(key)) && plan.cwd == null &&
+  return Object.keys(plan).every(key => planFields.has(key)) && plan.commandText === text &&
+    (plan.cwd ?? null) === (params.cwd ?? null) &&
     Array.isArray(planned) && planned.length === argv.length && argv.every((arg, index) => arg === planned[index]) &&
-    plan.commandText === text && (plan.commandPreview == null || plan.commandPreview === text) &&
+    (plan.commandPreview == null || plan.commandPreview === text || plan.commandPreview === preview) &&
     (plan.agentId ?? null) === (params.agentId ?? null) && (plan.sessionKey ?? null) === (params.sessionKey ?? null);
 }
 
 export function actionPermission(
-  options: { tierB: boolean; allowlist: LocalAction[] },
+  options: ActionPolicy,
   command: string,
   params: unknown,
 ): "INVALID_ARGS" | "PERMISSION_DENIED" | "UNSUPPORTED_COMMAND" | null {
   if (!(TIER_B as readonly string[]).includes(command)) return "UNSUPPORTED_COMMAND";
-  if (options?.tierB !== true || !Array.isArray(options.allowlist) || !options.allowlist.length ||
-      !options.allowlist.every(isLocalAction)) return "PERMISSION_DENIED";
+  const allowAll = options?.allowAllCommands === true;
+  if (!allowAll && (options?.tierB !== true || !Array.isArray(options.allowlist) || !options.allowlist.length ||
+      !options.allowlist.every(isLocalAction))) return "PERMISSION_DENIED";
   if (!params || typeof params !== "object" || Array.isArray(params)) return "INVALID_ARGS";
   const fields = Object.keys(params);
   if (command === "system.which") {
@@ -83,12 +121,23 @@ export function actionPermission(
     return fields.length === 1 && Array.isArray(bins) && bins.length > 0 && bins.length <= 128 &&
       bins.every(name => typeof name === "string") ? null : "INVALID_ARGS";
   }
-  if (fields.some(key => !runFields.has(key))) return "INVALID_ARGS";
+  const preparing = command === "system.run.prepare";
+  const acceptedFields = preparing ? prepareFields : runFields;
+  if (fields.some(key => !acceptedFields.has(key))) return "INVALID_ARGS";
   const request = params as Record<string, unknown>;
+  if (preparing) {
+    if (("security" in request && !["deny", "allowlist", "full"].some(value => value === request.security)) ||
+        ("ask" in request && !["off", "on-miss", "always"].some(value => value === request.ask)) ||
+        ("strictInlineEval" in request && typeof request.strictInlineEval !== "boolean")) return "INVALID_ARGS";
+    if (request.security === "deny") return "PERMISSION_DENIED";
+  }
   const { command: argv, timeoutMs } = request;
-  if (!Array.isArray(argv) || !argv.length || !argv.every(arg => typeof arg === "string") ||
+  if (!Array.isArray(argv) || !argv.length || argv.length > 128 ||
+      !argv.every(arg => typeof arg === "string" && arg.length <= 32767 && !arg.includes("\0")) ||
+      !argv[0].trim() ||
       (timeoutMs != null && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) ||
-        timeoutMs <= 0 || timeoutMs > 0xffffffff)) || !validRunMetadata(request, argv)) return "INVALID_ARGS";
+        timeoutMs <= 0 || timeoutMs > 0xffffffff)) || !validRunMetadata(request, argv, allowAll)) return "INVALID_ARGS";
+  if (allowAll) return null;
   return options.allowlist.some(action => action.executable === argv[0] &&
     action.args.length === argv.length - 1 && action.args.every((arg, index) => arg === argv[index + 1]))
     ? null : "PERMISSION_DENIED";
