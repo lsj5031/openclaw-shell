@@ -13,8 +13,10 @@ import {
 } from "./gateway/protocol";
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
-import { GatewaySocket, type SocketHooks, type SocketState } from "./gateway/socket";
-import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, upsert, type Message } from "./model/timeline";
+import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
+import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, prepareSend, sendCustody, type ChatAttachment } from "./gateway/chat-protocol";
+import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
+import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, type Message } from "./model/timeline";
 
 export interface SessionSummary {
   key: string;
@@ -373,9 +375,26 @@ export async function connectGateway(input: {
 }
 
 function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): void {
+  const next = chatCapabilities(hello, scriptedOperator === socket);
+  if (!next.recoveryOwner || next.recoveryOwner !== lastRecoveryOwner) {
+    for (const session of chatSessions.values()) {
+      if (session.owner && session.owner !== next.recoveryOwner && session.delivery) {
+        setDelivery(session, { ...session.delivery, phase: "unconfirmed", params: undefined });
+        session.owner = null;
+      }
+      session.physicalId = undefined;
+      session.physicalEpoch = null;
+      session.runs.clear();
+      session.overflow = false;
+      session.stop = undefined;
+    }
+    timeline.set([]);
+  }
+  lastRecoveryOwner = next.recoveryOwner;
+  chatPolicy.set(next);
   log(`operator hello-ok · server=${(hello as any)?.server?.version ?? "?"} · protocol=${hello.protocol ?? "?"}`);
   void socket.request("sessions.subscribe", {}).catch((error) => log(String(error)));
-  if (activeKey()) void openSession(activeKey());
+  if (activeKey()) void subscribeToChat(socket, activeKey(), viewGeneration);
   void refreshSessions();
 }
 
@@ -394,6 +413,11 @@ function createOperator(
     {
       onState: (state, detail) => {
         if (operator !== socket) return stage?.onState(state, detail);
+        if (state !== "ready") {
+          chatPolicy.set(chatCapabilities(null));
+          ++historyVersion;
+          loadingHistory.set(false);
+        }
         operatorState.set(state);
         operatorDetail.set(detail ?? "");
         log(`operator ${state}${detail ? ` · ${detail}` : ""}`);
@@ -403,8 +427,8 @@ function createOperator(
         banner.set(null);
         operatorHello(socket, hello);
       },
-      onEvent: (event, payload) => {
-        if (operator === socket) onOperatorEvent(event, payload);
+      onEvent: (event, payload, source, context) => {
+        if (operator === socket && (!context || source.epoch === context.epoch)) onOperatorEvent(event, payload, context);
       },
       onIssuedToken: (token) => {
         if (operator === socket) remember(token);
@@ -434,6 +458,20 @@ export function start(): void {
   startNodeWatch();
 }
 
+export function startScriptedChat(
+  p: GatewayProfile, sign: NonNullable<SocketHooks["sign"]>,
+  sources?: { now: () => number; uuid: () => string },
+): void {
+  if (operator || p.gatewayUrl !== "ws://127.0.0.1:1") throw Error("Expected an isolated scripted chat.");
+  profile.set(p);
+  operator = createOperator(p, p.gatewayUrl, [], {
+    sign, token: "scripted", onState() {}, onHello() {}, onIssuedToken() {},
+  });
+  scriptedOperator = operator;
+  chatSources = sources ?? defaultChatSources;
+  operator.start();
+}
+
 function startNodeWatch(): void {
   started = true;
   void maybeStartNode();
@@ -451,6 +489,7 @@ function stopConnections(): void {
   const oldOperator = operator;
   const oldNode = node;
   operator = null;
+  scriptedOperator = null;
   node = null;
   oldOperator?.stop();
   oldNode?.stop();
@@ -466,9 +505,8 @@ function stopConnections(): void {
   Profile.releaseNodeLock();
 }
 
-type TimelineUpdate = (list: Message[]) => Message[];
-let replay: TimelineUpdate[] | null = null;
 let historyVersion = 0;
+let viewGeneration = 0;
 let listVersion = 0;
 let sessionLimit = 100;
 const older = signal<{ cursor: string } | { offset: number } | null>(null);
@@ -487,19 +525,70 @@ interface ChatApproval {
 }
 export const chatApprovals = signal<ChatApproval[]>([]);
 const approvalTimers = new Set<ReturnType<typeof setTimeout>>();
-const retries = new Map<string, { body: string; id: string }>();
+let scriptedOperator: GatewaySocket | null = null;
+let lastRecoveryOwner: string | null = null;
+const chatPolicy = signal(chatCapabilities(null));
+const chatChanged = signal(0);
+const defaultChatSources = { now: () => Date.now(), uuid: () => crypto.randomUUID() };
+let chatSources = defaultChatSources;
+type ChatSession = {
+  delivery?: Delivery;
+  timer?: ReturnType<typeof setTimeout>;
+  owner: string | null;
+  physicalId?: string;
+  physicalEpoch: number | null;
+  snapshotRun?: string;
+  reads: number;
+  trailingRead?: boolean;
+  runs: Map<string, RunFact>;
+  overflow: boolean;
+  stop?: { runId: string; phase: "stopping" | "unconfirmed" | "denied" };
+};
+const chatSessions = new Map<string, ChatSession>();
+const notifyChat = () => chatChanged.update((value) => value + 1);
+
+function sessionChat(key: string): ChatSession {
+  let session = chatSessions.get(key);
+  if (!session) {
+    session = { owner: null, physicalEpoch: null, reads: 0, runs: new Map(), overflow: false };
+    chatSessions.set(key, session);
+  }
+  return session;
+}
+
+function retireChatSession(key: string): void {
+  const session = chatSessions.get(key);
+  if (session?.timer !== undefined) clearTimeout(session.timer);
+  chatSessions.delete(key);
+  sending.update((values) => { const next = { ...values }; delete next[key]; return next; });
+  sendErrors.update((values) => { const next = { ...values }; delete next[key]; return next; });
+  notifyChat();
+}
+
+function setDelivery(session: ChatSession, delivery: Delivery): void {
+  session.delivery = delivery;
+  if (!delivery.params && session.timer !== undefined) {
+    clearTimeout(session.timer);
+    session.timer = undefined;
+  }
+  notifyChat();
+}
+
 export const hasOlderHistory = () => older() !== null;
 
 function clearChat(): void {
   ++historyVersion;
   ++listVersion;
-  replay = null;
+  ++viewGeneration;
   sessionLimit = 100;
   previewChecked.clear();
   previewPending.clear();
   firstChecked.clear();
   firstPending.clear();
-  retries.clear();
+  for (const key of chatSessions.keys()) retireChatSession(key);
+  chatPolicy.set(chatCapabilities(null));
+  lastRecoveryOwner = null;
+  chatSources = defaultChatSources;
   for (const timeout of approvalTimers) clearTimeout(timeout);
   approvalTimers.clear();
   sessions.set([]);
@@ -528,13 +617,32 @@ function inTimeOrder(list: Message[]): Message[] {
   return list.slice().sort((a, b) => a.ts - b.ts);
 }
 
-function updateConversation(key: string, change: TimelineUpdate): void {
+function updateConversation(key: string, change: (list: Message[]) => Message[]): void {
   if (!key || activeKey() !== key) return;
-  replay?.push(change);
-  timeline.update((list) => inTimeOrder(change(list)));
+  timeline.update((list) => {
+    const next = change(list);
+    return next === list || next.length === list.length ? next : inTimeOrder(next);
+  });
 }
 
-function onOperatorEvent(event: string, payload: any): void {
+function storeRun(session: ChatSession, fact: RunFact): boolean {
+  const previous = session.runs.get(fact.runId);
+  if (!previous && session.runs.size >= 64) {
+    session.overflow = true;
+    notifyChat();
+    return false;
+  }
+  const next = recordRun(previous, fact);
+  if (next === previous) return false;
+  session.runs.set(fact.runId, next);
+  if (next.phase !== "active" && session.stop?.runId === fact.runId) session.stop = undefined;
+  if (!previous || previous.phase !== next.phase ||
+      (previous.phase === "active" && next.phase === "active" &&
+        (previous.responding !== next.responding || previous.route !== next.route || previous.epoch !== next.epoch))) notifyChat();
+  return true;
+}
+
+function onOperatorEvent(event: string, payload: any, context?: EventContext): void {
   const key = payload?.sessionKey ?? payload?.key ?? payload?.session?.key ?? payload?.id;
   if (event === "exec.approval.resolved") {
     chatApprovals.update((items) => items.filter((item) => item.id !== payload?.id));
@@ -562,11 +670,31 @@ function onOperatorEvent(event: string, payload: any): void {
     return;
   }
   if (event === "chat" || event === "session.message") {
+    if (event === "chat" && context && key && typeof payload?.runId === "string" && payload.runId &&
+      (key === activeKey() || chatSessions.has(key))) {
+      const session = sessionChat(key);
+      const phase = payload.state;
+      const runId = payload.runId;
+      if (chatPolicy().recoveryOwner && payload.sessionId !== session.physicalId) return;
+      if (phase === "final" || phase === "error" || phase === "aborted") {
+        if (!storeRun(session, { runId, phase }) && session.runs.has(runId)) return;
+      } else if (phase === "delta" || phase === "status") {
+        if (session.runs.get(runId)?.phase && session.runs.get(runId)?.phase !== "active") return;
+        storeRun(session, { runId, phase: "active", epoch: context.epoch, route: false,
+          responding: phase === "delta" && (!!payload.text || !!payload.deltaText || !!payload.message?.content?.length) });
+      }
+    }
     updateConversation(key, (list) => event === "chat" ? applyChatEvent(list, payload, transcriptOptions) : commitMessage(list, payload, transcriptOptions));
     return;
   }
   if (event === "sessions.changed" || event === "session.created" || event === "session.deleted") {
-    if (key === activeKey() && (event === "session.deleted" || payload?.reason === "delete")) void openSession("");
+    if (key && (event === "session.deleted" || payload?.reason === "delete" || payload?.reason === "reset")) {
+      retireChatSession(key);
+      if (key === activeKey()) {
+        timeline.set([]);
+        void openSession(payload?.reason === "reset" ? key : "");
+      }
+    }
     scheduleRefresh();
   }
 }
@@ -816,12 +944,14 @@ export async function newSession(): Promise<void> {
   if (!socket || operatorState() !== "ready" || creatingSession()) return;
   creatingSession.set(true);
   const previous = activeKey();
+  const view = viewGeneration;
+  const epoch = socket.epoch;
   try {
     const result = await socket.request("sessions.create", {});
-    if (operator !== socket) return;
+    if (operator !== socket || socket.epoch !== epoch) return;
     if (!result?.key) throw new Error("Gateway did not return a session key");
     ++listVersion;
-    if (activeKey() === previous) {
+    if (viewGeneration === view && activeKey() === previous) {
       if (!previous && drafts()[""]) {
         drafts.update((values) => ({ ...values, "": "", [result.key]: values[""] }));
       }
@@ -838,9 +968,11 @@ export async function newSession(): Promise<void> {
 export async function deleteSession(key: string): Promise<void> {
   const socket = operator;
   if (!key || operatorState() !== "ready" || !socket) return;
+  const epoch = socket.epoch;
   try {
     await socket.request("sessions.delete", { key });
-    if (operator !== socket) return;
+    if (operator !== socket || socket.epoch !== epoch) return;
+    retireChatSession(key);
     if (activeKey() === key) await openSession("");
     if (operator === socket) await refreshSessions();
   } catch (error) {
@@ -876,7 +1008,7 @@ export async function openSession(key: string): Promise<void> {
     void operator?.request("sessions.messages.unsubscribe", { key: previous }).catch((error) => log(String(error)));
   }
   ++historyVersion;
-  replay = null;
+  const view = ++viewGeneration;
   activeKey.set(key);
   const gatewayId = profile()?.gatewayId;
   if (gatewayId !== undefined && (config().activeSession !== key || config().gatewayId !== gatewayId)) {
@@ -886,9 +1018,17 @@ export async function openSession(key: string): Promise<void> {
   older.set(null);
   loadingHistory.set(false);
   if (!key || !operator) return;
-  void operator.request("sessions.messages.subscribe", { key }).catch((error) => log(String(error)));
   void acknowledgeRead(key);
-  await loadHistory(false);
+  await subscribeToChat(operator, key, view);
+}
+
+async function subscribeToChat(socket: GatewaySocket, key: string, view: number): Promise<void> {
+  const epoch = socket.epoch;
+  const subscribed = socket.request("sessions.messages.subscribe", { key }).catch(() => false);
+  if (chatPolicy().recoveryOwner && await subscribed === false) return;
+  if (operator === socket && socket.epoch === epoch && view === viewGeneration && activeKey() === key) {
+    await loadHistory(false);
+  }
 }
 
 /** A gateway-relative artifact URL, resolved against the active WebSocket's HTTP origin. */
@@ -1094,96 +1234,206 @@ const transcriptOptions = { showThinking: true };
 
 export async function loadHistory(earlier: boolean): Promise<void> {
   const key = activeKey();
+  const socket = operator;
   const selector = earlier ? older() : {};
-  if (!operator || !key || !selector || (earlier && loadingHistory())) return;
+  if (!socket || !key || !selector || loadingHistory()) return;
+  const epoch = socket.epoch;
   const version = ++historyVersion;
-  const pending: TimelineUpdate[] = [];
-  if (!earlier) replay = pending;
+  const policy = chatPolicy();
+  let session = sessionChat(key);
+  const delivery = session.delivery;
+  const receiptId = !earlier && policy.recoveryOwner && session.owner === policy.recoveryOwner &&
+    delivery && blocksSend(delivery) && session.reads < 2 && chatSources.now() < delivery.deadline ? delivery.id : null;
+  if (receiptId) session.reads++;
+  const current = () => operator === socket && socket.epoch === epoch && version === historyVersion &&
+    chatSessions.get(key) === session;
   loadingHistory.set(true);
   try {
-    const page = await operator.request("chat.history", { sessionKey: key, ...selector });
-    if (version !== historyVersion || (page.sessionKey && page.sessionKey !== key)) return;
+    const page = await socket.request("chat.history", {
+      sessionKey: key, ...selector, ...(receiptId ? { inputRunIds: [receiptId] } : {}),
+    });
+    if (!current() || !page || (page.sessionKey && page.sessionKey !== key)) return;
+    if (!earlier && policy.recoveryOwner && page.sessionKey === key &&
+      typeof page.sessionId === "string" && page.sessionId && epoch !== null) {
+      if (session.physicalId && session.physicalId !== page.sessionId) {
+        retireChatSession(key);
+        session = sessionChat(key);
+        timeline.set([]);
+      }
+      session.physicalId = page.sessionId;
+      session.physicalEpoch = epoch;
+      if (receiptId && session.delivery?.id === receiptId && session.owner === policy.recoveryOwner) {
+        const id = consumedUser(page, receiptId);
+        if (id) setDelivery(session, settleDelivery(session.delivery, "accepted", chatSources.now(), id));
+      }
+      const snapshot = activeSnapshot(page);
+      session.snapshotRun = snapshot?.runId;
+      if (snapshot && storeRun(session, {
+        runId: snapshot.runId, phase: "active", epoch, route: true, responding: !!snapshot.text,
+      }) && snapshot.text && !timeline().some((message) => message.runId === snapshot.runId)) {
+        updateConversation(key, (list) => applyChatEvent(list,
+          { ...snapshot, replace: true, state: "delta" }, transcriptOptions));
+      }
+      notifyChat();
+    }
     const reduced = historyMessages(page, { ...transcriptOptions, historical: true });
     const offset = "offset" in selector ? Number(selector.offset) : 0;
     const nextOffset = page.nextOffset ?? (page.hasMore && Array.isArray(page.messages) ? offset + page.messages.length : null);
-    older.set(typeof page.olderCursor === "string" && page.olderCursor !== ("cursor" in selector ? selector.cursor : null)
+    if (earlier || older() === null) older.set(typeof page.olderCursor === "string" && page.olderCursor !== ("cursor" in selector ? selector.cursor : null)
       ? { cursor: page.olderCursor }
       : Number.isInteger(nextOffset) && nextOffset > offset ? { offset: nextOffset } : null);
-    let merged = reduced;
-    if (earlier) merged = prependHistoryPage(reduced, timeline());
-    else {
-      if (page.inFlightRun) merged = applyChatEvent(merged, { ...page.inFlightRun, state: "delta" }, transcriptOptions);
-      merged = pending.reduce((list, update) => update(list), merged);
+    let merged = prependHistoryPage(reduced, timeline());
+    if (!earlier && !policy.recoveryOwner) {
+      const snapshot = activeSnapshot(page);
+      if (snapshot?.text && !session.runs.has(snapshot.runId)) {
+        merged = applyChatEvent(merged, { ...snapshot, replace: true, state: "delta" }, transcriptOptions);
+      }
     }
     timeline.set(inTimeOrder(merged));
     log(`chat.history · ${reduced.length} rendered · ${(page as any)?.totalMessages ?? "?"} total · ${key}`);
   } catch (error) {
-    if (version === historyVersion) banner.set(String(error));
+    if (current()) banner.set("Could not load chat history.");
   } finally {
-    if (version === historyVersion) {
-      replay = null;
+    if (current()) {
       loadingHistory.set(false);
+      if (session.trailingRead) {
+        session.trailingRead = false;
+        void loadHistory(false);
+      }
     }
   }
 }
 
-/** An image the composer sends with a message: base64 content, as `chat.send` takes it. */
-export interface ChatAttachment {
-  fileName: string;
-  mimeType: string;
-  content: string;
+function requestChatRefresh(session: ChatSession, key: string): void {
+  if (activeKey() !== key) return;
+  if (loadingHistory()) session.trailingRead = true;
+  else void loadHistory(false);
+}
+
+export type { ChatAttachment } from "./gateway/chat-protocol";
+
+export function canSubmitChat(text: string, imageCount: number): boolean {
+  chatChanged();
+  const key = activeKey();
+  const policy = chatPolicy();
+  const session = chatSessions.get(key);
+  return !!key && operatorState() === "ready" && policy.text && (imageCount > 0 || !!text.trim()) &&
+    (!policy.recoveryOwner || session?.physicalEpoch === operator?.epoch) &&
+    !blocksSend(session?.delivery) && ![...(session?.runs.values() ?? [])].some(
+      (run) => run.phase === "active" && run.epoch === operator?.epoch,
+    );
+}
+
+export function submitChat(text: string, attachments: readonly ChatAttachment[] = []): Promise<boolean> | null {
+  const key = activeKey();
+  const socket = operator;
+  const epoch = socket?.epoch;
+  if (!socket || epoch == null || !canSubmitChat(text, attachments.length)) return null;
+  const session = sessionChat(key);
+  const policy = chatPolicy();
+  let params;
+  try {
+    if ([...chatSessions.values()].filter((item) => item !== session && item.delivery?.params).length >= 4) {
+      throw Error("Wait for another delivery to settle before sending.");
+    }
+    params = prepareSend(policy, key, chatSources.uuid(), text, attachments);
+  } catch (error) {
+    sendErrors.update((values) => ({ ...values, [key]: String((error as Error).message) }));
+    return null;
+  }
+  const delivery = reserveDelivery(params, chatSources.now());
+  if (session.timer !== undefined) clearTimeout(session.timer);
+  session.owner = policy.recoveryOwner;
+  session.reads = 0;
+  session.stop = undefined;
+  setDelivery(session, delivery);
+  session.timer = setTimeout(() => {
+    if (session.delivery?.id !== delivery.id) return;
+    setDelivery(session, settleDelivery(session.delivery, "unconfirmed", chatSources.now()));
+  }, retentionMs);
+  sending.update((values) => ({ ...values, [key]: true }));
+  sendErrors.update((values) => ({ ...values, [key]: "" }));
+  if (drafts()[key] === text) drafts.update((values) => ({ ...values, [key]: "" }));
+  return socket.requestAttempt("chat.send", params, epoch).then((attempt) => {
+    if (operator !== socket || chatSessions.get(key) !== session || session.delivery?.id !== delivery.id) return false;
+    sending.update((values) => ({ ...values, [key]: false }));
+    if (session.delivery.phase === "accepted") return true;
+    const custody = attempt.kind === "response" && attempt.frame.ok && socket.epoch === attempt.epoch
+      ? sendCustody(attempt.frame.payload, delivery.id) : null;
+    const phase = custody === "started" ? "accepted" : custody === "queued" ? "queued"
+      : attempt.kind === "preHandoffFailure" ? "notSent" : "uncertain";
+    setDelivery(session, settleDelivery(session.delivery, phase, chatSources.now()));
+    if (phase === "uncertain" && socket.epoch === epoch && policy.recoveryOwner) requestChatRefresh(session, key);
+    return custody !== null;
+  });
 }
 
 export async function send(text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
-  const body = text.trim();
-  const key = activeKey();
-  const socket = operator;
-  if ((!body && attachments.length === 0) || !key || !socket || operatorState() !== "ready" || sending()[key]) return false;
-  const retry = retries.get(key);
-  const idempotencyKey = retry?.body === body ? retry.id : crypto.randomUUID();
-  retries.set(key, { body, id: idempotencyKey });
-  sending.update((values) => ({ ...values, [key]: true }));
-  sendErrors.update((values) => ({ ...values, [key]: "" }));
-  const ts = Date.now();
-  const known = new Set(timeline().map((message) => message.id));
-  try {
-    await socket.request("chat.send", {
-      sessionKey: key, message: body, idempotencyKey,
-      ...(attachments.length > 0
-        ? { attachments: attachments.map((image) => ({ type: "image", ...image })) }
-        : {}),
-    });
-    if (operator !== socket) return false;
-    retries.delete(key);
-    if (drafts()[key] === text) drafts.update((values) => ({ ...values, [key]: "" }));
-    const localText = body || `Attached ${attachments.map((image) => image.fileName).join(", ")}`;
-    updateConversation(key, (list) => {
-      if (list.some((message) => message.role === "user" && !known.has(message.id) &&
-        message.blocks.some((block) => block.kind === "text" && block.text === localText))) return list;
-      const local: Message = { id: `local-${idempotencyKey}`, role: "user", runId: idempotencyKey,
-        transient: true, blocks: [{ kind: "text", text: localText }], ts };
-      const reply = list.findIndex((message) => message.role === "assistant" && message.runId === idempotencyKey);
-      return reply < 0 ? [...list, local] : [...list.slice(0, reply), local, ...list.slice(reply)];
-    });
-    return true;
-  } catch (error) {
-    if (operator !== socket) return false;
-    const message = error instanceof Error ? error.message : String(error);
-    sendErrors.update((values) => ({ ...values, [key]: message }));
-    log(`send failed · ${message}`);
-    return false;
-  } finally {
-    if (operator === socket) sending.update((values) => ({ ...values, [key]: false }));
-  }
+  return await submitChat(text, attachments) ?? false;
+}
+
+export function chatControls() {
+  chatChanged();
+  const ready = operatorState() === "ready";
+  const policy = chatPolicy();
+  const session = chatSessions.get(activeKey());
+  const delivery = session?.delivery;
+  const epoch = ready ? operator?.epoch ?? null : null;
+  const target = session && !session.overflow && policy.stop && session.physicalEpoch === epoch &&
+    session.snapshotRun === delivery?.id ? stopTarget(session.runs.values(), delivery, epoch) : null;
+  const run = delivery ? session?.runs.get(delivery.id) : undefined;
+  const busy = sessions().find((row) => row.key === activeKey())?.hasActiveRun ||
+    [...(session?.runs.values() ?? [])].some((fact) => fact.phase === "active" && fact.epoch === epoch);
+  let status = "";
+  if (delivery?.phase === "sending") status = "Sending";
+  else if (delivery?.phase === "uncertain" || delivery?.phase === "unconfirmed") status = "Delivery unconfirmed";
+  else if (delivery?.phase === "notSent") status = "Message was not sent";
+  else if (delivery?.phase === "queued") status = "Queued";
+  else if (session?.stop?.phase === "stopping") status = "Stopping";
+  else if (session?.stop?.phase === "unconfirmed") status = "Stop could not be confirmed";
+  else if (session?.stop?.phase === "denied") status = "Stop was unavailable for this run";
+  else if (run?.phase === "aborted") status = "Stopped";
+  else if (busy && !target) status = "Session is busy. Stop is unavailable for this run.";
+  else if (target && run?.phase === "active") status = run.responding ? "Responding" : "Starting";
+  return { status, target: session?.stop ? null : target, stopping: session?.stop?.phase === "stopping",
+    review: delivery?.params && (delivery.phase === "uncertain" || delivery.phase === "notSent" || delivery.phase === "unconfirmed")
+      ? delivery.phase : null,
+    expired: delivery?.phase === "unconfirmed" && !delivery.params,
+    unavailable: ready && !policy.text };
+}
+
+export function retainedChatInput(): { params: NonNullable<Delivery["params"]>; ambiguous: boolean } | null {
+  const delivery = chatSessions.get(activeKey())?.delivery;
+  if (!delivery?.params || (delivery.phase !== "notSent" && delivery.phase !== "uncertain" && delivery.phase !== "unconfirmed")) return null;
+  return { params: delivery.params, ambiguous: delivery.phase !== "notSent" };
+}
+
+export function allowChatReplacement(): void {
+  const session = chatSessions.get(activeKey());
+  if (!session?.delivery || session.delivery.phase !== "uncertain") return;
+  setDelivery(session, { ...session.delivery, phase: "unconfirmed" });
 }
 
 export async function abort(): Promise<void> {
+  const key = activeKey();
   const socket = operator;
-  if (!socket || operatorState() !== "ready" || !activeKey()) return;
-  try {
-    await socket.request("chat.abort", { sessionKey: activeKey() });
-  } catch (error) {
-    if (operator === socket) banner.set(error instanceof Error ? error.message : String(error));
+  const epoch = socket?.epoch;
+  const target = chatControls().target;
+  const session = chatSessions.get(key);
+  if (!socket || epoch == null || !target || !session) return;
+  const stop = { runId: target, phase: "stopping" as const };
+  session.stop = stop;
+  notifyChat();
+  const attempt = await socket.requestAttempt("chat.abort", { sessionKey: key, runId: target }, epoch);
+  if (operator !== socket || chatSessions.get(key) !== session || session.stop !== stop) return;
+  if (socket.epoch === attempt.epoch && attempt.kind === "response" && attempt.frame.ok &&
+    confirmedAbort(attempt.frame.payload, target)) {
+    storeRun(session, { runId: target, phase: "aborted" });
+    updateConversation(key, (list) => applyChatEvent(list, { runId: target, state: "aborted" }, transcriptOptions));
+  } else {
+    session.stop = { runId: target, phase: attempt.kind === "response" ? "denied" : "unconfirmed" };
+    notifyChat();
+    if (socket.epoch === epoch) requestChatRefresh(session, key);
   }
 }
 

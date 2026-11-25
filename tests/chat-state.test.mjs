@@ -23,6 +23,7 @@ globalThis.fixtureNative = {
 };
 
 globalThis.FixtureSocket = class {
+  epoch = 1;
   constructor(role, url, credentials, profile, hooks, allowedPlaintext) {
     Object.assign(this, { role, url, credentials, profile, hooks, allowedPlaintext });
     globalThis.fixtureHooks = hooks;
@@ -31,6 +32,13 @@ globalThis.FixtureSocket = class {
   start() { this.hooks.onState(this.hooks.sign ? "connecting" : "ready"); }
   stop() { this.stopped = true; }
   request(method, args) { return globalThis.fixtureRequest(method, args, this); }
+  async requestAttempt(method, args, epoch) {
+    try {
+      return { kind: "response", epoch, frame: { ok: true, payload: await this.request(method, args) } };
+    } catch {
+      return { kind: "handoffOutcomeUnknown", epoch };
+    }
+  }
 };
 
 const modules = {
@@ -50,6 +58,10 @@ const state = await import("../lib/state.ts");
 const { commitMessage, historyMessages, textOf } = await import("../lib/model/timeline.ts");
 const turns = () => state.timeline().map(textOf);
 const page = (text, rest = {}) => ({ messages: [{ id: text, role: "assistant", content: text }], ...rest });
+const basicHello = {
+  protocol: 4, server: { version: "2026.10.8" },
+  auth: { role: "operator", scopes: ["operator.admin"] }, features: { methods: ["chat.history", "chat.send"] },
+};
 
 function setupFixture(context, initialState = {}) {
   const bridge = globalThis.fixtureNative;
@@ -139,7 +151,89 @@ test("a tool result replaces only its matching rows and a replay preserves the t
   assert.equal(commitMessage(next, event, opts), next);
 });
 
-test("session routing, reconnect, paging, creation, deletion and retry", async () => {
+for (const accepted of [false, true]) {
+  test(`scripted lost ACK with ${accepted ? "accepted" : "unaccepted"} handoff`, async (context) => {
+    context.after(() => state.stop());
+    const hello = {
+      ...basicHello,
+      server: { version: "shell-scripted", namespace: "fixture-boot" },
+      auth: { ...basicHello.auth, principal: "fixture-operator" },
+      features: { methods: [...basicHello.features.methods, "sessions.messages.subscribe", "chat.abort"] },
+    };
+    const abortResponse = Promise.withResolvers();
+    const sending = Promise.withResolvers();
+    const frames = [];
+    let run;
+    let recovered = false;
+    const scope = { sessionKey: "A", sessionId: "A-instance" };
+    const own = { id: "user-owned", role: "user", content: "same text", timestamp: 2 };
+    const peer = { ...own, id: "user-peer", timestamp: 1 };
+    globalThis.fixtureRequest = async (method, args) => {
+      frames.push({ method, args });
+      if (method === "sessions.list") return { sessions: [{ key: "A" }] };
+      if (method === "chat.history") return {
+        ...scope, messages: recovered ? accepted ? [peer, own] : [peer] : [],
+        ...(recovered && accepted ? {
+          inputReceipts: [{ runId: run, state: "consumed", consumedByEventId: own.id }],
+          inFlightRun: { runId: run, text: "" },
+        } : {}),
+      };
+      if (method === "chat.send") {
+        run = args.idempotencyKey;
+        return sending.promise;
+      }
+      if (method === "chat.abort") return abortResponse.promise;
+      return {};
+    };
+    state.startScriptedChat({ ...existingProfile, gatewayUrl: "ws://127.0.0.1:1" }, () => "scripted", {
+      now: () => 500, uuid: () => "initial-key",
+    });
+    const socket = globalThis.fixtureSocket;
+    socket.hooks.onState("ready");
+    socket.hooks.onHello(hello);
+    await new Promise(setImmediate);
+    await state.openSession("A");
+    state.editDraft("same text");
+    const request = state.send("same text");
+    state.editDraft("newer text");
+    socket.hooks.onState("reconnecting");
+    socket.epoch = 2;
+    sending.reject(Error("socket closed"));
+    assert.equal(await request, false);
+    assert.equal(state.drafts().A, "newer text");
+    assert.equal(state.chatControls().target, null);
+    recovered = true;
+    socket.hooks.onState("ready");
+    socket.hooks.onHello(hello);
+    await new Promise(setImmediate);
+    assert.equal(frames.filter(({ method }) => method === "chat.send").length, 1);
+    assert.deepEqual(state.timeline().map(({ id }) => id), accepted ? [peer.id, own.id] : [peer.id]);
+    if (!accepted) {
+      assert.equal(state.chatControls().status, "Delivery unconfirmed");
+      assert.equal(await state.send("same text"), false);
+      await state.abort();
+      assert.equal(frames.some(({ method }) => method === "chat.abort"), false);
+      return;
+    }
+    assert.equal(state.chatControls().status, "Starting");
+    const emit = (payload, epoch = socket.epoch) => socket.hooks.onEvent("chat", { ...scope, ...payload }, socket, { epoch });
+    emit({ runId: run, state: "final" }, 1);
+    assert.equal(state.chatControls().target, run);
+    const abort = state.abort();
+    await state.abort();
+    emit({ runId: "successor", state: "status" });
+    assert.deepEqual(frames.filter(({ method }) => method === "chat.abort").map(({ args }) => args), [{ sessionKey: "A", runId: run }]);
+    abortResponse.resolve({ ok: true, aborted: true, runIds: [run] });
+    await abort;
+    await state.loadHistory(false);
+    emit({ runId: run, state: "delta", text: "late token" });
+    assert.equal(state.chatControls().status, "Stopped");
+    assert.deepEqual(state.timeline().map(({ id }) => id), [peer.id, own.id]);
+    assert.equal(state.chatControls().target, null);
+  });
+}
+
+test("session routing, reconnect, paging, creation, deletion and ambiguous delivery", async () => {
   let keys = ["A", "B"];
   const histories = [];
   const sends = [];
@@ -153,6 +247,7 @@ test("session routing, reconnect, paging, creation, deletion and retry", async (
   };
   state.start();
   try {
+    globalThis.fixtureHooks.onHello(basicHello);
     const first = state.openSession("A");
     state.editDraft("For A");
     const second = state.openSession("B");
@@ -176,15 +271,20 @@ test("session routing, reconnect, paging, creation, deletion and retry", async (
     const fail = state.send("retry this");
     sends[0].reject(Error("timed out"));
     assert.equal(await fail, false);
-    assert.equal(state.drafts().B, "retry this");
+    assert.equal(state.drafts().B, "");
+    assert.equal(state.chatControls().status, "Delivery unconfirmed");
+    assert.equal(state.retainedChatInput().params.message, "retry this");
     assert.ok(!turns().includes("retry this"));
+    assert.equal(await state.send("retry this"), false);
+    assert.equal(sends.length, 1);
+    state.allowChatReplacement();
     const success = state.send("retry this");
-    assert.equal(sends[1].args.idempotencyKey, sends[0].args.idempotencyKey);
+    assert.notEqual(sends[1].args.idempotencyKey, sends[0].args.idempotencyKey);
     state.editDraft("next draft");
-    sends[1].resolve({});
+    sends[1].resolve({ runId: sends[1].args.idempotencyKey, status: "started" });
     await success;
     assert.equal(state.drafts().B, "next draft");
-    globalThis.fixtureHooks.onHello({});
+    globalThis.fixtureHooks.onHello(basicHello);
     assert.equal(histories[3].args.sessionKey, "B");
     histories[3].resolve(page("missed while offline"));
     await new Promise(setImmediate);
@@ -349,7 +449,6 @@ test("gateway switching clears chat and tray state and invalidates work for equa
   const oldPreview = Promise.withResolvers();
   const oldFirst = Promise.withResolvers();
   const oldCreate = Promise.withResolvers();
-  const oldAbort = Promise.withResolvers();
   const oldList = Promise.withResolvers();
   const oldArtifact = Promise.withResolvers();
   const row = { key: "main", isMain: true, sessionId: "same-id", updatedAt: 42 };
@@ -373,12 +472,13 @@ test("gateway switching clears chat and tray state and invalidates work for equa
     }
     if (method === "chat.send" && socket === previous) return oldSend.promise;
     if (method === "sessions.create" && socket === previous) return oldCreate.promise;
-    if (method === "chat.abort" && socket === previous) return oldAbort.promise;
+    if (method === "chat.abort") assert.fail("unqualified Stop issued an RPC");
     if (method === "artifacts.list" && socket === previous) return oldArtifact.promise;
     if (method === "artifacts.download") downloads.push({ socket, artifactId: args.artifactId });
     return {};
   };
-  await state.refreshSessions();
+  previous.hooks.onHello(basicHello);
+  await new Promise(setImmediate);
   assert.deepEqual(turns(), ["Old transcript"]);
   assert.equal(state.hasOlderHistory(), true);
   assert.equal(state.attentionKeep().has("main"), true);
@@ -425,7 +525,6 @@ test("gateway switching clears chat and tray state and invalidates work for equa
   previous.hooks.onEvent("session.message", { sessionKey: "main", message: { role: "assistant", content: "Late commit" } });
   oldSend.resolve({});
   oldCreate.resolve({ key: "old-created" });
-  oldAbort.reject(Error("old abort"));
   oldHistory.resolve(page("Late history"));
   oldList.resolve({ sessions: [{ key: "old-session" }] });
   oldArtifact.resolve({ artifacts: [{ id: "old-artifact", path: "/remote/report.pdf" }] });
