@@ -24,11 +24,18 @@ export type SocketState =
 export interface SocketHooks {
   onState: (state: SocketState, detail?: string) => void;
   onHello: (hello: Record<string, unknown>) => void;
-  onEvent: (event: string, payload: unknown, socket: GatewaySocket) => void;
+  onEvent: (event: string, payload: unknown, socket: GatewaySocket, context: EventContext) => void;
   onIssuedToken: (token: string) => void;
   onLog?: (line: string) => void;
   sign?: (payload: string) => string;
 }
+
+export type EventContext = { epoch: number; seq?: number; stateVersion?: unknown };
+type ResponseFrame = { ok: true; payload: unknown } | { ok: false; error: unknown };
+export type RequestAttempt = { epoch: number } & (
+  | { kind: "preHandoffFailure" | "handoffOutcomeUnknown" }
+  | { kind: "response"; frame: ResponseFrame }
+);
 
 class GatewayError extends Error {
   code: string;
@@ -44,6 +51,7 @@ interface Pending {
   resolve: (value: any) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  onFrame?: (frame: ResponseFrame) => void;
 }
 
 const HANDSHAKE_TIMEOUT_MS = 12000;
@@ -78,6 +86,10 @@ export class GatewaySocket {
     return this.credentials[this.credIndex]?.source ?? "none";
   }
 
+  get epoch(): number | null {
+    return this.phase === "ready" ? this.generation : null;
+  }
+
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;
@@ -99,7 +111,23 @@ export class GatewaySocket {
     return this.sendRequest(method, params, timeoutMs);
   }
 
-  private sendRequest(method: string, params: unknown, timeoutMs: number): Promise<any> {
+  async requestAttempt(method: string, params: unknown, epoch: number, timeoutMs = 15000): Promise<RequestAttempt> {
+    if (this.epoch !== epoch || method === "connect" || this.ws?.readyState !== 1) {
+      return { epoch, kind: "preHandoffFailure" };
+    }
+    let frame: ResponseFrame | undefined;
+    let possibleHandoff = false;
+    try {
+      await this.sendRequest(method, params, timeoutMs, (response) => { frame = response; }, () => { possibleHandoff = true; });
+    } catch {}
+    if (frame) return { epoch, kind: "response", frame };
+    return { epoch, kind: possibleHandoff ? "handoffOutcomeUnknown" : "preHandoffFailure" };
+  }
+
+  private sendRequest(
+    method: string, params: unknown, timeoutMs: number,
+    onFrame?: Pending["onFrame"], onHandoff?: () => void,
+  ): Promise<any> {
     const ws = this.ws;
     if (!ws || ws.readyState !== 1) {
       return Promise.reject(new Error(`${this.role}: socket is not open`));
@@ -110,9 +138,11 @@ export class GatewaySocket {
         this.pending.delete(id);
         reject(new Error(`${method} timed out`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, onFrame });
       try {
-        ws.send(JSON.stringify({ type: "req", id, method, params }));
+        const serialized = JSON.stringify({ type: "req", id, method, params });
+        onHandoff?.();
+        ws.send(serialized);
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -169,6 +199,8 @@ export class GatewaySocket {
       if (!pending) return;
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
+      if (message.ok === true) pending.onFrame?.({ ok: true, payload: message.payload });
+      if (message.ok === false) pending.onFrame?.({ ok: false, error: message.error });
       if (message.ok === true) pending.resolve(message.payload);
       else
         pending.reject(
@@ -204,7 +236,13 @@ export class GatewaySocket {
       }
       return;
     }
-    if (this.phase === "ready") this.hooks.onEvent(String(message.event), message.payload, this);
+    if (this.phase === "ready" && typeof message.event === "string") {
+      this.hooks.onEvent(message.event, message.payload, this, {
+        epoch: generation,
+        ...(Number.isSafeInteger(message.seq) && message.seq >= 0 ? { seq: message.seq } : {}),
+        stateVersion: message.stateVersion,
+      });
+    }
   }
 
   private async sendConnect(challenge: Challenge, generation: number): Promise<void> {
