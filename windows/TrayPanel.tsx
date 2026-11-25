@@ -7,6 +7,7 @@ import { Application, Window, currentWindow } from "nsh/desktop";
 import { Status } from "../components/ui/status";
 import { Badge } from "../components/ui/badge";
 import { colors, font, stroke } from "../lib/ui/theme";
+import { pressSink, pressTransition } from "../lib/ui/press";
 import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile } from "../lib/state";
 
 function tone(state: string) {
@@ -32,6 +33,7 @@ function Row(props: { label: string; value: string; state: string }) {
 }
 
 function Action(props: { label: string; hint: string; onPress: () => void; primary?: boolean }) {
+  const sink = pressSink();
   return (
     <View
       role="button"
@@ -43,8 +45,10 @@ function Action(props: { label: string; hint: string; onPress: () => void; prima
         borderRadius: 8,
         gap: 2,
         backgroundColor: props.primary ? colors.foreground : colors.sidebarAccent,
+        ...pressTransition("background-color, opacity"),
       }}
       hoverStyle={{ opacity: 0.9 }}
+      activeStyle={sink.activeStyle}
     >
       <Text
         style={{
@@ -130,7 +134,9 @@ export function TrayPanel() {
         role="button"
         accessibilityLabel="Quit OpenClaw Shell"
         onPress={() => Application.quit()}
-        style={{ paddingVertical: 6, alignItems: "center" }}
+        style={{ paddingVertical: 6, alignItems: "center", borderRadius: 6, ...pressTransition("background-color") }}
+        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        activeStyle={{ opacity: 0.7 }}
       >
         <Text style={{ fontSize: 11, color: colors.mutedForeground }}>Quit</Text>
       </View>

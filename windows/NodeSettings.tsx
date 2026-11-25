@@ -98,7 +98,7 @@ export function NodeSettings() {
       <If when={!!error()}>
         <Text style={{ ...hint, color: colors.destructive }}>{error()}</Text>
       </If>
-      <Button size="sm" onPress={approve}>Approve command</Button>
+      <Button size="sm" style={{ alignSelf: "flex-start" }} onPress={approve}>Approve command</Button>
       <Text style={label}>Approved commands</Text>
       <If when={config().allowlist.length > 0} else={<Text style={hint}>No commands approved.</Text>}>
         <Scroll style={{ maxHeight: 160 }}>
