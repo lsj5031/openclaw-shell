@@ -20,7 +20,7 @@ import {
 } from "nsh";
 import { decodeChatPng } from "../lib/gateway/chat-protocol";
 import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
-import type { ViewStyle } from "nsh";
+import type { Bounds, InputRef, ScrollEvent, ViewRef, ViewStyle } from "nsh";
 import { Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Server, Settings as SettingsIcon, Trash2, User, X } from "lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
@@ -53,11 +53,12 @@ import {
   config,
   chatApprovals,
   canSubmitChat,
+  captureComposerView,
   chatControls,
+  composerDraft,
   decideChatApproval,
   creatingSession,
   deleteSession,
-  drafts,
   editDraft,
   forgetGateway,
   hasOlderHistory,
@@ -74,42 +75,24 @@ import {
   operatorState,
   patchConfig,
   profile,
+  readDraftImages,
+  removeDraftImage,
   requestSessionPreviews,
   openOrSaveArtifact,
   requestSessionFirstMessages,
   retainedChatInput,
+  restoreChatDraft,
   sendErrors,
   sessions,
   sessionsLoaded,
+  setDraftImageError,
   setupOpen,
-  submitChat,
+  submitComposerDraft,
   timeline,
-  type ChatAttachment,
 } from "../lib/state";
 
-/** An image waiting in the composer, before `chat.send` takes its base64 content. */
-type PendingImage = ChatAttachment & { id: string; size: number };
-
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 /** NSH passes text styles down from a view; its TS `ViewStyle` omits them. */
 const rootFont = { fontFamily } as unknown as ViewStyle;
-
-const BASE64_DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** Base64 of `bytes`: `File.arrayBuffer()` has no encoder of its own. */
-function encodeBase64(bytes: Uint8Array): string {
-  const out: string[] = [];
-  for (let index = 0; index < bytes.length; index += 3) {
-    const first = bytes[index]!;
-    const second = bytes[index + 1];
-    const third = bytes[index + 2];
-    out.push(BASE64_DIGITS[first >> 2]!);
-    out.push(BASE64_DIGITS[((first & 0x03) << 4) | ((second ?? 0) >> 4)]!);
-    out.push(second === undefined ? "=" : BASE64_DIGITS[((second & 0x0f) << 2) | ((third ?? 0) >> 6)]!);
-    out.push(third === undefined ? "=" : BASE64_DIGITS[third & 0x3f]!);
-  }
-  return out.join("");
-}
 
 function emptyTitle(): string {
   if (operatorState() !== "ready") return "Waiting for the gateway…";
@@ -1111,95 +1094,73 @@ function SettingsPanel() {
   );
 }
 
-export function ChatWindow() {
-  return <If when={setupOpen() || !profile()} else={<ChatContent />}><Setup /></If>;
+type ChatWindowProps = {
+  onTimelineScroll?: (event: ScrollEvent) => void;
+  onChatLayout?: (region: "timeline" | "composer", bounds: Bounds) => void;
+};
+
+export function ChatWindow(props: ChatWindowProps = {}) {
+  return <If when={setupOpen() || !profile()} else={<ChatContent {...props} />}><Setup /></If>;
 }
 
-function ChatContent() {
+function ChatContent(props: ChatWindowProps) {
   animateLayoutOn(() => sidebarOpen());
   const rootEnter = enter("fadeIn");
   const gatewayName = () => profile()?.friendlyName?.trim() || hostOf(profile()?.gatewayUrl);
-  const draft = () => drafts()[activeKey()] ?? "";
-  const pendingImages = signal<PendingImage[]>([]);
-  const attachmentError = signal("");
+  const draft = () => composerDraft().text;
+  const pendingImages = () => composerDraft().images;
+  const attachmentError = () => composerDraft().error;
   const reviewing = signal(false);
+  const composing = signal(false);
   const controls = computed(chatControls);
-  const canSend = (text = draft()) => canSubmitChat(text, pendingImages().length) &&
-    (!pendingImages().length || controls().imageAvailable);
-  let attachmentVersion = 0;
+  const canSend = () => !composing() && canSubmitChat(draft(), pendingImages().length);
+  let mounted = true;
+  let editor: InputRef | undefined;
+  let attachButton: ViewRef | undefined;
+  const chipButtons = new Map<string, ViewRef>();
+  cleanup(() => { mounted = false; });
   const captureAttachmentScope = () => {
-    const version = attachmentVersion;
-    const key = activeKey();
-    const gateway = profile();
-    return () => version === attachmentVersion && key === activeKey() && gateway === profile() && !setupOpen();
+    const current = captureComposerView();
+    return () => mounted && current();
   };
   effect(() => {
     activeKey();
     profile();
     cleanup(() => {
-      attachmentVersion++;
-      pendingImages.set([]);
-      attachmentError.set("");
       reviewing.set(false);
+      composing.set(false);
     });
   });
-  async function attachImages(files: File[], isCurrent = captureAttachmentScope()): Promise<void> {
-    const images = files.filter((file) => file.type.startsWith("image/"));
-    const accepted: PendingImage[] = [];
-    for (const file of images) {
-      if (!isCurrent()) return;
-      if (file.size > MAX_IMAGE_BYTES) {
-        attachmentError.set(`${file.name || "This image"} is larger than 2 MiB.`);
-        continue;
-      }
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (!isCurrent()) return;
-        accepted.push({
-          id: crypto.randomUUID(),
-          fileName: file.name || "image.png",
-          mimeType: file.type || "image/png",
-          size: file.size,
-          content: encodeBase64(bytes),
-        });
-      } catch (error) {
-        if (!isCurrent()) return;
-        attachmentError.set(error instanceof Error ? error.message : String(error));
-      }
-    }
-    if (accepted.length > 0) {
-      const room = Math.max(0, 4 - pendingImages().length);
-      if (accepted.length > room) attachmentError.set("Attach up to four PNG images.");
-      pendingImages.update((list) => [...list, ...accepted.slice(0, room)]);
-    }
-  }
   async function pickImages(): Promise<void> {
     const isCurrent = captureAttachmentScope();
     try {
       const picked = await Picker.pickImages({ multiple: true, maxDimension: 2048 });
-      if (isCurrent()) await attachImages(picked.map((image) => image.file), isCurrent);
+      if (isCurrent()) await readDraftImages(picked.map((image) => image.file), isCurrent);
     } catch (error) {
-      if (isCurrent()) attachmentError.set(error instanceof Error ? error.message : String(error));
+      if (isCurrent()) setDraftImageError(error instanceof Error ? error.message : "Could not open the image picker.");
+    } finally {
+      if (isCurrent()) attachButton?.focus();
     }
   }
-  function submit(text: string): void {
-    if (!canSend(text)) return;
+  function removeImage(id: string): void {
     const images = pendingImages();
-    const captured = new Set(images.map((image) => image.id));
-    if (!submitChat(text, images)) return;
-    pendingImages.update((list) => list.filter((image) => !captured.has(image.id)));
-    attachmentError.set("");
-    reviewing.set(false);
+    const index = images.findIndex((image) => image.id === id);
+    if (index < 0) return;
+    const neighbor = images[index + 1] ?? images[index - 1];
+    ((neighbor && chipButtons.get(neighbor.id)) ?? attachButton)?.focus();
+    removeDraftImage(id);
+  }
+  function createChat(): void {
+    void newSession(() => { if (mounted) editor?.focus(); });
+  }
+  function submit(): void {
+    if (canSend() && submitComposerDraft()) reviewing.set(false);
   }
   function restoreInput(): void {
-    const retained = retainedChatInput();
-    if (!retained || draft() || pendingImages().length) return;
-    editDraft(retained.params.message);
-    pendingImages.set((retained.params.attachments ?? []).map((image) => ({
-      ...image, size: Math.floor(image.content.length * 3 / 4), id: crypto.randomUUID(),
-    })));
-    if (retained.ambiguous) allowChatReplacement();
-    reviewing.set(false);
+    if (restoreChatDraft()) {
+      reviewing.set(false);
+      editor?.focus();
+    }
   }
   // The list paints without transcript reads; only the rows on screen ask for their preview.
   effect(() => {
@@ -1336,7 +1297,7 @@ function ChatContent() {
               icon={Plus}
               accessibilityLabel="New chat"
               disabled={operatorState() !== "ready" || creatingSession()}
-              onPress={() => void newSession()}
+              onPress={createChat}
             />
           </View>
           <Scroll style={{ flex: 1, paddingHorizontal: 6 }}>
@@ -1387,18 +1348,23 @@ function ChatContent() {
                 {emptyTitle()}
               </Text>
               <If when={operatorState() === "ready" && !activeKey()}>
-                <Button icon={Plus} disabled={creatingSession()} onPress={() => void newSession()}>
+                <Button icon={Plus} disabled={creatingSession()} onPress={createChat}>
                   New chat
                 </Button>
               </If>
             </View>
           </If>
           <If when={timeline().length > 0}>
-            <MessageScroller style={{ flex: 1, minHeight: 0 }}>
+            <MessageScroller
+              style={{ flex: 1, minHeight: 0 }}
+              onLayout={props.onChatLayout ? ({ bounds }) => props.onChatLayout?.("timeline", bounds) : undefined}
+            >
               <TimelineMotion />
               <MessageScrollerViewport
+                testID="chat-timeline"
                 each={timelineRows()}
                 keyExtractor={(row) => row.key}
+                onScroll={props.onTimelineScroll}
                 contentStyle={{ padding: 16, gap: 20 }}
                 onLoadMoreAtStart={() => {
                   if (hasOlderHistory() && !loadingHistory()) void loadHistory(true);
@@ -1434,9 +1400,11 @@ function ChatContent() {
 
       {/* The composer sits in the chat column, below the messages. */}
       <View
+        onLayout={props.onChatLayout ? ({ bounds }) => props.onChatLayout?.("composer", bounds) : undefined}
         style={{
           width: "100%",
           flexDirection: "column",
+          flexShrink: 0,
           paddingHorizontal: 12,
           paddingVertical: 8,
           borderTopWidth: stroke.hairline,
@@ -1488,14 +1456,13 @@ function ChatContent() {
               </If>
             </View>
           </If>
-          <Collapsible
-            open={pendingImages().length > 0 || !!attachmentError()}
-            reveal
-            style={{ gap: 0 }}
-            content={
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingBottom: 8 }}>
-                <Each of={pendingImages()} key={(image) => image.id}>
-                  {(image) => (
+          <If when={pendingImages().length > 0 || !!attachmentError()}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingBottom: 8 }}>
+              <Each of={pendingImages()} key={(image) => image.id}>
+                {(image) => {
+                  const id = image().id;
+                  cleanup(() => chipButtons.delete(id));
+                  return (
                     <View
                       style={{
                         flexDirection: "row",
@@ -1520,35 +1487,40 @@ function ChatContent() {
                         variant="ghost"
                         icon={X}
                         accessibilityLabel={`Remove ${image().fileName}`}
-                        onPress={() => pendingImages.update((list) => list.filter((item) => item.id !== image().id))}
+                        ref={(ref) => chipButtons.set(id, ref)}
+                        onPress={() => removeImage(id)}
                       />
                     </View>
-                  )}
-                </Each>
-                <If when={!!attachmentError()}>
-                  <Text style={{ fontSize: 11, color: colors.destructive }}>{attachmentError()}</Text>
-                </If>
-              </View>
-            }
-          />
+                  );
+                }}
+              </Each>
+              <If when={!!attachmentError()}>
+                <Text style={{ fontSize: 11, color: colors.destructive }}>{attachmentError()}</Text>
+              </If>
+            </View>
+          </If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <IconButton
               size="sm"
               variant="ghost"
               icon={Paperclip}
               accessibilityLabel="Attach images"
+              ref={(ref) => { attachButton = ref; }}
               onPress={() => void pickImages()}
             />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Input
+                ref={(ref) => { editor = ref; }}
                 value={draft()}
                 onChange={(event) => editDraft(event.value)}
+                onCompositionChange={(event) => composing.set(event.composing)}
                 onSubmit={(event) => {
+                  if (composing()) return;
                   editDraft(event.text);
-                  submit(event.text);
+                  submit();
                 }}
                 onPaste={(event) => {
-                  if (event.files.length > 0) void attachImages(event.files);
+                  if (event.files.length > 0) void readDraftImages(event.files, captureAttachmentScope());
                 }}
                 placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : "Message OpenClaw…"}
                 accessibilityLabel="Message OpenClaw"
@@ -1564,7 +1536,7 @@ function ChatContent() {
                 <Button
                   disabled={!canSend()}
                   accessibilityLabel="Send"
-                  onPress={() => submit(draft())}
+                  onPress={submit}
                   style={{
                     paddingHorizontal: 14,
                     paddingVertical: 9,

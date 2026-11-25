@@ -14,7 +14,7 @@ import {
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
-import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, isAbortNoOp, prepareSend, sendCustody, type ChatAttachment } from "./gateway/chat-protocol";
+import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, isAbortNoOp, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
 import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, type Message } from "./model/timeline";
 
@@ -230,7 +230,8 @@ export function configure(): string | null {
 /** Leave the chat for setup, stopping both sockets first. */
 export function openSetup(): void {
   setupOpen.set(true);
-  stop();
+  cancelSetup?.();
+  stopConnections(true);
   banner.set(null);
 }
 
@@ -270,9 +271,11 @@ export function forgetGateway(): void {
 
 /** Re-read the companion profile or a gateway this shell saved earlier. */
 export function retryProfile(): void {
-  stop();
+  const previous = setupOpen() ? profile() : null;
+  cancelSetup?.();
+  stopConnections(!!previous);
   banner.set(null);
-  start();
+  start(previous);
 }
 
 /** Try the shell identity and persist the candidate only after an operator hello. */
@@ -376,6 +379,14 @@ export async function connectGateway(input: {
 
 function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): void {
   const next = chatCapabilities(hello, scriptedOperator === socket);
+  if (next.recoveryOwner) {
+    if (draftOwner && next.recoveryOwner !== draftOwner) {
+      ++viewGeneration;
+      composerDrafts.set({});
+      sendErrors.set({});
+    }
+    draftOwner = next.recoveryOwner;
+  }
   if (!next.recoveryOwner || next.recoveryOwner !== lastRecoveryOwner) {
     for (const session of chatSessions.values()) {
       if (session.owner && session.owner !== next.recoveryOwner && session.delivery) {
@@ -442,16 +453,18 @@ function createOperator(
   return socket;
 }
 
-export function start(): void {
+export function start(previous: GatewayProfile | null = null): void {
   if (started) return;
   cancelSetup?.();
   const problem = configure();
+  const p = profile();
+  if (previous && (!p || previous.gatewayId !== p.gatewayId || previous.gatewayUrl !== p.gatewayUrl ||
+    previous.deviceId !== p.deviceId)) composerDrafts.set({});
   if (problem) {
     banner.set(problem);
     log(`configure failed · ${problem}`);
     return;
   }
-  const p = profile();
   if (!p?.gatewayUrl) return;
   operator = createOperator(p, p.gatewayUrl, config().allowPlaintext);
   operator.start();
@@ -483,7 +496,7 @@ export function stop(): void {
   stopConnections();
 }
 
-function stopConnections(): void {
+function stopConnections(keepDraftText = false): void {
   ++gatewayVersion;
   started = false;
   const oldOperator = operator;
@@ -501,7 +514,7 @@ function stopConnections(): void {
   operatorDetail.set("");
   nodeState.set("idle");
   nodeDetail.set("");
-  clearChat();
+  clearChat(keepDraftText);
   Profile.releaseNodeLock();
 }
 
@@ -513,7 +526,16 @@ const older = signal<{ cursor: string } | { offset: number } | null>(null);
 export const moreSessions = signal(false);
 export const sessionsLoaded = signal(false);
 export const creatingSession = signal(false);
-export const drafts = signal<Record<string, string>>({});
+type DraftImage = ChatAttachment & { readonly id: string };
+type ComposerDraft = { readonly text: string; readonly images: readonly DraftImage[]; readonly error: string };
+const emptyDraft: ComposerDraft = { text: "", images: [], error: "" };
+const composerDrafts = signal<Record<string, ComposerDraft>>({});
+const composerImageBudget = 32 * 1024 * 1024;
+function draftFor(key: string, values = composerDrafts()): ComposerDraft {
+  return Object.hasOwn(values, key) ? values[key]! : emptyDraft;
+}
+export const composerDraft = () => draftFor(activeKey());
+export const drafts = () => Object.fromEntries(Object.entries(composerDrafts()).map(([key, draft]) => [key, draft.text]));
 export const sending = signal<Record<string, boolean>>({});
 export const sendErrors = signal<Record<string, string>>({});
 interface ChatApproval {
@@ -527,6 +549,7 @@ export const chatApprovals = signal<ChatApproval[]>([]);
 const approvalTimers = new Set<ReturnType<typeof setTimeout>>();
 let scriptedOperator: GatewaySocket | null = null;
 let lastRecoveryOwner: string | null = null;
+let draftOwner: string | null = null;
 const chatPolicy = signal(chatCapabilities(null));
 const chatChanged = signal(0);
 const defaultChatSources: { now: () => number; uuid: () => string } = {
@@ -563,6 +586,12 @@ function retireChatSession(key: string): void {
   const session = chatSessions.get(key);
   if (session?.timer !== undefined) clearTimeout(session.timer);
   chatSessions.delete(key);
+  composerDrafts.update((values) => {
+    if (!Object.hasOwn(values, key)) return values;
+    const next = { ...values };
+    delete next[key];
+    return next;
+  });
   sending.update((values) => { const next = { ...values }; delete next[key]; return next; });
   sendErrors.update((values) => { const next = { ...values }; delete next[key]; return next; });
   notifyChat();
@@ -579,7 +608,10 @@ function setDelivery(session: ChatSession, delivery: Delivery): void {
 
 export const hasOlderHistory = () => older() !== null;
 
-function clearChat(): void {
+function clearChat(keepDraftText: boolean): void {
+  const textDrafts = keepDraftText ? Object.fromEntries(Object.entries(composerDrafts())
+    .filter(([, draft]) => draft.text)
+    .map(([key, draft]) => [key, { ...emptyDraft, text: draft.text }])) : {};
   ++historyVersion;
   ++listVersion;
   ++viewGeneration;
@@ -591,6 +623,7 @@ function clearChat(): void {
   for (const key of chatSessions.keys()) retireChatSession(key);
   chatPolicy.set(chatCapabilities(null));
   lastRecoveryOwner = null;
+  if (!keepDraftText) draftOwner = null;
   chatSources = defaultChatSources;
   for (const timeout of approvalTimers) clearTimeout(timeout);
   approvalTimers.clear();
@@ -604,15 +637,105 @@ function clearChat(): void {
   moreSessions.set(false);
   sessionsLoaded.set(false);
   creatingSession.set(false);
-  drafts.set({});
+  composerDrafts.set(textDrafts);
   sending.set({});
   sendErrors.set({});
   chatApprovals.set([]);
 }
 
 export function editDraft(text: string): void {
+  if (composerDraft().text !== text) updateDraft({ text });
+}
+
+function updateDraft(change: Partial<ComposerDraft>): void {
   const key = activeKey();
-  drafts.update((values) => ({ ...values, [key]: text }));
+  const draft = composerDraft();
+  composerDrafts.update((values) => ({ ...values, [key]: { ...draft, ...change } }));
+}
+
+export function captureComposerView(): () => boolean {
+  const view = viewGeneration;
+  const key = activeKey();
+  const gateway = profile();
+  return () => view === viewGeneration && key === activeKey() && gateway === profile() && !setupOpen();
+}
+
+function attachmentBytes(images: readonly ChatAttachment[] = []): number {
+  return images.reduce((size, image) => size + image.content.length, 0);
+}
+
+function retainedImageBytes(): number {
+  return [...chatSessions.values()].reduce((size, session) => size + attachmentBytes(session.delivery?.params?.attachments), 0);
+}
+
+function draftImageBytes(): number {
+  return Object.values(composerDrafts()).reduce((size, draft) => size + attachmentBytes(draft.images), 0);
+}
+
+function appendDraftImages(images: readonly ChatAttachment[], error = ""): void {
+  const next = [...composerDraft().images];
+  let used = draftImageBytes() + retainedImageBytes();
+  for (const image of images) {
+    if (next.length === 4) {
+      error ||= "Attach up to four PNG images.";
+      break;
+    }
+    if (used + image.content.length > composerImageBudget) {
+      error ||= "Image drafts are full. Remove images from another chat and try again.";
+      continue;
+    }
+    used += image.content.length;
+    next.push({ ...image, id: crypto.randomUUID() });
+  }
+  updateDraft({ images: next, error });
+}
+
+export async function readDraftImages(files: readonly File[], current: () => boolean): Promise<void> {
+  const images: ChatAttachment[] = [];
+  let error = "";
+  for (const file of files) {
+    if (!current()) return;
+    if (images.length === 4) {
+      error ||= "Attach up to four PNG images.";
+      break;
+    }
+    try {
+      if (file.size > 2 * 1024 * 1024) throw Error("Choose a PNG image of up to 2 MiB.");
+      const bytes = await file.arrayBuffer();
+      if (!current()) return;
+      images.push(validateChatImage({
+        fileName: file.name || "image.png",
+        mimeType: file.type || "image/png",
+        content: Buffer.from(new Uint8Array(bytes)).toString("base64"),
+      }));
+    } catch (failure) {
+      error ||= failure instanceof Error ? failure.message : "Could not read the image.";
+    }
+  }
+  if (current() && files.length) appendDraftImages(images, error);
+}
+
+export function removeDraftImage(id: string): void {
+  updateDraft({ images: composerDraft().images.filter((image) => image.id !== id), error: "" });
+}
+
+export function setDraftImageError(error: string): void {
+  updateDraft({ error });
+}
+
+export function restoreChatDraft(): boolean {
+  const retained = retainedChatInput();
+  if (!retained || composerDraft().text || composerDraft().images.length) return false;
+  const images = retained.params.attachments ?? [];
+  if (draftImageBytes() + retainedImageBytes() + attachmentBytes(images) > composerImageBudget) {
+    setDraftImageError("Image drafts are full. Remove images from another chat and try again.");
+    return false;
+  }
+  updateDraft({ text: retained.params.message, images: images.map(({ fileName, mimeType, content }) => ({
+    fileName, mimeType, content, id: crypto.randomUUID(),
+  })), error: "" });
+  if (retained.ambiguous) allowChatReplacement();
+  return true;
 }
 
 /** Oldest first, stable for messages sharing a timestamp. */
@@ -715,7 +838,7 @@ export async function decideChatApproval(id: string, decision: "allow-once" | "d
   }
 }
 
-export async function refreshSessions(): Promise<void> {
+export async function refreshSessions(keepSelection = false): Promise<void> {
   if (!operator || operatorState() !== "ready") return;
   const version = ++listVersion;
   const previous = new Map(sessions().map((row) => [row.key, row]));
@@ -762,6 +885,7 @@ export async function refreshSessions(): Promise<void> {
     // Never navigate away from what the user is reading: choose once, then
     // only refresh the list.
     const current = activeKey();
+    if (keepSelection || (creatingSession() && !current)) return;
     const currentConfig = config();
     const saved = currentConfig.gatewayId === profile()?.gatewayId ? currentConfig.activeSession : null;
     if (current && (rows.some((row) => row.key === current) || moreSessions())) return;
@@ -942,7 +1066,7 @@ export function loadMoreSessions(): void {
   void refreshSessions();
 }
 
-export async function newSession(): Promise<void> {
+export async function newSession(onSelect?: () => void): Promise<void> {
   const socket = operator;
   if (!socket || operatorState() !== "ready" || creatingSession()) return;
   creatingSession.set(true);
@@ -954,15 +1078,18 @@ export async function newSession(): Promise<void> {
     if (operator !== socket || socket.epoch !== epoch) return;
     if (!result?.key) throw new Error("Gateway did not return a session key");
     ++listVersion;
-    if (viewGeneration === view && activeKey() === previous) {
-      if (!previous && drafts()[""]) {
-        drafts.update((values) => ({ ...values, "": "", [result.key]: values[""] }));
+    const current = viewGeneration === view && activeKey() === previous;
+    if (current) {
+      if (!previous && !Object.hasOwn(composerDrafts(), result.key)) {
+        composerDrafts.update((values) => ({ ...values, "": emptyDraft, [result.key]: draftFor("", values) }));
       }
-      await openSession(result.key);
+      const opened = openSession(result.key);
+      onSelect?.();
+      await opened;
     }
-    if (operator === socket) await refreshSessions();
+    if (operator === socket) await refreshSessions(!current);
   } catch (error) {
-    if (operator === socket) banner.set(String(error));
+    if (operator === socket && socket.epoch === epoch && viewGeneration === view) banner.set(String(error));
   } finally {
     if (operator === socket) creatingSession.set(false);
   }
@@ -1321,13 +1448,19 @@ export function canSubmitChat(text: string, imageCount: number): boolean {
   const policy = chatPolicy();
   const session = chatSessions.get(key);
   return !!key && operatorState() === "ready" && policy.text && (imageCount > 0 || !!text.trim()) &&
+    (imageCount === 0 || policy.images) &&
     (!policy.recoveryOwner || session?.physicalEpoch === operator?.epoch) &&
     !blocksSend(session?.delivery) && ![...(session?.runs.values() ?? [])].some(
       (run) => run.phase === "active" && run.epoch === operator?.epoch,
     );
 }
 
-export function submitChat(text: string, attachments: readonly ChatAttachment[] = []): Promise<boolean> | null {
+export function submitComposerDraft(): Promise<boolean> | null {
+  const draft = composerDraft();
+  return submitChat(draft.text, draft.images, draft);
+}
+
+function submitChat(text: string, attachments: readonly ChatAttachment[], captured?: ComposerDraft): Promise<boolean> | null {
   const key = activeKey();
   const socket = operator;
   const epoch = socket?.epoch;
@@ -1340,6 +1473,11 @@ export function submitChat(text: string, attachments: readonly ChatAttachment[] 
       throw Error("Wait for another delivery to settle before sending.");
     }
     params = prepareSend(policy, key, chatSources.uuid(), text, attachments);
+    const transferred = captured ? attachmentBytes(captured.images) : 0;
+    if (draftImageBytes() + retainedImageBytes() - attachmentBytes(session.delivery?.params?.attachments) -
+      transferred + attachmentBytes(params.attachments) > composerImageBudget) {
+      throw Error("Image drafts are full. Remove images from another chat and try again.");
+    }
   } catch (error) {
     sendErrors.update((values) => ({ ...values, [key]: String((error as Error).message) }));
     return null;
@@ -1356,7 +1494,11 @@ export function submitChat(text: string, attachments: readonly ChatAttachment[] 
   }, retentionMs);
   sending.update((values) => ({ ...values, [key]: true }));
   sendErrors.update((values) => ({ ...values, [key]: "" }));
-  if (drafts()[key] === text) drafts.update((values) => ({ ...values, [key]: "" }));
+  composerDrafts.update((values) => {
+    const draft = draftFor(key, values);
+    if (captured ? draft !== captured : draft.text !== text) return values;
+    return { ...values, [key]: captured ? emptyDraft : { ...draft, text: "" } };
+  });
   return socket.requestAttempt("chat.send", params, epoch).then((attempt) => {
     if (operator !== socket || chatSessions.get(key) !== session || session.delivery?.id !== delivery.id) return false;
     sending.update((values) => ({ ...values, [key]: false }));

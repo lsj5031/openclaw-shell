@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { expect, open, test } from "nsh/test";
-import { fixturePng, imageName, prompt } from "./tests/chat-recovery-peer";
+import { fixturePng, imageName, prompt, secondPng } from "./tests/chat-recovery-peer";
 
 const editor = "label:Message OpenClaw";
 
@@ -59,4 +59,79 @@ test("indistinguishable unaccepted drop stays reviewable and sends nothing on re
   expect(app.texts()).toContain(imageName);
   expect(app.texts()).toContain("The gateway may already have received this message. Sending a replacement can create a duplicate turn.");
   expect(app.texts()).toContain("Sockets 2 · Sends 1 · Admissions 0 · Stops 0");
+});
+
+test("the composer submits once and preserves text and replacement image through a held ACK", async () => {
+  const app = await openFixture();
+  await app.press("text:Hold ACK");
+  const image = (name: string, png: string) => ({ name, type: "image/png", data: Uint8Array.from(Buffer.from(png, "base64")) });
+  app.onPick(() => [image(imageName, fixturePng), { name: "bad.png", type: "image/png", data: Uint8Array.of(1, 2, 3) },
+    image("remove.png", secondPng)]);
+  await app.press("label:Attach images");
+  expect(app.texts().filter((text) => [imageName, "bad.png", "remove.png"].includes(text))).toEqual([imageName, "remove.png"]);
+  expect(app.texts()).toContain("Choose a valid PNG image of up to 2 MiB and 4096 pixels per side.");
+  await app.press("label:Remove remove.png");
+  expect(app.texts()).not.toContain("remove.png");
+  app.onPick(() => null);
+  await app.press("label:Attach images");
+  expect(app.count(`label:Remove ${imageName}`)).toBe(1);
+  await app.type(editor, prompt);
+  await app.keyboard.press("shift+enter");
+  expect(app.value(editor)).toBe(`${prompt}\n`);
+  expect(app.texts()).toContain("Sockets 1 · Sends 0 · Admissions 0 · Stops 0");
+  await app.keyboard.press("enter");
+  expect(app.value(editor)).toBe("");
+  expect(app.count(`label:Remove ${imageName}`)).toBe(0);
+  expect(app.texts()).toContain("Sending");
+  await app.type(editor, "edit");
+  await app.clear(editor);
+  await app.type(editor, prompt);
+  await app.keyboard.press("enter");
+  expect(app.enabled("label:Send")).toBe(false);
+  expect(app.texts()).toContain("Sockets 1 · Sends 1 · Admissions 1 · Stops 0");
+  app.onPick(() => [image(imageName, secondPng)]);
+  await app.press("label:Attach images");
+  await app.press("text:Release ACK");
+  expect(app.value(editor)).toBe(prompt);
+  expect(app.count(`label:Remove ${imageName}`)).toBe(1);
+  await app.press("label:Send");
+  expect(app.texts()).toContain(`${prompt}:first | ${prompt}:replacement · distinct keys`);
+  expect(app.texts()).toContain("Sockets 1 · Sends 2 · Admissions 2 · Stops 0");
+});
+
+test("mixed file paste keeps the valid PNG and leaves the editor focused", async () => {
+  const app = await openFixture(760, 520);
+  await app.type(editor, "draft");
+  await app.paste(editor, { files: ["assets/icon.png", "assets/claw.svg"] });
+  expect(app.count("label:Remove icon.png")).toBe(1);
+  expect(app.count("label:Remove claw.svg")).toBe(0);
+  expect(app.texts().some((text) => text.includes("Choose a PNG"))).toBe(true);
+  await app.keyboard.press("backspace");
+  expect(app.value(editor)).toBe("draf");
+});
+
+test("marked IME text does not activate Send", async () => {
+  const app = await openFixture();
+  await app.press("text:Hold ACK");
+  await app.type(editor, "draft");
+  expect(app.enabled("label:Send")).toBe(true);
+  await app.compose(editor, "かな");
+  expect(app.enabled("label:Send")).toBe(false);
+  await app.keyboard.press("enter");
+  expect(app.texts()).toContain("Sockets 1 · Sends 0 · Admissions 0 · Stops 0");
+  await app.compose(editor, "");
+  expect(app.value(editor)).toBe("draft");
+  expect(app.enabled("label:Send")).toBe(true);
+});
+
+test("removing a chip hands keyboard focus to its neighbor and then Attach", async () => {
+  const app = await openFixture();
+  const data = Uint8Array.from(Buffer.from(fixturePng, "base64"));
+  app.onPick(() => [{ name: "one.png", type: "image/png", data }, { name: "two.png", type: "image/png", data }]);
+  await app.press("label:Attach images");
+  await app.press("label:Remove one.png");
+  await app.keyboard.press("enter");
+  expect(app.count("label:Remove two.png")).toBe(0);
+  await app.keyboard.press("enter");
+  expect(app.picks().length).toBe(2);
 });

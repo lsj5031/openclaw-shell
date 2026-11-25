@@ -114,6 +114,13 @@ fresh key. It also checks an indistinguishable drop with no admission. Neither
 case automatically resends. The fixture uses disposable storage and a simulated
 socket, with no Gateway installation required.
 
+The composer keeps text and completed PNG chips in memory for each chat.
+Switching chats or reopening the window restores that draft. Entering Setup
+discards unsubmitted images, and returning to the same gateway restores draft
+text. Picker and paste share PNG validation and keep valid files from mixed
+batches. Enter sends and Shift+Enter inserts a newline. A local submission
+clears the captured draft, so a delayed acknowledgment cannot clear later edits.
+
 For the two pinned Gateway releases, Shell enables basic text chat when the
 authenticated operator advertises `chat.send` with write authorization.
 Image delivery, cross-connection receipt adoption, and Stop remain disabled

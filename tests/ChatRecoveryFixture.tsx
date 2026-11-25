@@ -19,6 +19,11 @@ mount(() => (
       <Text>{(revision(), peer.metrics())}</Text>
       <Text>{(revision(), peer.successor() ? "Successor untouched" : "")}</Text>
     </View>
+    <View style={{ flexDirection: "row", gap: 6 }}>
+      <Button size="sm" onPress={peer.holdAcknowledgments}>Hold ACK</Button>
+      <Button size="sm" onPress={peer.finishAcknowledgment}>Release ACK</Button>
+      <Text>{(revision(), peer.composerWire())}</Text>
+    </View>
     <ChatWindow />
   </View>
 ));
