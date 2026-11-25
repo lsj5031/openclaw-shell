@@ -79,7 +79,7 @@ re-pairing because its stored operator token went stale.
   token is stale; this is now the documented recovery path rather than a
   surprise.
 - Token persistence lives in the shell's own state so the shared profile stays
-  read-only, per §6.2.
+  read-only, per §6.2 (writes are §6.3).
 
 ### Next
 
@@ -183,4 +183,70 @@ needs outbound access to the gateway.
 - Node yielded to the running installed app (`node idle`, reason in the tray
   panel) instead of fighting it for the node.
 - Screenshots: `hwnd.png` (control-only state), `hwnd-live.png` (live gateway,
-transcript).
+  transcript).
+
+---
+
+## 2026-11-25 — Companion removed; shell-owned setup; motion pass
+
+### Removing the companion
+
+- Backed up `%APPDATA%\OpenClawTray` to
+  `C:\Users\lsj50\OpenClawTray-profile-backup-20261125-212938.zip` (380 MB),
+  then uninstalled **OpenClaw Companion 2026.11.3** silently. The external
+  gateway's identity, `gateways.json`, and node flags survived.
+- The uninstaller's cleanup rewrote `settings.json` with a UTF-8 BOM; Rust's
+  `serde_json` rejected it and a fresh launch showed *settings.json is not valid
+  JSON*. `read_json` now strips a leading BOM, and a Rust test pins it. This is
+  a real companion-uninstall bug, not a shell setup error.
+- With the companion gone, the shell connected as operator and registered the
+  node; the log shows `sessions.list`, `chat.history`, and `system.run`.
+
+### First-run setup
+
+- `state\gateway.json` stores the gateway URL/token and `state\identity.json`
+  stores a generated Ed25519 seed; a saved shell gateway takes precedence over
+  `%APPDATA%\OpenClawTray`. The companion profile is still read (never written)
+  when setup has not run.
+- `nsh.json` now grants `network.hosts: ["*"]`, so a packaged build can reach
+  the gateway entered at runtime. Plaintext `ws://` outside loopback still needs
+  explicit consent.
+- The setup card handles URL normalization, token storage, plaintext consent,
+  and the gateway's `waiting-approval` state (approve in the gateway's device
+  pairing view). Settings has **Change gateway**.
+- **Forget gateway** (shown for a shell-owned gateway) confirms, calls
+  `Profile.clearGateway`, drops the saved tokens for that gateway, and returns
+  to setup. It leaves `state\identity.json` and the companion profile alone.
+
+### Motion
+
+- Added `enter` and `animateLayoutOn` to `lib/ui/motion.tsx` (the latter from
+  Spotish's NSH layout-animation pattern).
+- Banner and composer attachments reveal with `Collapsible`; setup and tray
+  entries fade/rise; the sidebar toggle and settings panel glide; article
+  entrance, popovers, toasts, and dialogs keep their existing motion.
+- Session rows now glide when their order changes (native layout animation),
+  and a new turn fades/settles into the message list while older turns move
+  aside. Both honor reduced motion.
+- Composer spacing: the always-mounted attachment reveal kept the composer's
+  old `gap` even when collapsed, leaving more space above the Send row than
+  below. The gap now lives inside the reveal, so it appears only when the
+  attachment strip is open.
+- The setup form requires a token before writing `state\gateway.json`, and
+  shows the identity path in the app's mono font rather than inline markup.
+
+### Verified
+
+- `nsh check` passed (one existing doc-comment warning); `npm test` 51/51;
+  `cargo test` 12 passed (4 ignored).
+- Latest packaged build; `state` restored after packaging. Live log:
+  `profile loaded`, `operator ready`, `node ready`, `node registered · 6 commands`,
+  `sessions.list` and `chat.history`; node invokes (`system.run.prepare` /
+  `system.run`) still arrive after the restart.
+- `tools/hwnd-check` with an empty `APPDATA` (no companion profile) reached the
+  setup window, kept the native caption/resize/close behavior, and passed. It
+  takes a `setup` argument to skip the chat header's Settings hit test, which
+  does not apply when setup is showing. Run it with the live app closed: the
+  single-instance guard otherwise leaves the isolated copy with no window.
+- The portable package and zip are current; the `.iss` is written but the
+  installer was not built because Inno Setup 6 is not installed.
