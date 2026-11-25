@@ -2,6 +2,8 @@
   "name": "WinUI 3",
   "cssVars": {
     "theme": {
+      "font-sans": "Segoe UI, 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif",
+      "font-mono": "Consolas, 'Cascadia Mono', 'Microsoft YaHei UI', monospace",
       "radius": "4px",
       "radius-control": "4px",
       "radius-container": "8px",
