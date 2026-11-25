@@ -260,6 +260,7 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
   if (!Array.isArray(messages)) return [];
   const results = toolResults(messages);
   const out: Message[] = [];
+  const canonicalRows = new Map<string, number>();
   const listings: PdfListing[] = [];
   messages.forEach((raw: any, index: number) => {
     let scope: PdfScope | null = null;
@@ -334,7 +335,7 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
     for (const path of filesOf(raw)) addFile(path);
     if (!blocks.length) return;
     const canonicalId = raw?.__openclaw?.id ?? raw?.id;
-    out.push({
+    const message: Message = {
       id: String(canonicalId ?? raw?.responseId ?? `h-${raw?.timestamp ?? 0}-${raw?.__openclaw?.seq ?? index}`),
       canonicalId: typeof canonicalId === "string" && canonicalId ? canonicalId : undefined,
       runId: raw?.runId ?? raw?.__openclaw?.runId,
@@ -342,7 +343,17 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
       blocks,
       // Historical pages keep their gateway order when they carry no timestamp; live events need a clock.
       ts: Number(raw?.timestamp ?? (opts.historical ? 0 : Date.now())),
-    });
+    };
+    const identity = message.canonicalId ? `${role}:${message.canonicalId}` : null;
+    const existingIndex = identity === null ? undefined : canonicalRows.get(identity);
+    if (existingIndex === undefined) {
+      if (identity !== null) canonicalRows.set(identity, out.length);
+      out.push(message);
+    } else {
+      const existing = out[existingIndex];
+      message.blocks = preserveFiles(message.blocks, existing.blocks);
+      out[existingIndex] = message;
+    }
   });
   if (!listings.length) return out;
   const recovered = out.map(message => recoverPdfBlocks(message, listings));
