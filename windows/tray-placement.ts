@@ -1,7 +1,7 @@
 import type { Bounds, Point } from "nsh";
 import type { Display } from "nsh/desktop";
 
-export const trayPanelSize = { width: 340, height: 372 };
+export const trayPanelSize = { width: 304, height: 188 };
 
 export function trayPanelPosition(icon: Bounds | null, screens: readonly Pick<Display, "bounds" | "visibleBounds">[]): Point | undefined {
   if (!icon) return;

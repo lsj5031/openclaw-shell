@@ -1,11 +1,10 @@
 // The tray popover: what the app is doing, and the two actions worth having
 // one click from the notification area.
 
-import { Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { Application, Window, currentWindow } from "nsh/desktop";
 
 import { Status } from "../components/ui/status";
-import { Badge } from "../components/ui/badge";
 import { Logo } from "../lib/ui/logo-mark";
 import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import type { ViewStyle } from "nsh";
@@ -15,6 +14,7 @@ import { pressSink, pressTransition } from "../lib/ui/press";
 import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile, restartNode } from "../lib/state";
 
 function tone(state: string) {
+  if (state === "idle" || state === "off") return "neutral" as const;
   if (state === "ready") return "up" as const;
   if (state === "connecting" || state === "reconnecting" || state === "waiting-approval")
     return "warn" as const;
@@ -27,16 +27,21 @@ function showMain() {
   main?.focus();
 }
 
-function Row(props: { label: string; value: string; state: string }) {
+function Row(props: { label: string; detail: string; state: string }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.label}</Text>
-      <Status label={props.state} tone={tone(props.state)} />
+    <View style={{ gap: 3 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={{ fontSize: 12, color: colors.foreground }}>{props.label}</Text>
+        <Status label={props.state === "waiting-approval" ? "Awaiting approval" : props.state} tone={tone(props.state)} />
+      </View>
+      <If when={!!props.detail && props.state !== "ready" && props.state !== "off"}>
+        <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.detail}</Text>
+      </If>
     </View>
   );
 }
 
-function Action(props: { label: string; hint: string; onPress: () => void; primary?: boolean }) {
+function Action(props: { label: string; onPress: () => void; primary?: boolean }) {
   const sink = pressSink();
   return (
     <View
@@ -48,7 +53,7 @@ function Action(props: { label: string; hint: string; onPress: () => void; prima
         paddingHorizontal: 12,
         paddingVertical: 9,
         borderRadius: 8,
-        gap: 2,
+        alignItems: "center",
         backgroundColor: props.primary ? colors.foreground : colors.sidebarAccent,
         ...pressTransition("background-color, opacity"),
       }}
@@ -64,9 +69,6 @@ function Action(props: { label: string; hint: string; onPress: () => void; prima
         }}
       >
         {props.label}
-      </Text>
-      <Text style={{ fontSize: 10, color: props.primary ? colors.background : colors.mutedForeground }}>
-        {props.hint}
       </Text>
     </View>
   );
@@ -95,64 +97,41 @@ export function TrayPanel() {
         borderColor: colors.line,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
           <Logo size={18} tint={LOGO_CLAW} />
         </View>
         <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, flexShrink: 1 }}>
           OpenClaw Shell
         </Text>
-        <Badge tone="neutral" variant="outline" size="sm">
-          node client
-        </Badge>
       </View>
-
-      <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-        {profile()?.friendlyName ?? ""} {profile()?.gatewayUrl ?? ""}
-      </Text>
-
-      <View style={{ height: stroke.hairline, backgroundColor: colors.line }} />
-
-      <Row label="Operator (chat)" value={operatorDetail()} state={operatorState()} />
-      <Row label="Node" value={nodeDetail()} state={nodeState()} />
-      <If when={!!operatorDetail() || !!nodeDetail()}>
-        <Text style={{ fontSize: 10, color: colors.mutedForeground, numberOfLines: 3 }}>
-          {nodeDetail() || operatorDetail()}
-        </Text>
-      </If>
-
-      <View style={{ position: "absolute", left: 14, right: 14, bottom: 14, gap: 10 }}>
-      <Action
-        label="Open chat"
-        hint={config().startHidden ? "Starts hidden in the tray" : "Full timeline and composer"}
-        primary
-        onPress={() => {
-          showMain();
-          close();
-        }}
-      />
-      <Action
-        label={
-          !config().nodeEnabled ? "Turn node on" : nodeState() === "ready" ? "Restart node" : "Retry node"
-        }
-        hint="Reconnect or enable the local node socket"
-        onPress={() => {
-          restartNode();
-          close();
-        }}
-      />
-      <View
-        role="button"
-        accessibilityLabel="Quit OpenClaw Shell"
-        onPress={() => Application.quit()}
-        focusable
-        style={{ paddingVertical: 6, alignItems: "center", borderRadius: 6, ...pressTransition("background-color, opacity") }}
-        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-        activeStyle={{ opacity: 0.7 }}
-        focusVisibleStyle={focusRing()}
-      >
-        <Text style={{ fontSize: 11, color: colors.mutedForeground }}>Quit</Text>
-      </View>
+      <Scroll style={{ flex: 1, minHeight: 0 }}>
+        <View style={{ gap: 8 }}>
+          <If when={!!profile()?.gatewayUrl}>
+            <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{profile()?.gatewayUrl}</Text>
+          </If>
+          <Row label="Chat" detail={operatorDetail()} state={operatorState()} />
+          <Row label="Node" detail={nodeDetail()} state={config().nodeEnabled ? nodeState() : "off"} />
+        </View>
+      </Scroll>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+        <Action label="Open chat" primary onPress={() => { showMain(); close(); }} />
+        <Action
+          label={!config().nodeEnabled ? "Turn node on" : nodeState() === "ready" ? "Restart node" : "Retry node"}
+          onPress={() => { restartNode(); close(); }}
+        />
+        <View
+          role="button"
+          accessibilityLabel="Quit OpenClaw Shell"
+          onPress={() => Application.quit()}
+          focusable
+          style={{ paddingVertical: 9, paddingHorizontal: 10, borderRadius: 6, ...pressTransition("background-color, opacity") }}
+          hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+          activeStyle={{ opacity: 0.7 }}
+          focusVisibleStyle={focusRing()}
+        >
+          <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Quit</Text>
+        </View>
       </View>
     </View>
   );
