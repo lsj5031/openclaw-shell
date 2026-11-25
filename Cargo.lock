@@ -1003,12 +1003,14 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
+ "getrandom",
  "nsh-base",
  "nsh-core",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "url",
  "windows-sys 0.59.0",
 ]
 
