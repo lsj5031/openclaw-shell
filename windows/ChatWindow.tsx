@@ -178,7 +178,6 @@ function clock(ts: number): string {
   return `${hh}:${mm}`;
 }
 
-/** A day's identity, in the reader's own time zone. */
 function dayKey(ts: number): string {
   if (!ts) return "";
   const date = new Date(ts);
@@ -686,7 +685,7 @@ function TimelineRowView(props: { row: TimelineRow }) {
   const row = props.row;
   // A hot reload can keep a list cell from the previous row shape for one frame.
   if (!row || row.kind !== "message" || !row.message) return <View />;
-  return <Turn message={row.message} day={row.day} />;
+  return <Turn message={props.row.message} day={props.row.day} />;
 }
 
 /** A session row's line: one line, its space runs collapsed, and no more than 64 characters. */
