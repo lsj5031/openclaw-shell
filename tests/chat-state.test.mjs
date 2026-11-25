@@ -151,8 +151,9 @@ test("a tool result replaces only its matching rows and a replay preserves the t
   assert.equal(commitMessage(next, event, opts), next);
 });
 
-for (const accepted of [false, true]) {
-  test(`scripted lost ACK with ${accepted ? "accepted" : "unaccepted"} handoff`, async (context) => {
+for (const scenario of ["unaccepted", "accepted", "capability downgrade"]) {
+  test(`scripted lost ACK with ${scenario}`, async (context) => {
+    const accepted = scenario !== "unaccepted";
     context.after(() => state.stop());
     const hello = {
       ...basicHello,
@@ -163,6 +164,7 @@ for (const accepted of [false, true]) {
     const abortResponse = Promise.withResolvers();
     const sending = Promise.withResolvers();
     const frames = [];
+    let heldHistory;
     let run;
     let recovered = false;
     const scope = { sessionKey: "A", sessionId: "A-instance" };
@@ -171,13 +173,16 @@ for (const accepted of [false, true]) {
     globalThis.fixtureRequest = async (method, args) => {
       frames.push({ method, args });
       if (method === "sessions.list") return { sessions: [{ key: "A" }] };
-      if (method === "chat.history") return {
-        ...scope, messages: recovered ? accepted ? [peer, own] : [peer] : [],
-        ...(recovered && accepted ? {
-          inputReceipts: [{ runId: run, state: "consumed", consumedByEventId: own.id }],
-          inFlightRun: { runId: run, text: "" },
-        } : {}),
-      };
+      if (method === "chat.history") {
+        if (heldHistory) await heldHistory.promise;
+        return {
+          ...scope, messages: recovered ? accepted ? [peer, own] : [peer] : [],
+          ...(recovered && accepted ? {
+            inputReceipts: [{ runId: run, state: "consumed", consumedByEventId: own.id }],
+            inFlightRun: { runId: run, text: "" },
+          } : {}),
+        };
+      }
       if (method === "chat.send") {
         run = args.idempotencyKey;
         return sending.promise;
@@ -198,6 +203,17 @@ for (const accepted of [false, true]) {
     state.editDraft("newer text");
     socket.hooks.onState("reconnecting");
     socket.epoch = 2;
+    if (scenario === "capability downgrade") {
+      socket.hooks.onState("ready");
+      socket.hooks.onHello(basicHello);
+      sending.reject(Error("socket closed"));
+      assert.equal(await request, false);
+      assert.equal(state.chatControls().status, "Delivery unconfirmed");
+      assert.equal(state.retainedChatInput(), null);
+      assert.equal(state.canSubmitChat("newer text", 0), true);
+      assert.equal(state.chatControls().target, null);
+      return;
+    }
     sending.reject(Error("socket closed"));
     assert.equal(await request, false);
     assert.equal(state.drafts().A, "newer text");
@@ -223,9 +239,12 @@ for (const accepted of [false, true]) {
     await state.abort();
     emit({ runId: "successor", state: "status" });
     assert.deepEqual(frames.filter(({ method }) => method === "chat.abort").map(({ args }) => args), [{ sessionKey: "A", runId: run }]);
+    heldHistory = Promise.withResolvers();
+    const refresh = state.loadHistory(false);
     abortResponse.resolve({ ok: true, aborted: true, runIds: [run] });
     await abort;
-    await state.loadHistory(false);
+    heldHistory.resolve();
+    await refresh;
     emit({ runId: run, state: "delta", text: "late token" });
     assert.equal(state.chatControls().status, "Stopped");
     assert.deepEqual(state.timeline().map(({ id }) => id), [peer.id, own.id]);

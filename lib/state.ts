@@ -14,7 +14,7 @@ import {
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
-import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, prepareSend, sendCustody, type ChatAttachment } from "./gateway/chat-protocol";
+import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, isAbortNoOp, prepareSend, sendCustody, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
 import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, type Message } from "./model/timeline";
 
@@ -1360,6 +1360,7 @@ export function submitChat(text: string, attachments: readonly ChatAttachment[] 
   return socket.requestAttempt("chat.send", params, epoch).then((attempt) => {
     if (operator !== socket || chatSessions.get(key) !== session || session.delivery?.id !== delivery.id) return false;
     sending.update((values) => ({ ...values, [key]: false }));
+    if (session.owner !== policy.recoveryOwner) return false;
     if (session.delivery.phase === "accepted") return true;
     const custody = attempt.kind === "response" && attempt.frame.ok && socket.epoch === attempt.epoch
       ? sendCustody(attempt.frame.payload, delivery.id) : null;
@@ -1435,7 +1436,9 @@ export async function abort(): Promise<void> {
     storeRun(session, { runId: target, phase: "aborted" });
     updateConversation(key, (list) => applyChatEvent(list, { runId: target, state: "aborted" }, transcriptOptions));
   } else {
-    session.stop = { runId: target, phase: attempt.kind === "response" ? "denied" : "unconfirmed" };
+    const response = attempt.kind === "response" && socket.epoch === attempt.epoch ? attempt.frame : null;
+    const noOp = response?.ok && isAbortNoOp(response.payload);
+    session.stop = { runId: target, phase: response?.ok === false || noOp ? "denied" : "unconfirmed" };
     notifyChat();
     if (socket.epoch === epoch) requestChatRefresh(session, key);
   }

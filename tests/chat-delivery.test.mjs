@@ -43,6 +43,7 @@ test("canonical IDs preserve same-text peers and richer artifact blocks", () => 
   assert.equal(merged.length, 2);
   assert.equal(merged[0], original[0]);
   assert.deepEqual(merged[1].blocks, original[1].blocks);
+  assert.equal(historyMessages({ messages: [row("peer", "same"), row("owned", "same"), row("owned", "same")] }, opts).length, 2);
   const live = applyChatEvent(merged, { runId: "new", state: "delta", text: "reply" }, opts);
   const committed = upsert(live, { id: "saved", canonicalId: "saved", runId: "new", role: "assistant", ts: 2, blocks: [{ kind: "text", text: "reply" }] });
   assert.equal(committed.at(-1).id, "live-new");

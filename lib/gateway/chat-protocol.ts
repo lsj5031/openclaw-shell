@@ -132,3 +132,7 @@ export function confirmedAbort(payload: any, runId: string): boolean {
   return payload?.ok === true && payload.aborted === true &&
     Array.isArray(payload.runIds) && payload.runIds.length === 1 && payload.runIds[0] === runId;
 }
+
+export function isAbortNoOp(payload: any): boolean {
+  return payload?.ok === true && payload.aborted === false && Array.isArray(payload.runIds) && payload.runIds.length === 0;
+}
