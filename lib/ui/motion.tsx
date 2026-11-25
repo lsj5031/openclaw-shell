@@ -2,8 +2,8 @@
 // theme's motion role becomes the transition a state's transform rides.
 
 import { isTiming, motion as themeMotion, type Spring, type Timing } from "./theme";
-import type { StyleProp, TextStyle, ViewStyle } from "nsh";
-import { createMotion, effect, reduceMotion, signal, Text } from "nsh";
+import type { MotionName, StyleProp, TextStyle, ViewStyle } from "nsh";
+import { createMotion, effect, LayoutAnimation, reduceMotion, signal, Text, untracked } from "nsh";
 
 /**
  * A theme's motion role as a CSS transition: the two properties a `transitionProperty` needs, for
@@ -26,6 +26,40 @@ export function cssMotion(m: Spring | Timing): {
       ? `cubic-bezier(${curve.join(", ")})`
       : "ease-out",
   };
+}
+
+/**
+ * A view's entrance on mount: the preset's first frame is applied and it plays
+ * once. Call it in a component body and spread the result into that view's
+ * `style`; calling it inside a binding that re-runs would replay it.
+ */
+export function enter(preset: MotionName = "fadeInUp", delay = 0): ViewStyle {
+  return untracked(() => createMotion({ enter: preset, delay }).style);
+}
+
+/**
+ * Glide the layout when `step` changes (a sidebar opening, a panel replacing
+ * another): what moves or resizes animates, what appears or disappears fades.
+ * A window being dragged does not call it, so resizing still follows the pointer.
+ */
+export function animateLayoutOn(
+  step: () => string | number | boolean,
+  duration = 180,
+): void {
+  let last: string | number | boolean | null = null;
+  effect(() => {
+    const now = step();
+    if (last !== null && now !== last && !reduceMotion()) {
+      const curve = { type: "easeInEaseOut" as const };
+      LayoutAnimation.configureNext({
+        duration,
+        update: curve,
+        create: { ...curve, property: "opacity" },
+        delete: { ...curve, property: "opacity" },
+      });
+    }
+    last = now;
+  });
 }
 
 /**

@@ -10,6 +10,7 @@ import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import type { ViewStyle } from "nsh";
 
 import { colors, focusRing, font, fontFamily, stroke } from "../lib/ui/theme";
+import { enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
 import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile, restartNode } from "../lib/state";
 
@@ -85,17 +86,21 @@ export function TrayPanel() {
       /* already closing */
     }
   };
+  const entrance = enter("fadeInUp");
   return (
     <View
-      style={{
-        flex: 1,
-        padding: 14,
-        gap: 10,
-        backgroundColor: colors.background,
-        ...rootFont,
-        borderWidth: stroke.hairline,
-        borderColor: colors.line,
-      }}
+      style={[
+        {
+          flex: 1,
+          padding: 14,
+          gap: 10,
+          backgroundColor: colors.background,
+          ...rootFont,
+          borderWidth: stroke.hairline,
+          borderColor: colors.line,
+        },
+        entrance,
+      ]}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
