@@ -27,6 +27,7 @@ export interface SocketHooks {
   onEvent: (event: string, payload: unknown, socket: GatewaySocket) => void;
   onIssuedToken: (token: string) => void;
   onLog?: (line: string) => void;
+  sign?: (payload: string) => string;
 }
 
 class GatewayError extends Error {
@@ -215,9 +216,8 @@ export class GatewaySocket {
     const v2 = this.profile.requiresV2Signature;
     let hello: Record<string, any>;
     try {
-      const signature = Profile.sign(
-        payloadFor(this.profile, this.role, credential, challenge, v2),
-      );
+      const payload = payloadFor(this.profile, this.role, credential, challenge, v2);
+      const signature = this.hooks.sign ? this.hooks.sign(payload) : Profile.sign(payload);
       const params = connectParams({
         profile: this.profile,
         role: this.role,

@@ -8,6 +8,7 @@ import {
   Scroll,
   Text,
   View,
+  cleanup,
   computed,
   createAnimatedValue,
   createMotion,
@@ -20,6 +21,7 @@ import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from
 import type { ViewStyle } from "nsh";
 import { Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Server, Settings as SettingsIcon, Trash2, User, X } from "lucide";
 import { NodeSettings } from "./NodeSettings";
+import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";
 import { MessageScroller, MessageScrollerViewport, MessageScrollerButton } from "../components/ui/message-scroller";
 
@@ -35,6 +37,7 @@ import { LOGO_CLAW, LOGO_INK, LOGO_REEF } from "../lib/ui/logo";
 import { Icon } from "../lib/ui/icons";
 import { useCopied } from "../lib/ui/copied";
 import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
+import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
 import { type Block, type Message as ChatMessage, textOf } from "../lib/model/timeline";
 import {
@@ -51,6 +54,7 @@ import {
   deleteSession,
   drafts,
   editDraft,
+  forgetGateway,
   hasOlderHistory,
   loadHistory,
   loadMoreSessions,
@@ -59,6 +63,7 @@ import {
   loadingHistory,
   nodeDetail,
   nodeState,
+  openSetup,
   openSession,
   operatorDetail,
   operatorState,
@@ -72,21 +77,16 @@ import {
   sending,
   sessions,
   sessionsLoaded,
+  setupOpen,
   timeline,
   type ChatAttachment,
 } from "../lib/state";
-
-const draft = () => drafts()[activeKey()] ?? "";
-const canSend = () => !!activeKey() && operatorState() === "ready" && !sending()[activeKey()] &&
-  (!!draft().trim() || pendingImages().length > 0);
 
 /** An image waiting in the composer, before `chat.send` takes its base64 content. */
 type PendingImage = ChatAttachment & { id: string; size: number };
 
 /** The gateway's decoded-image ceiling (`policy.attachments.maxImageBytes`). */
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
-const pendingImages = signal<PendingImage[]>([]);
-const attachmentError = signal("");
 /** NSH passes text styles down from a view; its TS `ViewStyle` omits them. */
 const rootFont = { fontFamily } as unknown as ViewStyle;
 
@@ -105,55 +105,6 @@ function encodeBase64(bytes: Uint8Array): string {
     out.push(third === undefined ? "=" : BASE64_DIGITS[third & 0x3f]!);
   }
   return out.join("");
-}
-
-async function attachImages(files: File[]): Promise<void> {
-  const images = files.filter((file) => file.type.startsWith("image/"));
-  if (images.length === 0) return;
-  const accepted: PendingImage[] = [];
-  for (const file of images) {
-    if (file.size > MAX_IMAGE_BYTES) {
-      attachmentError.set(`${file.name || "This image"} is larger than 6 MB.`);
-      continue;
-    }
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      accepted.push({
-        id: crypto.randomUUID(),
-        fileName: file.name || "image.png",
-        mimeType: file.type || "image/png",
-        size: file.size,
-        content: encodeBase64(bytes),
-      });
-    } catch (error) {
-      attachmentError.set(error instanceof Error ? error.message : String(error));
-    }
-  }
-  if (accepted.length > 0) {
-    attachmentError.set("");
-    pendingImages.update((list) => [...list, ...accepted]);
-  }
-}
-
-async function pickImages(): Promise<void> {
-  try {
-    const picked = await Picker.pickImages({ multiple: true, maxDimension: 2048 });
-    await attachImages(picked.map((image) => image.file));
-  } catch (error) {
-    attachmentError.set(error instanceof Error ? error.message : String(error));
-  }
-}
-
-function submit(text: string): void {
-  const images = pendingImages();
-  if (!activeKey() || operatorState() !== "ready" || sending()[activeKey()] ||
-    (!text.trim() && images.length === 0)) return;
-  void send(text, images).then((sent) => {
-    if (sent) {
-      pendingImages.set([]);
-      attachmentError.set("");
-    }
-  });
 }
 
 function emptyTitle(): string {
@@ -707,6 +658,13 @@ function Turn(props: { message: ChatMessage; day?: string }) {
   );
 }
 
+function TimelineMotion() {
+  // Mounted with the message list: history's first page is already there, so
+  // only later insertions and the rows they push animate.
+  animateLayoutOn(() => timelineRows().length, 160);
+  return null;
+}
+
 function TimelineRowView(props: { row: TimelineRow }) {
   const row = props.row;
   // A hot reload can keep a list cell from the previous row shape for one frame.
@@ -844,6 +802,26 @@ function contextMenuStyle() {
 }
 
 /** Deleting is rare: the row's secondary click opens it, and the system asks once. */
+async function requestForgetGateway(): Promise<void> {
+  try {
+    const result = await AlertDialog.show({
+      title: "Forget this gateway?",
+      description: "The saved address and token in state/gateway.json will be removed. The device key stays on this PC, and setup opens so you can connect again.",
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "forget", label: "Forget gateway", role: "destructive" },
+      ],
+      closeOnEscape: true,
+    });
+    if (result.action === "forget") {
+      showSettings.set(false);
+      forgetGateway();
+    }
+  } catch (error) {
+    banner.set(error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function requestDelete(session: SessionSummary): Promise<void> {
   try {
     const result = await AlertDialog.show({
@@ -921,6 +899,9 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
 /** A group's rows: five shown, then an animated reveal of five more per press. */
 function SessionGroupView(props: { group: () => { key: string; label: string; rows: SessionSummary[] } }) {
   const rows = () => props.group().rows;
+  // Rows changing places glide; a row moving between groups fades through the
+  // native create/delete phases instead of jumping.
+  animateLayoutOn(() => rows().map((session) => session.key).join("|"), 160);
   const base = () => sessionQuery().trim() ? rows().length : Math.min(rows().length, PREVIEW_ROWS);
   const shown = () => visibleCount(props.group());
   const head = () => rows().slice(0, base());
@@ -1032,7 +1013,10 @@ function SettingsPanel() {
         borderColor: colors.line,
         boxShadow: finish.overlay.boxShadow,
         opacity: panel,
-        transform: [{ translateX: panel.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+        transform: [
+          { translateX: panel.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+          { scale: panel.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1] }) },
+        ],
         pointerEvents: showSettings() ? "auto" : "none",
       }}
     >
@@ -1063,6 +1047,22 @@ function SettingsPanel() {
             </Switch>
             <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{thinkingHint()}</Text>
           </View>
+          <View style={{ gap: 2 }}>
+            <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Connection</Text>
+            <Text style={{ fontSize: 12, color: colors.mutedForeground, numberOfLines: 1 }}>
+              {profile()?.gatewayUrl ?? "Not connected"}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8, paddingTop: 4 }}>
+              <Button size="sm" variant="secondary" onPress={() => { showSettings.set(false); openSetup(); }}>
+                Change gateway
+              </Button>
+              <If when={!!profile()?.gatewayId.startsWith("shell-")}>
+                <Button size="sm" variant="destructive" onPress={() => void requestForgetGateway()}>
+                  Forget gateway
+                </Button>
+              </If>
+            </View>
+          </View>
           <NodeSettings />
           <Switch
             accessibilityLabel="Start hidden in tray"
@@ -1080,13 +1080,84 @@ function SettingsPanel() {
 }
 
 export function ChatWindow() {
+  return <If when={setupOpen() || !profile()} else={<ChatContent />}><Setup /></If>;
+}
+
+function ChatContent() {
+  animateLayoutOn(() => sidebarOpen());
+  const rootEnter = enter("fadeIn");
   const gatewayName = () => profile()?.friendlyName?.trim() || hostOf(profile()?.gatewayUrl);
-  // A draft's images belong to the conversation it was written in.
+  const draft = () => drafts()[activeKey()] ?? "";
+  const pendingImages = signal<PendingImage[]>([]);
+  const attachmentError = signal("");
+  const canSend = () => !!activeKey() && operatorState() === "ready" && !sending()[activeKey()] &&
+    (!!draft().trim() || pendingImages().length > 0);
+  let attachmentVersion = 0;
+  const captureAttachmentScope = () => {
+    const version = attachmentVersion;
+    const key = activeKey();
+    const gateway = profile();
+    return () => version === attachmentVersion && key === activeKey() && gateway === profile() && !setupOpen();
+  };
   effect(() => {
     activeKey();
-    pendingImages.set([]);
-    attachmentError.set("");
+    profile();
+    cleanup(() => {
+      attachmentVersion++;
+      pendingImages.set([]);
+      attachmentError.set("");
+    });
   });
+  async function attachImages(files: File[], isCurrent = captureAttachmentScope()): Promise<void> {
+    const images = files.filter((file) => file.type.startsWith("image/"));
+    const accepted: PendingImage[] = [];
+    for (const file of images) {
+      if (!isCurrent()) return;
+      if (file.size > MAX_IMAGE_BYTES) {
+        attachmentError.set(`${file.name || "This image"} is larger than 6 MB.`);
+        continue;
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!isCurrent()) return;
+        accepted.push({
+          id: crypto.randomUUID(),
+          fileName: file.name || "image.png",
+          mimeType: file.type || "image/png",
+          size: file.size,
+          content: encodeBase64(bytes),
+        });
+      } catch (error) {
+        if (!isCurrent()) return;
+        attachmentError.set(error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (accepted.length > 0) {
+      attachmentError.set("");
+      pendingImages.update((list) => [...list, ...accepted]);
+    }
+  }
+  async function pickImages(): Promise<void> {
+    const isCurrent = captureAttachmentScope();
+    try {
+      const picked = await Picker.pickImages({ multiple: true, maxDimension: 2048 });
+      if (isCurrent()) await attachImages(picked.map((image) => image.file), isCurrent);
+    } catch (error) {
+      if (isCurrent()) attachmentError.set(error instanceof Error ? error.message : String(error));
+    }
+  }
+  function submit(text: string): void {
+    const images = pendingImages();
+    if (!activeKey() || operatorState() !== "ready" || sending()[activeKey()] ||
+      (!text.trim() && images.length === 0)) return;
+    const isCurrent = captureAttachmentScope();
+    void send(text, images).then((sent) => {
+      if (sent && isCurrent()) {
+        pendingImages.set([]);
+        attachmentError.set("");
+      }
+    });
+  }
   // The list paints without transcript reads; only the rows on screen ask for their preview.
   effect(() => {
     if (!sidebarOpen()) return;
@@ -1096,7 +1167,7 @@ export function ChatWindow() {
     if (first.length) requestSessionFirstMessages(first);
   });
   return (
-    <View style={{ flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont }}>
+    <View style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont }]}>
       <TitleBar>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <IconButton
@@ -1133,40 +1204,44 @@ export function ChatWindow() {
         </View>
       </TitleBar>
 
-      <If when={banner() !== null || operatorDetail().includes("plaintext")}>
-        <View
-          style={{
-            width: "100%",
-            paddingHorizontal: 14,
-            paddingVertical: 9,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "nowrap",
-            gap: 10,
-            backgroundColor: colors.sidebarAccent,
-            borderBottomWidth: stroke.hairline,
-            borderBottomColor: colors.line,
-          }}
-        >
-          <Text style={{ fontSize: 12, color: colors.foreground, flexShrink: 1 }}>
-            {banner() ?? operatorDetail()}
-          </Text>
-          <If when={operatorDetail().includes("plaintext") || (banner() ?? "").includes("plaintext")}>
-            <Button
-              size="sm"
-              variant="secondary"
-              accessibilityLabel="Allow plaintext for this gateway"
-              onPress={() => {
-                const host = hostOf(profile()?.gatewayUrl);
-                if (host) acceptPlaintext(host);
-              }}
-            >
-              Allow this host
-            </Button>
-          </If>
-        </View>
-      </If>
+      <Collapsible
+        open={banner() !== null || operatorDetail().includes("plaintext")}
+        reveal
+        content={
+          <View
+            style={{
+              width: "100%",
+              paddingHorizontal: 14,
+              paddingVertical: 9,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "nowrap",
+              gap: 10,
+              backgroundColor: colors.sidebarAccent,
+              borderBottomWidth: stroke.hairline,
+              borderBottomColor: colors.line,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: colors.foreground, flexShrink: 1 }}>
+              {banner() ?? operatorDetail()}
+            </Text>
+            <If when={operatorDetail().includes("plaintext") || (banner() ?? "").includes("plaintext")}>
+              <Button
+                size="sm"
+                variant="secondary"
+                accessibilityLabel="Allow plaintext for this gateway"
+                onPress={() => {
+                  const host = hostOf(profile()?.gatewayUrl);
+                  if (host) acceptPlaintext(host);
+                }}
+              >
+                Allow this host
+              </Button>
+            </If>
+          </View>
+        }
+      />
 
       <View style={{ flex: 1, width: "100%", flexDirection: "row", alignItems: "stretch", minHeight: 0 }}>
         <If when={sidebarOpen()}>
@@ -1277,6 +1352,7 @@ export function ChatWindow() {
           </If>
           <If when={timeline().length > 0}>
             <MessageScroller style={{ flex: 1, minHeight: 0 }}>
+              <TimelineMotion />
               <MessageScrollerViewport
                 each={timelineRows()}
                 keyExtractor={(row) => row.key}
@@ -1318,51 +1394,55 @@ export function ChatWindow() {
         style={{
           width: "100%",
           flexDirection: "column",
-          gap: 8,
           paddingHorizontal: 12,
           paddingVertical: 8,
           borderTopWidth: stroke.hairline,
           borderTopColor: colors.line,
         }}
       >
-          <If when={pendingImages().length > 0 || !!attachmentError()}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-              <Each of={pendingImages()} key={(image) => image.id}>
-                {(image) => (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      maxWidth: 260,
-                      height: 26,
-                      paddingLeft: 8,
-                      paddingRight: 2,
-                      borderRadius: 6,
-                      backgroundColor: colors.sidebarAccent,
-                      borderWidth: stroke.hairline,
-                      borderColor: colors.line,
-                    }}
-                  >
-                    <Icon icon={FileImage} size={12} tint={colors.mutedForeground} />
-                    <Text style={{ flexShrink: 1, fontSize: 11, color: colors.foreground, numberOfLines: 1 }}>
-                      {image().fileName}
-                    </Text>
-                    <IconButton
-                      size="xs"
-                      variant="ghost"
-                      icon={X}
-                      accessibilityLabel={`Remove ${image().fileName}`}
-                      onPress={() => pendingImages.update((list) => list.filter((item) => item.id !== image().id))}
-                    />
-                  </View>
-                )}
-              </Each>
-              <If when={!!attachmentError()}>
-                <Text style={{ fontSize: 11, color: colors.destructive }}>{attachmentError()}</Text>
-              </If>
-            </View>
-          </If>
+          <Collapsible
+            open={pendingImages().length > 0 || !!attachmentError()}
+            reveal
+            style={{ gap: 0 }}
+            content={
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingBottom: 8 }}>
+                <Each of={pendingImages()} key={(image) => image.id}>
+                  {(image) => (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        maxWidth: 260,
+                        height: 26,
+                        paddingLeft: 8,
+                        paddingRight: 2,
+                        borderRadius: 6,
+                        backgroundColor: colors.sidebarAccent,
+                        borderWidth: stroke.hairline,
+                        borderColor: colors.line,
+                      }}
+                    >
+                      <Icon icon={FileImage} size={12} tint={colors.mutedForeground} />
+                      <Text style={{ flexShrink: 1, fontSize: 11, color: colors.foreground, numberOfLines: 1 }}>
+                        {image().fileName}
+                      </Text>
+                      <IconButton
+                        size="xs"
+                        variant="ghost"
+                        icon={X}
+                        accessibilityLabel={`Remove ${image().fileName}`}
+                        onPress={() => pendingImages.update((list) => list.filter((item) => item.id !== image().id))}
+                      />
+                    </View>
+                  )}
+                </Each>
+                <If when={!!attachmentError()}>
+                  <Text style={{ fontSize: 11, color: colors.destructive }}>{attachmentError()}</Text>
+                </If>
+              </View>
+            }
+          />
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <IconButton
               size="sm"

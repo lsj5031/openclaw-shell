@@ -42,17 +42,14 @@ if (!active.url) fail("the active gateway has no URL");
 
 const parsed = new URL(active.url);
 const host = parsed.hostname;
+if (!host || !["ws:", "wss:"].includes(parsed.protocol)) fail("expected a ws:// or wss:// gateway URL");
 const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
 config.capabilities ??= {};
 config.capabilities.network ??= {};
-const hosts: string[] = Array.isArray(config.capabilities.network.hosts)
-  ? config.capabilities.network.hosts
-  : [];
-if (!hosts.includes(host)) hosts.push(host);
-config.capabilities.network.hosts = hosts;
+config.capabilities.network.hosts = [host];
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
 
-console.log(`configure: ${parsed.protocol}//${host} is granted in nsh.json`);
+console.log(`configure: nsh.json is pinned to ${host}`);
 if (parsed.protocol === "ws:" && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
   console.log(
     "configure: plaintext LAN endpoint. The app asks once in the UI; consent is stored in state/config.json.",

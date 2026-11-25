@@ -12,7 +12,8 @@ import {
   type Role,
 } from "./gateway/protocol";
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
-import { GatewaySocket, type SocketState } from "./gateway/socket";
+import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
+import { GatewaySocket, type SocketHooks, type SocketState } from "./gateway/socket";
 import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, upsert, type Message } from "./model/timeline";
 
 export interface SessionSummary {
@@ -79,12 +80,18 @@ export const activeKey = signal("");
 export const timeline = signal<Message[]>([]);
 export const loadingHistory = signal(false);
 export const banner = signal<string | null>(null);
+/** The setup screen is showing: no profile yet, or the user chose to change it. */
+export const setupOpen = signal(false);
+export const setupBusy = signal(false);
+export const setupDetail = signal("");
 
 let operator: GatewaySocket | null = null;
 let node: GatewaySocket | null = null;
 let started = false;
 let nodeWatch: ReturnType<typeof setInterval> | null = null;
 let sessionsTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelSetup: (() => void) | null = null;
+let gatewayVersion = 0;
 
 /** `sessions.changed` arrives in bursts; coalesce it. */
 function keepInAttention(rows: readonly SessionSummary[]): void {
@@ -206,17 +213,214 @@ export function configure(): string | null {
   config.set(loaded);
   try {
     const p = JSON.parse(Profile.load()) as GatewayProfile;
+    if (!p.gatewayUrl) throw new Error("The profile has no gateway URL.");
     profile.set(p);
-    log(`profile loaded · gateway=${p.gatewayId} · host=${(p.gatewayUrl ?? "").replace(/\/\/[^/]*@/, "//")} · device=${p.deviceId.slice(0, 12)}`);
-    if (!p.gatewayUrl) return "The profile has no gateway URL.";
+    setupOpen.set(false);
+    log(`profile loaded · gateway=${p.gatewayId} · host=${p.gatewayUrl.replace(/\/\/[^/]*@/, "//")} · device=${p.deviceId.slice(0, 12)}`);
     return null;
   } catch (error) {
+    profile.set(null);
+    setupOpen.set(true);
     return error instanceof Error ? error.message : String(error);
   }
 }
 
+/** Leave the chat for setup, stopping both sockets first. */
+export function openSetup(): void {
+  setupOpen.set(true);
+  stop();
+  banner.set(null);
+}
+
+/**
+ * Forget the gateway this shell saved in `state\gateway.json` and return to
+ * setup. The device key stays; a companion profile, if any, is available
+ * through setup's retry.
+ */
+export function forgetGateway(): void {
+  const p = profile();
+  try {
+    Profile.clearGateway();
+  } catch (error) {
+    banner.set(error instanceof Error ? error.message : String(error));
+    return;
+  }
+  stop();
+  if (p?.gatewayId.startsWith("shell-")) {
+    const current = config();
+    const tokens = { ...current.tokens };
+    delete tokens[p.gatewayId];
+    const saved = saveConfig({
+      ...current,
+      gatewayId: current.gatewayId === p.gatewayId ? null : current.gatewayId,
+      activeSession: current.gatewayId === p.gatewayId ? null : current.activeSession,
+      tokens,
+    });
+    profile.set(null);
+    if (saved) banner.set(null);
+  } else {
+    profile.set(null);
+    banner.set(null);
+  }
+  setupOpen.set(true);
+  log(`gateway forgotten · ${p?.gatewayId ?? "none"}`);
+}
+
+/** Re-read the companion profile or a gateway this shell saved earlier. */
+export function retryProfile(): void {
+  stop();
+  banner.set(null);
+  start();
+}
+
+/** Try the shell identity and persist the candidate only after an operator hello. */
+export async function connectGateway(input: {
+  url: string;
+  token: string;
+  friendlyName?: string;
+  allowPlaintext?: boolean;
+}): Promise<string | null> {
+  if (cancelSetup) return null;
+  const url = normalizeGatewayUrl(input.url);
+  const consentHost = input.allowPlaintext === true && needsPlaintextConsent(url) ? gatewayHost(url) : null;
+  const candidateConsent = consentHost ? [consentHost] : [];
+  const problem = gatewayUrlProblem(url, candidateConsent);
+  if (problem) return problem;
+  const token = input.token.trim();
+  if (!token) return "Enter the gateway token.";
+  const friendlyName = input.friendlyName?.trim() ?? "";
+  let candidate: GatewayProfile;
+  try {
+    candidate = JSON.parse(Profile.previewGateway(url, token, friendlyName)) as GatewayProfile;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return new Promise((resolve) => {
+    let issuedToken: string | undefined;
+    let timeout: ReturnType<typeof setTimeout>;
+    const cancel = () => finish(null);
+    const finish = (problem: string | null, keepSocket = false) => {
+      cancelSetup = null;
+      clearTimeout(timeout);
+      if (!keepSocket) socket.stop();
+      setupBusy.set(false);
+      setupDetail.set("");
+      resolve(problem);
+    };
+    const socket = createOperator(candidate, url, candidateConsent, {
+      token,
+      sign: (payload) => Profile.signShell(payload),
+      onState: (state, detail) => {
+        if (cancelSetup !== cancel) return;
+        if (state === "error") {
+          finish(detail ?? "The gateway rejected the connection.");
+        } else if (state === "waiting-approval") {
+          clearTimeout(timeout);
+          setupDetail.set(detail ?? "Approve this device in the gateway to continue.");
+        } else if (state === "connecting" || state === "reconnecting") {
+          setupDetail.set(detail ? `Connecting to the gateway… ${detail}` : "Connecting to the gateway…");
+        }
+      },
+      onIssuedToken: (token) => { issuedToken = token; },
+      onHello: (hello) => {
+        if (cancelSetup !== cancel) return;
+        const current = config();
+        const newConsent = consentHost !== null && !current.allowPlaintext.includes(consentHost);
+        const allowedPlaintext = newConsent ? [...current.allowPlaintext, consentHost] : current.allowPlaintext;
+        if (newConsent && !saveConfig({ ...current, allowPlaintext: allowedPlaintext })) {
+          finish("Could not save the plaintext consent.");
+          return;
+        }
+        let saved: GatewayProfile;
+        try {
+          saved = JSON.parse(Profile.saveGateway(url, token, friendlyName)) as GatewayProfile;
+        } catch (error) {
+          if (newConsent && !saveConfig(current)) config.set(current);
+          finish(error instanceof Error ? error.message : String(error));
+          return;
+        }
+        stopConnections();
+        banner.set(null);
+        const tokens = issuedToken ? {
+          ...current.tokens,
+          [saved.gatewayId]: { ...current.tokens[saved.gatewayId], operator: issuedToken },
+        } : current.tokens;
+        const next = {
+          ...current,
+          gatewayId: saved.gatewayId,
+          activeSession: null,
+          allowPlaintext: allowedPlaintext,
+          tokens,
+        };
+        if (!saveConfig(next)) config.set(next);
+        profile.set(saved);
+        operator = socket;
+        operatorState.set("ready");
+        startNodeWatch();
+        setupOpen.set(false);
+        finish(null, true);
+        operatorHello(socket, hello);
+      },
+    });
+    cancelSetup = cancel;
+    timeout = setTimeout(() => finish("Could not reach the gateway. Check the address and try again."), 30_000);
+    setupOpen.set(true);
+    banner.set(null);
+    setupBusy.set(true);
+    setupDetail.set("Connecting to the gateway…");
+    socket.start();
+  });
+}
+
+function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): void {
+  log(`operator hello-ok · server=${(hello as any)?.server?.version ?? "?"} · protocol=${hello.protocol ?? "?"}`);
+  void socket.request("sessions.subscribe", {}).catch((error) => log(String(error)));
+  if (activeKey()) void openSession(activeKey());
+  void refreshSessions();
+}
+
+function createOperator(
+  p: GatewayProfile,
+  url: string,
+  allowedPlaintext: string[],
+  stage?: Pick<SocketHooks, "onState" | "onHello" | "onIssuedToken" | "sign"> & { token: string },
+): GatewaySocket {
+  const remember = rememberToken(p.gatewayId, "operator");
+  const socket = new GatewaySocket(
+    "operator",
+    url,
+    stage ? [{ value: stage.token, field: "token", source: "shared" }] : credentialsFor(p, "operator"),
+    p,
+    {
+      onState: (state, detail) => {
+        if (operator !== socket) return stage?.onState(state, detail);
+        operatorState.set(state);
+        operatorDetail.set(detail ?? "");
+        log(`operator ${state}${detail ? ` · ${detail}` : ""}`);
+      },
+      onHello: (hello) => {
+        if (operator !== socket) return stage?.onHello(hello);
+        banner.set(null);
+        operatorHello(socket, hello);
+      },
+      onEvent: (event, payload) => {
+        if (operator === socket) onOperatorEvent(event, payload);
+      },
+      onIssuedToken: (token) => {
+        if (operator === socket) remember(token);
+        else stage?.onIssuedToken(token);
+      },
+      onLog: log,
+      sign: stage?.sign,
+    },
+    allowedPlaintext,
+  );
+  return socket;
+}
+
 export function start(): void {
   if (started) return;
+  cancelSetup?.();
   const problem = configure();
   if (problem) {
     banner.set(problem);
@@ -225,47 +429,40 @@ export function start(): void {
   }
   const p = profile();
   if (!p?.gatewayUrl) return;
-  started = true;
-
-  operator = new GatewaySocket(
-    "operator",
-    p.gatewayUrl,
-    credentialsFor(p, "operator"),
-    p,
-    {
-      onState: (state, detail) => {
-        operatorState.set(state);
-        operatorDetail.set(detail ?? "");
-        log(`operator ${state}${detail ? ` · ${detail}` : ""}`);
-      },
-      onHello: (hello) => {
-        log(`operator hello-ok · server=${(hello as any)?.server?.version ?? "?"} · protocol=${(hello as any)?.protocol ?? "?"}`);
-        banner.set(null);
-        void operator?.request("sessions.subscribe", {}).catch((error) => log(String(error)));
-        if (activeKey()) void openSession(activeKey());
-        void refreshSessions();
-      },
-      onEvent: onOperatorEvent,
-      onIssuedToken: rememberToken(p.gatewayId, "operator"),
-      onLog: log,
-    },
-    config().allowPlaintext,
-  );
+  operator = createOperator(p, p.gatewayUrl, config().allowPlaintext);
   operator.start();
+  startNodeWatch();
+}
+
+function startNodeWatch(): void {
+  started = true;
   void maybeStartNode();
   nodeWatch = setInterval(() => void maybeStartNode(), 5000);
 }
 
 export function stop(): void {
+  cancelSetup?.();
+  stopConnections();
+}
+
+function stopConnections(): void {
+  ++gatewayVersion;
   started = false;
-  operator?.stop();
-  node?.stop();
+  const oldOperator = operator;
+  const oldNode = node;
   operator = null;
   node = null;
+  oldOperator?.stop();
+  oldNode?.stop();
   if (sessionsTimer) clearTimeout(sessionsTimer);
   sessionsTimer = null;
   if (nodeWatch) clearInterval(nodeWatch);
   nodeWatch = null;
+  operatorState.set("idle");
+  operatorDetail.set("");
+  nodeState.set("idle");
+  nodeDetail.set("");
+  clearChat();
   Profile.releaseNodeLock();
 }
 
@@ -289,8 +486,37 @@ interface ChatApproval {
   allowOnce: boolean;
 }
 export const chatApprovals = signal<ChatApproval[]>([]);
+const approvalTimers = new Set<ReturnType<typeof setTimeout>>();
 const retries = new Map<string, { body: string; id: string }>();
 export const hasOlderHistory = () => older() !== null;
+
+function clearChat(): void {
+  ++historyVersion;
+  ++listVersion;
+  replay = null;
+  sessionLimit = 100;
+  previewChecked.clear();
+  previewPending.clear();
+  firstChecked.clear();
+  firstPending.clear();
+  retries.clear();
+  for (const timeout of approvalTimers) clearTimeout(timeout);
+  approvalTimers.clear();
+  sessions.set([]);
+  attentionKeep.set(new Set());
+  attentionRank.set({});
+  activeKey.set("");
+  timeline.set([]);
+  older.set(null);
+  loadingHistory.set(false);
+  moreSessions.set(false);
+  sessionsLoaded.set(false);
+  creatingSession.set(false);
+  drafts.set({});
+  sending.set({});
+  sendErrors.set({});
+  chatApprovals.set([]);
+}
 
 export function editDraft(text: string): void {
   const key = activeKey();
@@ -328,7 +554,11 @@ function onOperatorEvent(event: string, payload: any): void {
         (!request.allowedDecisions || request.allowedDecisions.includes("allow-once")),
     };
     chatApprovals.update((items) => [...items.filter((item) => item.id !== approval.id), approval]);
-    setTimeout(() => chatApprovals.update((items) => items.filter((item) => item !== approval)), expiresAt - Date.now());
+    const timeout = setTimeout(() => {
+      approvalTimers.delete(timeout);
+      chatApprovals.update((items) => items.filter((item) => item !== approval));
+    }, expiresAt - Date.now());
+    approvalTimers.add(timeout);
     return;
   }
   if (event === "chat" || event === "session.message") {
@@ -342,14 +572,15 @@ function onOperatorEvent(event: string, payload: any): void {
 }
 
 export async function decideChatApproval(id: string, decision: "allow-once" | "deny"): Promise<void> {
+  const socket = operator;
   const item = chatApprovals().find((approval) => approval.id === id && approval.key === activeKey());
-  if (!operator || operatorState() !== "ready" || !item || item.expiresAt <= Date.now()) return;
+  if (!socket || operatorState() !== "ready" || !item || item.expiresAt <= Date.now()) return;
   if (decision === "allow-once" && !item.allowOnce) return;
   try {
-    await operator.request("exec.approval.resolve", { id, decision });
-    chatApprovals.update((items) => items.filter((approval) => approval !== item));
+    await socket.request("exec.approval.resolve", { id, decision });
+    if (operator === socket) chatApprovals.update((items) => items.filter((approval) => approval !== item));
   } catch (error) {
-    banner.set(String(error));
+    if (operator === socket) banner.set(String(error));
   }
 }
 
@@ -400,7 +631,8 @@ export async function refreshSessions(): Promise<void> {
     // Never navigate away from what the user is reading: choose once, then
     // only refresh the list.
     const current = activeKey();
-    const saved = config().activeSession;
+    const currentConfig = config();
+    const saved = currentConfig.gatewayId === profile()?.gatewayId ? currentConfig.activeSession : null;
     if (current && (rows.some((row) => row.key === current) || moreSessions())) return;
     const chosen =
       (saved && rows.some((row) => row.key === saved) ? saved : null) ??
@@ -441,7 +673,8 @@ function latestPreview(items: unknown): string | undefined {
  * transcript read per key, so this runs after the list and only for attention/recent rows.
  */
 export function requestSessionPreviews(keys: readonly string[]): void {
-  if (!operator || operatorState() !== "ready") return;
+  const socket = operator;
+  if (!socket || operatorState() !== "ready") return;
   const wanted = [...new Set(keys)].filter(Boolean);
   if (!wanted.length) return;
   const rows = new Map(sessions().map((row) => [row.key, row]));
@@ -458,11 +691,12 @@ export function requestSessionPreviews(keys: readonly string[]): void {
   for (let index = 0; index < batch.length; index += 64) {
     const chunk = batch.slice(index, index + 64);
     for (const row of chunk) previewPending.add(previewSignature(row));
-    void operator.request("sessions.preview", {
+    void socket.request("sessions.preview", {
       keys: chunk.map((row) => row.key),
       limit: 4,
       maxChars: 240,
     }).then((page: any) => {
+      if (operator !== socket) return;
       const updates = new Map<string, string>();
       for (const entry of page?.previews ?? []) {
         const key = String(entry?.key ?? "");
@@ -477,9 +711,9 @@ export function requestSessionPreviews(keys: readonly string[]): void {
       }
       for (const row of chunk) previewChecked.add(previewSignature(row));
     }).catch((error) => {
-      log(`sessions.preview failed · ${String(error)}`);
+      if (operator === socket) log(`sessions.preview failed · ${String(error)}`);
     }).finally(() => {
-      for (const row of chunk) previewPending.delete(previewSignature(row));
+      if (operator === socket) for (const row of chunk) previewPending.delete(previewSignature(row));
     });
   }
 }
@@ -548,6 +782,7 @@ export function requestSessionFirstMessages(keys: readonly string[]): void {
     firstPending.add(signature);
     void (async () => {
       const tail = await socket.request("chat.history", { sessionKey: row.key, limit: 1 }) as any;
+      if (operator !== socket) return;
       const total = Number(tail?.totalMessages ?? 0);
       // An empty session keeps its slot unchecked: its first message has not been written yet.
       if (!Number.isInteger(total) || total <= 0) return;
@@ -556,6 +791,7 @@ export function requestSessionFirstMessages(keys: readonly string[]): void {
         offset: total - 1,
         limit: 1,
       }) as any;
+      if (operator !== socket) return;
       const text = firstMessageText(page?.messages);
       firstChecked.add(signature);
       if (!text) return;
@@ -563,9 +799,9 @@ export function requestSessionFirstMessages(keys: readonly string[]): void {
         ? { ...session, firstMessage: text }
         : session));
     })().catch((error) => {
-      log(`chat.history first message failed · ${String(error)}`);
+      if (operator === socket) log(`chat.history first message failed · ${String(error)}`);
     }).finally(() => {
-      firstPending.delete(signature);
+      if (operator === socket) firstPending.delete(signature);
     });
   }
 }
@@ -576,11 +812,13 @@ export function loadMoreSessions(): void {
 }
 
 export async function newSession(): Promise<void> {
-  if (!operator || operatorState() !== "ready" || creatingSession()) return;
+  const socket = operator;
+  if (!socket || operatorState() !== "ready" || creatingSession()) return;
   creatingSession.set(true);
   const previous = activeKey();
   try {
-    const result = await operator.request("sessions.create", {});
+    const result = await socket.request("sessions.create", {});
+    if (operator !== socket) return;
     if (!result?.key) throw new Error("Gateway did not return a session key");
     ++listVersion;
     if (activeKey() === previous) {
@@ -589,40 +827,44 @@ export async function newSession(): Promise<void> {
       }
       await openSession(result.key);
     }
-    await refreshSessions();
+    if (operator === socket) await refreshSessions();
   } catch (error) {
-    banner.set(String(error));
+    if (operator === socket) banner.set(String(error));
   } finally {
-    creatingSession.set(false);
+    if (operator === socket) creatingSession.set(false);
   }
 }
 
 export async function deleteSession(key: string): Promise<void> {
-  if (!key || operatorState() !== "ready" || !operator) return;
+  const socket = operator;
+  if (!key || operatorState() !== "ready" || !socket) return;
   try {
-    await operator.request("sessions.delete", { key });
+    await socket.request("sessions.delete", { key });
+    if (operator !== socket) return;
     if (activeKey() === key) await openSession("");
-    await refreshSessions();
+    if (operator === socket) await refreshSessions();
   } catch (error) {
-    banner.set(String(error));
+    if (operator === socket) banner.set(String(error));
   }
 }
 
 /** A read acknowledgement on the gateway, guarded by the row's manual-unread marker. */
 async function acknowledgeRead(key: string): Promise<void> {
-  if (!operator || operatorState() !== "ready") return;
+  const socket = operator;
+  if (!socket || operatorState() !== "ready") return;
   const row = sessions().find((session) => session.key === key);
   if (!row || row.unread <= 0) return;
   try {
-    await operator.request("sessions.patch", {
+    await socket.request("sessions.patch", {
       key,
       unread: false,
       expectedMarkedUnreadAt: row.markedUnreadAt ?? null,
     });
+    if (operator !== socket) return;
     log(`sessions.patch · read ${key}`);
     scheduleRefresh();
   } catch (error) {
-    log(`sessions.patch read failed · ${String(error)}`);
+    if (operator === socket) log(`sessions.patch read failed · ${String(error)}`);
   }
 }
 
@@ -636,7 +878,10 @@ export async function openSession(key: string): Promise<void> {
   ++historyVersion;
   replay = null;
   activeKey.set(key);
-  patchConfig({ activeSession: key });
+  const gatewayId = profile()?.gatewayId;
+  if (gatewayId !== undefined && (config().activeSession !== key || config().gatewayId !== gatewayId)) {
+    patchConfig({ activeSession: key, gatewayId });
+  }
   if (previous !== key) timeline.set([]);
   older.set(null);
   loadingHistory.set(false);
@@ -701,6 +946,7 @@ interface ArtifactDownload {
 }
 
 async function resolveArtifact(file: ArtifactFile): Promise<ArtifactTarget | null> {
+  const version = gatewayVersion;
   const { path } = file;
   const key = activeKey();
   const socket = operator;
@@ -733,6 +979,7 @@ async function resolveArtifact(file: ArtifactFile): Promise<ArtifactTarget | nul
     try {
       if (!id && wanted) {
         const listed = await socket.request("artifacts.list", { sessionKey: key }) as { artifacts?: any[] } | null;
+        if (version !== gatewayVersion) return null;
         const entries = Array.isArray(listed?.artifacts) ? listed.artifacts : [];
         const exact = entries.filter(entry => entry?.path === path);
         const matches = exact.length ? exact : entries.filter(entry =>
@@ -741,8 +988,9 @@ async function resolveArtifact(file: ArtifactFile): Promise<ArtifactTarget | nul
       }
       if (id) downloaded = await socket.request("artifacts.download", { sessionKey: key, artifactId: id }) as ArtifactDownload | null;
     } catch {
-      log("Artifact RPC unavailable; trying the transcript source.");
+      if (version === gatewayVersion) log("Artifact RPC unavailable; trying the transcript source.");
     }
+    if (version !== gatewayVersion) return null;
     if (downloaded && (!downloaded.artifact?.id || downloaded.artifact.id === id)) {
       if (typeof downloaded.url === "string") {
         const url = artifactHttpUrl(downloaded.url, gateway?.gatewayUrl);
@@ -799,9 +1047,19 @@ async function fetchGatewayPdf(url: URL, gateway: GatewayProfile): Promise<strin
 }
 
 export async function openOrSaveArtifact(file: ArtifactFile, action: "open" | "save" = "open"): Promise<{ savedPath?: string } | null> {
+  const version = gatewayVersion;
+  try {
+    return await deliverArtifact(file, action, version);
+  } catch (error) {
+    if (version !== gatewayVersion) return null;
+    throw error;
+  }
+}
+
+async function deliverArtifact(file: ArtifactFile, action: "open" | "save", version: number): Promise<{ savedPath?: string } | null> {
   const gateway = profile();
   let target = await resolveArtifact(file);
-  if (!target) return null;
+  if (!target || version !== gatewayVersion) return null;
   if ("url" in target) {
     const url = new URL(target.url);
     const name = file.name || target.name || file.path.split(/[?#]/)[0]?.split(/[\\/]/).pop() || "document";
@@ -809,19 +1067,27 @@ export async function openOrSaveArtifact(file: ArtifactFile, action: "open" | "s
     const isPdf = mime === "application/pdf" || ((!mime || mime === "application/octet-stream") &&
       [name, url.pathname].some(value => /\.pdf$/i.test(value)));
     if (!gateway || url.origin !== artifactHttpOrigin(gateway.gatewayUrl) || !isPdf) {
-      if (!(await openUrl(target.url)).opened) throw new Error(`No app opened ${name}.`);
+      const { opened } = await openUrl(target.url);
+      if (version !== gatewayVersion) return null;
+      if (!opened) throw new Error(`No app opened ${name}.`);
       return {};
     }
     target = { name, data: await fetchGatewayPdf(url, gateway) };
   }
-  if (action === "save") return { savedPath: await Profile.saveArtifactPdf(target.name, target.data) };
+  if (version !== gatewayVersion) return null;
+  if (action === "save") {
+    const savedPath = await Profile.saveArtifactPdf(target.name, target.data);
+    return version === gatewayVersion ? { savedPath } : null;
+  }
   const fallback = await Profile.openArtifactPdf(target.name, target.data);
+  if (version !== gatewayVersion) return null;
   return fallback ? { savedPath: fallback } : {};
 }
 
 export async function resolveArtifactUrl(path: string, artifactId?: string): Promise<string | null> {
+  const version = gatewayVersion;
   const target = await resolveArtifact({ path, artifactId });
-  return target && "url" in target ? target.url : null;
+  return version === gatewayVersion && target && "url" in target ? target.url : null;
 }
 
 const transcriptOptions = { showThinking: true };
@@ -871,7 +1137,8 @@ export interface ChatAttachment {
 export async function send(text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
   const body = text.trim();
   const key = activeKey();
-  if ((!body && attachments.length === 0) || !key || !operator || operatorState() !== "ready" || sending()[key]) return false;
+  const socket = operator;
+  if ((!body && attachments.length === 0) || !key || !socket || operatorState() !== "ready" || sending()[key]) return false;
   const retry = retries.get(key);
   const idempotencyKey = retry?.body === body ? retry.id : crypto.randomUUID();
   retries.set(key, { body, id: idempotencyKey });
@@ -880,12 +1147,13 @@ export async function send(text: string, attachments: ChatAttachment[] = []): Pr
   const ts = Date.now();
   const known = new Set(timeline().map((message) => message.id));
   try {
-    await operator.request("chat.send", {
+    await socket.request("chat.send", {
       sessionKey: key, message: body, idempotencyKey,
       ...(attachments.length > 0
         ? { attachments: attachments.map((image) => ({ type: "image", ...image })) }
         : {}),
     });
+    if (operator !== socket) return false;
     retries.delete(key);
     if (drafts()[key] === text) drafts.update((values) => ({ ...values, [key]: "" }));
     const localText = body || `Attached ${attachments.map((image) => image.fileName).join(", ")}`;
@@ -899,21 +1167,23 @@ export async function send(text: string, attachments: ChatAttachment[] = []): Pr
     });
     return true;
   } catch (error) {
+    if (operator !== socket) return false;
     const message = error instanceof Error ? error.message : String(error);
     sendErrors.update((values) => ({ ...values, [key]: message }));
     log(`send failed · ${message}`);
     return false;
   } finally {
-    sending.update((values) => ({ ...values, [key]: false }));
+    if (operator === socket) sending.update((values) => ({ ...values, [key]: false }));
   }
 }
 
 export async function abort(): Promise<void> {
-  if (!operator || operatorState() !== "ready" || !activeKey()) return;
+  const socket = operator;
+  if (!socket || operatorState() !== "ready" || !activeKey()) return;
   try {
-    await operator.request("chat.abort", { sessionKey: activeKey() });
+    await socket.request("chat.abort", { sessionKey: activeKey() });
   } catch (error) {
-    banner.set(error instanceof Error ? error.message : String(error));
+    if (operator === socket) banner.set(error instanceof Error ? error.message : String(error));
   }
 }
 

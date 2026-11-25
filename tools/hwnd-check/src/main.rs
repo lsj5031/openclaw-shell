@@ -1,6 +1,6 @@
 // Hidden-HWND check for the packaged app's real Win32 window.
 //
-//   cargo run --manifest-path tools/hwnd-check/Cargo.toml -- "<package dir>"
+//   cargo run --manifest-path tools/hwnd-check/Cargo.toml -- "<package dir>" [capture|setup]
 //
 // Verified against the live window, not a screenshot:
 //   * no system caption (WS_CAPTION clear, non-client height is borders only);
@@ -8,7 +8,8 @@
 //   * the corners hit-test as resize edges;
 //   * the header is the native caption (drag, double-click maximize, snap);
 //   * the trailing cells hit-test as the OS's own min/max/close buttons, and the
-//     Settings control still hit-tests as client area;
+//     Settings control still hit-tests as client area (chat mode; pass `setup`
+//     when no profile exists, where setup has no Settings control);
 //   * a caption double-click maximizes, and WM_CLOSE hides the window to the
 //     tray (closeOnPress: false), which proves the app's close path works.
 //
@@ -203,6 +204,7 @@ impl Drop for TestProcess {
 
 fn main() {
     let capture_only = std::env::args().nth(2).as_deref() == Some("capture");
+    let setup_mode = std::env::args().skip(2).any(|arg| arg == "setup");
     // Without this the window is virtualized to 1040x720 while its real client is
     // 2080x1440 at 200%: captures crop the right half and clicks land at half.
     unsafe {
@@ -273,7 +275,7 @@ fn main() {
     println!("WS_THICKFRAME: {}", style & WS_THICKFRAME != 0);
     println!("hittest corner: {} ({})", corner, name(corner));
     println!("hittest header: {} ({})", header, name(header));
-    println!("hittest settings: {} ({})", settings, name(settings));
+    println!("hittest settings: {} ({}){}", settings, name(settings), if setup_mode { " (setup has no Settings control)" } else { "" });
     println!(
         "hittest trailing: {}",
         trailing.iter().map(|code| name(*code)).collect::<Vec<_>>().join(" ")
@@ -322,7 +324,7 @@ fn main() {
     if header != HTCAPTION {
         failures.push("the header is not a draggable caption");
     }
-    if settings != 1 {
+    if !setup_mode && settings != 1 {
         failures.push("the Settings control does not hit-test as client");
     }
     for control in [HTMINBUTTON, HTMAXBUTTON, HTCLOSE] {

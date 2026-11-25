@@ -2,16 +2,47 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 
+const existingProfile = {
+  gatewayUrl: "wss://fixture.invalid",
+  gatewayId: "fixture",
+  deviceId: "fixture",
+  sharedGatewayToken: "shared",
+  settings: { EnableNodeMode: false },
+};
+
+globalThis.fixtureNative = {
+  openArtifactPdf: (...args) => globalThis.fixtureOpenPdf(...args),
+  saveArtifactPdf: (...args) => globalThis.fixtureSavePdf(...args),
+  readState: () => "",
+  writeState() {},
+  log() {},
+  releaseNodeLock() {},
+  oldAppRunning: () => false,
+  clearGateway: () => { globalThis.fixtureClearGateway = (globalThis.fixtureClearGateway ?? 0) + 1; },
+  load: () => JSON.stringify(existingProfile),
+};
+
+globalThis.FixtureSocket = class {
+  constructor(role, url, credentials, profile, hooks, allowedPlaintext) {
+    Object.assign(this, { role, url, credentials, profile, hooks, allowedPlaintext });
+    globalThis.fixtureHooks = hooks;
+    globalThis.fixtureSocket = this;
+  }
+  start() { this.hooks.onState(this.hooks.sign ? "connecting" : "ready"); }
+  stop() { this.stopped = true; }
+  request(method, args) { return globalThis.fixtureRequest(method, args, this); }
+};
+
 const modules = {
   nsh: `export const openUrl = url => globalThis.fixtureOpenUrl(url); export const signal = value => Object.assign(() => value, { set: next => value = next, update: fn => value = fn(value) });`,
-  "openclaw-shell/native": `export const Profile = { openArtifactPdf: (...args) => globalThis.fixtureOpenPdf(...args), saveArtifactPdf: (...args) => globalThis.fixtureSavePdf(...args), readState: () => '', writeState() {}, log() {}, releaseNodeLock() {}, oldAppRunning: () => false, load: () => JSON.stringify({gatewayUrl:'wss://fixture.invalid',gatewayId:'fixture',deviceId:'fixture',sharedGatewayToken:'shared', settings:{EnableNodeMode:false}}) };`,
+  "openclaw-shell/native": `export const Profile = globalThis.fixtureNative;`,
   "./gateway/node": `export const dispatchInvoke = () => {};`,
-  "./gateway/socket": `export const GatewaySocket = class { constructor(role, url, credentials, profile, hooks) { this.hooks = hooks; globalThis.fixtureHooks = hooks; } start() { this.hooks.onState('ready'); } stop() {} request(method, args) { return globalThis.fixtureRequest(method, args); } };`,
+  "./gateway/socket": `export const GatewaySocket = globalThis.FixtureSocket;`,
 };
 registerHooks({
   resolve(specifier, context, next) {
     if (Object.hasOwn(modules, specifier)) return { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(modules[specifier])}` };
-    if (specifier.startsWith("./") && context.parentURL?.endsWith("/state.ts")) return next(`${specifier}.ts`, context);
+    if (specifier.startsWith("./") && !/\.[a-z]+$/i.test(specifier)) return next(`${specifier}.ts`, context);
     return next(specifier, context);
   },
 });
@@ -19,6 +50,50 @@ const state = await import("../lib/state.ts");
 const { commitMessage, historyMessages, textOf } = await import("../lib/model/timeline.ts");
 const turns = () => state.timeline().map(textOf);
 const page = (text, rest = {}) => ({ messages: [{ id: text, role: "assistant", content: text }], ...rest });
+
+function setupFixture(context, initialState = {}) {
+  const bridge = globalThis.fixtureNative;
+  const original = { ...bridge };
+  const fixture = { profile: existingProfile, persisted: initialState, previews: [], saves: [], signatures: [] };
+  const candidate = (url, token, friendlyName) => ({
+    ...existingProfile,
+    gatewayUrl: url,
+    gatewayId: "shell-candidate",
+    deviceId: "shell-device",
+    sharedGatewayToken: token,
+    friendlyName,
+  });
+  Object.assign(bridge, {
+    readState: () => JSON.stringify(fixture.persisted),
+    writeState: (next) => {
+      if (fixture.writeError) throw fixture.writeError;
+      fixture.persisted = JSON.parse(next);
+    },
+    load: () => JSON.stringify(fixture.profile),
+    previewGateway: (...args) => {
+      fixture.previews.push(args);
+      return JSON.stringify(candidate(...args));
+    },
+    signShell: (payload) => {
+      fixture.signatures.push(payload);
+      return "shell-signature";
+    },
+    saveGateway: (...args) => {
+      fixture.saves.push(args);
+      if (fixture.saveError) throw fixture.saveError;
+      fixture.profile = candidate(...args);
+      return JSON.stringify(fixture.profile);
+    },
+  });
+  globalThis.fixtureRequest = async () => ({});
+  context.after(() => {
+    state.stop();
+    for (const key of Object.keys(bridge)) if (!Object.hasOwn(original, key)) delete bridge[key];
+    Object.assign(bridge, original);
+  });
+  state.start();
+  return fixture;
+}
 
 test("display preferences preserve supplied thinking across history, chat snapshots and commits", async () => {
   const reply = id => ({ role: "assistant", id, content: [
@@ -147,6 +222,231 @@ test("an opened unread session stays in Needs attention without its badge", asyn
   } finally {
     state.stop();
   }
+});
+
+test("forgetting the gateway clears it and returns to setup", () => {
+  globalThis.fixtureClearGateway = 0;
+  state.start();
+  try {
+    state.forgetGateway();
+    assert.equal(globalThis.fixtureClearGateway, 1);
+    assert.equal(state.profile(), null);
+    assert.equal(state.setupOpen(), true);
+  } finally {
+    state.stop();
+  }
+});
+
+test("setup uses the entered token and shell signer, then promotes the paired operator after hello", async (context) => {
+  const fixture = setupFixture(context, { tokens: { "shell-candidate": { operator: "cached-device-token" } } });
+  const requests = [];
+  globalThis.fixtureRequest = async (method, args, socket) => { requests.push({ method, socket }); return {}; };
+  state.openSetup();
+  const result = state.connectGateway({ url: " ws://candidate.invalid ", token: " entered ", friendlyName: " Home ", allowPlaintext: true });
+  const socket = globalThis.fixtureSocket;
+  assert.deepEqual(socket.credentials, [{ field: "token", source: "shared", value: "entered" }]);
+  assert.deepEqual(socket.allowedPlaintext, ["candidate.invalid"]);
+  assert.equal(socket.hooks.sign("challenge-payload"), "shell-signature");
+  assert.deepEqual(fixture.signatures, ["challenge-payload"]);
+  assert.deepEqual(fixture.previews, [["ws://candidate.invalid", "entered", "Home"]]);
+
+  socket.hooks.onState("waiting-approval", "Approve this device.");
+  assert.equal(state.setupOpen(), true);
+  assert.equal(state.setupBusy(), true);
+  assert.equal(state.setupDetail(), "Approve this device.");
+  assert.equal(state.operatorState(), "idle");
+  socket.hooks.onIssuedToken("paired-device-token");
+  socket.hooks.onState("ready");
+  assert.deepEqual(fixture.saves, []);
+  assert.deepEqual(requests, []);
+  assert.equal(fixture.persisted.allowPlaintext, undefined);
+  assert.equal(fixture.persisted.tokens["shell-candidate"].operator, "cached-device-token");
+
+  socket.hooks.onHello({});
+  assert.equal(await result, null);
+  assert.equal(state.setupOpen(), false);
+  assert.equal(state.setupBusy(), false);
+  assert.equal(state.setupDetail(), "");
+  assert.equal(state.operatorState(), "ready");
+  assert.equal(state.profile().gatewayId, "shell-candidate");
+  assert.deepEqual(fixture.saves, fixture.previews);
+  assert.deepEqual(fixture.persisted.allowPlaintext, ["candidate.invalid"]);
+  assert.equal(fixture.persisted.tokens["shell-candidate"].operator, "paired-device-token");
+  assert.deepEqual(requests.map(({ method }) => method), ["sessions.subscribe", "sessions.list"]);
+  assert.ok(requests.every((request) => request.socket === socket));
+  assert.equal(socket.stopped, undefined);
+});
+
+test("pairing rejection and cancelling setup preserve the existing gateway", async (context) => {
+  const fixture = setupFixture(context, { gatewayId: "fixture", activeSession: "last-chat" });
+  const previous = fixture.persisted;
+  state.openSetup();
+  const input = { url: "wss://candidate.invalid", token: "wrong" };
+  const rejected = state.connectGateway(input);
+  const rejectedSocket = globalThis.fixtureSocket;
+  rejectedSocket.hooks.onState("waiting-approval");
+  rejectedSocket.hooks.onState("error", "pairing rejected");
+  assert.equal(await rejected, "pairing rejected");
+  assert.equal(rejectedSocket.stopped, true);
+  assert.equal(state.setupOpen(), true);
+  assert.equal(state.setupBusy(), false);
+  assert.equal(state.profile().gatewayId, "fixture");
+
+  const cancelled = state.connectGateway(input);
+  const cancelledSocket = globalThis.fixtureSocket;
+  state.retryProfile();
+  assert.equal(cancelledSocket.stopped, true);
+  cancelledSocket.hooks.onIssuedToken("stale-device-token");
+  cancelledSocket.hooks.onHello({});
+  assert.equal(await cancelled, null);
+  assert.deepEqual(fixture.saves, []);
+  assert.deepEqual(fixture.persisted, previous);
+  assert.equal(globalThis.fixtureSocket.url, existingProfile.gatewayUrl);
+  assert.equal(state.setupOpen(), false);
+});
+
+test("every remote plaintext submit requires consent even for a previously allowed host", async (context) => {
+  const fixture = setupFixture(context, { allowPlaintext: ["candidate.invalid"] });
+  const existing = globalThis.fixtureSocket;
+  const input = { url: "ws://candidate.invalid", token: "entered" };
+  assert.match(await state.connectGateway(input), /plaintext.*not allowed/);
+  assert.match(await state.connectGateway({ ...input, allowPlaintext: false }), /plaintext.*not allowed/);
+  assert.deepEqual(fixture.previews, []);
+  assert.deepEqual(fixture.saves, []);
+  assert.equal(globalThis.fixtureSocket, existing);
+});
+
+test("a consent write failure blocks gateway replacement and a gateway write failure rolls back new consent", async (context) => {
+  const originalState = { gatewayId: "fixture", allowPlaintext: ["previous.invalid"] };
+  const fixture = setupFixture(context, originalState);
+  state.openSetup();
+  const input = { url: "ws://candidate.invalid", token: "entered", allowPlaintext: true };
+  fixture.writeError = Error("read-only state");
+  const consentFailure = state.connectGateway(input);
+  globalThis.fixtureSocket.hooks.onHello({});
+  assert.match(await consentFailure, /could not save.*plaintext consent/i);
+  assert.deepEqual(fixture.saves, []);
+  assert.deepEqual(fixture.persisted, originalState);
+
+  fixture.writeError = null;
+  fixture.saveError = Error("could not replace gateway");
+  const gatewayFailure = state.connectGateway(input);
+  globalThis.fixtureSocket.hooks.onHello({});
+  assert.equal(await gatewayFailure, "could not replace gateway");
+  assert.equal(globalThis.fixtureSocket.stopped, true);
+  assert.deepEqual(fixture.persisted.allowPlaintext, originalState.allowPlaintext);
+  assert.deepEqual(state.config().allowPlaintext, originalState.allowPlaintext);
+  assert.equal(state.profile().gatewayId, "fixture");
+  assert.equal(state.setupOpen(), true);
+  assert.equal(state.setupBusy(), false);
+});
+
+test("gateway switching clears chat and tray state and invalidates work for equal session keys", async (context) => {
+  setupFixture(context);
+  const previous = globalThis.fixtureSocket;
+  const oldSend = Promise.withResolvers();
+  const oldHistory = Promise.withResolvers();
+  const oldPreview = Promise.withResolvers();
+  const oldFirst = Promise.withResolvers();
+  const oldCreate = Promise.withResolvers();
+  const oldAbort = Promise.withResolvers();
+  const oldList = Promise.withResolvers();
+  const oldArtifact = Promise.withResolvers();
+  const row = { key: "main", isMain: true, sessionId: "same-id", updatedAt: 42 };
+  const subscriptions = [];
+  const downloads = [];
+  let oldRequestsPending = false;
+  globalThis.fixtureRequest = async (method, args, socket) => {
+    if (method === "sessions.list") {
+      if (socket === previous && oldRequestsPending) return oldList.promise;
+      return { sessions: [{ ...row, unread: socket === previous ? 1 : 0 }] };
+    }
+    if (method === "sessions.messages.subscribe") subscriptions.push({ socket, key: args.key });
+    if (method === "sessions.preview") {
+      return socket === previous ? oldPreview.promise
+        : { previews: [{ key: "main", items: [{ role: "assistant", text: "New preview" }] }] };
+    }
+    if (method === "chat.history") {
+      if (socket !== previous) return page("New transcript");
+      if (args.limit === 1) return oldFirst.promise;
+      return oldRequestsPending ? oldHistory.promise : page("Old transcript", { olderCursor: "old-page" });
+    }
+    if (method === "chat.send" && socket === previous) return oldSend.promise;
+    if (method === "sessions.create" && socket === previous) return oldCreate.promise;
+    if (method === "chat.abort" && socket === previous) return oldAbort.promise;
+    if (method === "artifacts.list" && socket === previous) return oldArtifact.promise;
+    if (method === "artifacts.download") downloads.push({ socket, artifactId: args.artifactId });
+    return {};
+  };
+  await state.refreshSessions();
+  assert.deepEqual(turns(), ["Old transcript"]);
+  assert.equal(state.hasOlderHistory(), true);
+  assert.equal(state.attentionKeep().has("main"), true);
+  previous.hooks.onState("ready", "old operator detail");
+  state.nodeState.set("ready");
+  state.nodeDetail.set("old node detail");
+  state.editDraft("Same draft text");
+  previous.hooks.onEvent("exec.approval.requested", {
+    id: "old-approval", request: { sessionKey: "main", command: "hostname" }, expiresAtMs: Date.now() + 60_000,
+  });
+  oldRequestsPending = true;
+  const sending = state.send("Same draft text");
+  const history = state.loadHistory(false);
+  const creating = state.newSession();
+  const aborting = state.abort();
+  const listing = state.refreshSessions();
+  const artifact = state.openOrSaveArtifact({ path: "/remote/report.pdf" });
+  state.requestSessionPreviews(["main"]);
+  state.requestSessionFirstMessages(["main"]);
+  assert.equal(state.sending().main, true);
+  assert.equal(state.chatApprovals().length, 1);
+
+  state.openSetup();
+  assert.equal(previous.stopped, true);
+  assert.deepEqual([state.operatorState(), state.nodeState(), state.operatorDetail(), state.nodeDetail()], ["idle", "idle", "", ""]);
+  assert.equal(state.activeKey(), "");
+  assert.deepEqual([state.sessions(), state.timeline(), state.chatApprovals()], [[], [], []]);
+  assert.deepEqual([state.drafts(), state.sending(), state.sendErrors(), state.attentionRank()], [{}, {}, {}, {}]);
+  assert.equal(state.attentionKeep().size, 0);
+  assert.equal(state.hasOlderHistory(), false);
+  assert.equal(state.loadingHistory(), false);
+  assert.equal(state.creatingSession(), false);
+  assert.equal(state.sessionsLoaded(), false);
+
+  const switched = state.connectGateway({ url: "wss://candidate.invalid", token: "entered" });
+  const current = globalThis.fixtureSocket;
+  current.hooks.onHello({});
+  assert.equal(await switched, null);
+  await new Promise(setImmediate);
+  assert.deepEqual(subscriptions.filter(({ socket }) => socket === current).map(({ key }) => key), ["main"]);
+  assert.deepEqual(turns(), ["New transcript"]);
+  state.editDraft("Same draft text");
+  previous.hooks.onState("error", "old socket error");
+  previous.hooks.onEvent("session.message", { sessionKey: "main", message: { role: "assistant", content: "Late commit" } });
+  oldSend.resolve({});
+  oldCreate.resolve({ key: "old-created" });
+  oldAbort.reject(Error("old abort"));
+  oldHistory.resolve(page("Late history"));
+  oldList.resolve({ sessions: [{ key: "old-session" }] });
+  oldArtifact.resolve({ artifacts: [{ id: "old-artifact", path: "/remote/report.pdf" }] });
+  oldPreview.resolve({ previews: [{ key: "main", items: [{ role: "assistant", text: "Old preview" }] }] });
+  oldFirst.resolve({ totalMessages: 1 });
+  assert.equal(await sending, false);
+  assert.equal(await artifact, null);
+  assert.deepEqual(downloads, []);
+  await Promise.all([history, creating, aborting, listing]);
+  await new Promise(setImmediate);
+  assert.equal(state.activeKey(), "main");
+  assert.equal(state.drafts().main, "Same draft text");
+  assert.equal(state.operatorState(), "ready");
+  assert.equal(state.banner(), null);
+  assert.deepEqual(turns(), ["New transcript"]);
+  assert.deepEqual(state.sessions().map(({ key }) => key), ["main"]);
+  assert.equal(state.sessions()[0].preview, undefined);
+  assert.equal(state.sessions()[0].firstMessage, undefined);
+  state.requestSessionPreviews(["main"]);
+  await new Promise(setImmediate);
+  assert.equal(state.sessions()[0].preview, "New preview");
 });
 
 test("opening an unread session sends the official guarded read acknowledgement", async () => {

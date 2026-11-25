@@ -1,0 +1,199 @@
+// First run, or a gateway change: one card that stores this shell's own
+// identity and gateway, then connects. The companion app is not required.
+
+import { Scroll, Text, View, announce, cleanup, effect, signal, type TextStyle, type ViewStyle } from "nsh";
+
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import { Switch } from "../components/ui/switch";
+import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/title-bar";
+import { gatewayHost, needsPlaintextConsent } from "../lib/gateway/setup";
+import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
+import { Logo } from "../lib/ui/logo-mark";
+import { enter } from "../lib/ui/motion";
+import { banner, config, connectGateway, retryProfile, setupBusy, setupDetail } from "../lib/state";
+import { colors, finish, font, fontFamily, fontMono, focusRing, rounded, shape, stroke, tints } from "../lib/ui/theme";
+
+const rootFont = { fontFamily } as unknown as ViewStyle;
+
+function cardStyle(): ViewStyle {
+  return {
+    width: 480,
+    maxWidth: "100%",
+    gap: 14,
+    padding: 24,
+    ...rounded(shape.modal),
+    backgroundColor: colors.card,
+    borderWidth: stroke.hairline,
+    borderColor: colors.line,
+    boxShadow: finish.modal.boxShadow,
+  };
+}
+
+const field: ViewStyle = { gap: 4 };
+
+function labelStyle(): TextStyle {
+  return { fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground };
+}
+
+export function Setup() {
+  const url = signal("");
+  const token = signal("");
+  const name = signal("");
+  const plaintextOverrides = signal(new Map<string, boolean>());
+  const error = signal("");
+  const rootEnter = enter("fadeIn");
+  const cardEnter = enter("fadeInUp", 40);
+  const plaintextHost = () => needsPlaintextConsent(url()) ? gatewayHost(url()) : null;
+  const allowsPlaintext = () => {
+    const host = plaintextHost();
+    return host !== null && (plaintextOverrides().get(host) ?? config().allowPlaintext.includes(host));
+  };
+  let attempt = 0;
+  cleanup(() => { attempt++; });
+  const connect = async () => {
+    if (setupBusy()) return;
+    error.set("");
+    if (!token().trim()) {
+      error.set("Enter the gateway token.");
+      return;
+    }
+    const current = ++attempt;
+    const problem = await connectGateway({
+      url: url(),
+      token: token(),
+      friendlyName: name(),
+      allowPlaintext: allowsPlaintext(),
+    });
+    if (current === attempt && problem) error.set(problem);
+  };
+  const retry = () => {
+    attempt++;
+    error.set("");
+    retryProfile();
+  };
+  const status = () => setupBusy() ? setupDetail() || "Connecting to the gateway…" : error() || banner() || "";
+  effect(() => {
+    const message = status();
+    if (message) announce(message);
+  });
+  return (
+    <View style={[rootEnter, { flex: 1, backgroundColor: colors.background, ...rootFont }]}>
+      <TitleBar>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
+            <Logo size={18} tint={LOGO_CLAW} />
+          </View>
+          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground }}>
+            OpenClaw Shell
+          </Text>
+        </View>
+        <WindowControls variant="caption" />
+      </TitleBar>
+
+      <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+        <View style={[cardStyle(), cardEnter]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
+              <Logo size={29} tint={LOGO_CLAW} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
+                Connect to your gateway
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+                Enter the address and token once. This PC keeps its own device key.
+              </Text>
+            </View>
+          </View>
+
+          <View style={field}>
+            <Text style={labelStyle()}>Gateway address</Text>
+            <Input
+              value={url()}
+              onChange={(event) => url.set(event.value)}
+              onSubmit={() => void connect()}
+              placeholder="wss://gateway.example.com:18789"
+              accessibilityLabel="Gateway address"
+              disabled={setupBusy()}
+              style={{ width: "100%" }}
+            />
+          </View>
+
+          <View style={field}>
+            <Text style={labelStyle()}>Gateway token</Text>
+            <Input
+              value={token()}
+              onChange={(event) => token.set(event.value)}
+              onSubmit={() => void connect()}
+              placeholder="Shared gateway token"
+              accessibilityLabel="Gateway token"
+              masked
+              autoComplete="off"
+              disabled={setupBusy()}
+              style={{ width: "100%" }}
+            />
+            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+              Found in the gateway's setup output. It is stored in this app's state folder, not in the companion profile.
+            </Text>
+          </View>
+
+          <View style={field}>
+            <Text style={labelStyle()}>Name (optional)</Text>
+            <Input
+              value={name()}
+              onChange={(event) => name.set(event.value)}
+              onSubmit={() => void connect()}
+              placeholder="Home gateway"
+              accessibilityLabel="Gateway name"
+              disabled={setupBusy()}
+              style={{ width: "100%" }}
+            />
+          </View>
+
+          <If when={!!plaintextHost()}>
+            <Switch
+              accessibilityLabel={`Allow unencrypted ws:// for ${plaintextHost()}`}
+              checked={allowsPlaintext()}
+              disabled={setupBusy()}
+              onChange={({ checked }) => {
+                const host = plaintextHost();
+                if (host) plaintextOverrides.update((current) => new Map(current).set(host, checked));
+              }}
+              style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", minHeight: 34, paddingHorizontal: 4, borderRadius: 6 }}
+              focusVisibleStyle={focusRing()}
+            >
+              <Text style={{ flexShrink: 1, fontSize: 12, color: colors.foreground }}>
+                Allow unencrypted ws:// for {plaintextHost()}
+              </Text>
+            </Switch>
+          </If>
+
+          <If when={!!status()}>
+            <View style={{ padding: 8, borderRadius: 6, backgroundColor: setupBusy() ? tints.warn : tints.destructive }}>
+              <Text style={{ fontSize: 12, color: setupBusy() ? colors.foreground : colors.destructive }}>
+                {status()}
+              </Text>
+            </View>
+          </If>
+
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
+            <Button variant="secondary" onPress={retry}>
+              {setupBusy() ? "Cancel and retry existing profile" : "Retry existing profile"}
+            </Button>
+            <Button onPress={() => void connect()} disabled={setupBusy()}>
+              {setupBusy() ? "Connecting…" : "Connect"}
+            </Button>
+          </View>
+
+          <Text style={{ fontSize: 11, lineHeight: 16, color: colors.mutedForeground }}>
+            After connecting, approve “OpenClaw Shell” in the gateway's device pairing view. The device key stays on this PC in:
+          </Text>
+          <Text style={{ fontFamily: fontMono, fontSize: 11, color: colors.foreground }}>state\identity.json</Text>
+        </View>
+      </Scroll>
+
+      <WindowResizeEdges />
+    </View>
+  );
+}
