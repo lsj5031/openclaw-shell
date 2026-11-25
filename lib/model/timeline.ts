@@ -16,6 +16,7 @@ export type Block =
 
 export interface Message {
   id: string;
+  canonicalId?: string;
   role: "user" | "assistant" | "system";
   blocks: Block[];
   ts: number;
@@ -329,8 +330,10 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
     }
     for (const path of filesOf(raw)) addFile(path);
     if (!blocks.length) return;
+    const canonicalId = raw?.__openclaw?.id ?? raw?.id;
     out.push({
-      id: String(raw?.__openclaw?.id ?? raw?.id ?? raw?.responseId ?? `h-${raw?.timestamp ?? 0}-${raw?.__openclaw?.seq ?? index}`),
+      id: String(canonicalId ?? raw?.responseId ?? `h-${raw?.timestamp ?? 0}-${raw?.__openclaw?.seq ?? index}`),
+      canonicalId: typeof canonicalId === "string" && canonicalId ? canonicalId : undefined,
       runId: raw?.runId ?? raw?.__openclaw?.runId,
       role,
       blocks,
@@ -360,7 +363,7 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const streaming = !terminal && (payload.state === "delta" || typeof text === "string");
   if (previous && !previous.streaming && streaming) return list;
   const notice = payload.state === "error" ? String(payload.errorMessage ?? "Reply failed") : payload.state === "aborted" ? "Stopped" : undefined;
-  if (!snapshot && typeof text !== "string" && !notice && !(terminal && previous)) return list;
+  if (!snapshot && !text && !previous && payload.state !== "error") return list;
   let blocks = snapshot?.blocks ?? previous?.blocks ?? [];
   if (!snapshot && typeof text === "string") {
     if (payload.replace === true) blocks = [{ kind: "text", text }, ...blocks.filter((block) => block.kind !== "text")];
@@ -373,34 +376,47 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   }
   return upsert(list, {
     id: previous?.id ?? (runId ? `live-${runId}` : snapshot?.id ?? `live-${crypto.randomUUID()}`),
+    canonicalId: snapshot?.canonicalId ?? previous?.canonicalId,
     role: snapshot?.role ?? "assistant", blocks, ts: previous?.ts ?? snapshot?.ts ?? Date.now(),
     runId, seq: seq ?? previous?.seq, streaming, transient: !!runId, notice,
   });
 }
 
 export function upsert(list: Message[], message: Message): Message[] {
-  let index = list.findIndex((existing) => existing.id === message.id);
-  if (index < 0 && message.runId) {
-    index = list.findIndex((existing) => existing.role === message.role && existing.runId === message.runId &&
-      (existing.transient || message.transient));
-  }
-  if (index < 0 && !message.streaming) {
-    const text = textOf(message);
-    for (let position = list.length - 1; text && position >= 0; position--) {
-      const existing = list[position];
-      if (existing.role !== message.role || (existing.runId && message.runId && existing.runId !== message.runId)) continue;
-      const uncommitted = existing.transient && !message.transient;
-      const legacyId = existing.id.startsWith("h-") && existing.ts === message.ts;
-      if ((uncommitted || legacyId) && textOf(existing) === text) {
-        index = position;
-        break;
-      }
-    }
+  let index = list.findIndex((existing) => existing.role === message.role && (
+    existing.id === message.id || (message.canonicalId && existing.canonicalId === message.canonicalId)
+  ));
+  if (index < 0 && message.runId && message.role === "assistant") {
+    index = list.findIndex((existing) => existing.role === "assistant" && existing.runId === message.runId &&
+      (existing.transient || message.transient) &&
+      (!existing.canonicalId || !message.canonicalId || existing.canonicalId === message.canonicalId));
   }
   if (index < 0) return [...list, message];
-  const next = list.slice();
-  next[index] = { ...message, runId: message.runId ?? list[index].runId, seq: message.seq ?? list[index].seq,
+  const previous = list[index];
+  if (previous === message) return list;
+  if (!previous.transient && message.transient && message.streaming) return list;
+  const blocks = preserveFiles(message.blocks, previous.blocks);
+  const nextMessage = { ...message, id: previous.id, canonicalId: message.canonicalId ?? previous.canonicalId,
+    blocks, runId: message.runId ?? previous.runId, seq: message.seq ?? previous.seq,
     streaming: message.streaming ?? false };
+  if (JSON.stringify(nextMessage) === JSON.stringify({ ...previous, streaming: previous.streaming ?? false })) return list;
+  const next = list.slice();
+  next[index] = nextMessage;
+  return next;
+}
+
+function preserveFiles(blocks: Block[], previous: Block[]): Block[] {
+  let next = blocks;
+  for (const file of previous) {
+    if (file.kind !== "file") continue;
+    const index = next.findIndex((block) => block.kind === "file" &&
+      (file.artifactId ? block.artifactId === file.artifactId : block.path === file.path));
+    if (index < 0) next = [...next, file];
+    else if (next[index] !== file) {
+      if (next === blocks) next = blocks.slice();
+      next[index] = { ...file, ...next[index] } as Block;
+    }
+  }
   return next;
 }
 
