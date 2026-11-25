@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { blocksSend, recordRun, reserveDelivery, settleDelivery, stopTarget } from "../lib/model/chat-delivery.ts";
-import { applyChatEvent, commitMessage, historyMessages, upsert } from "../lib/model/timeline.ts";
+import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, upsert } from "../lib/model/timeline.ts";
 
 const params = { sessionKey: "A", idempotencyKey: "owned", message: "same text" };
 const active = { runId: "owned", phase: "active", epoch: 2, responding: false, route: true };
@@ -48,4 +48,17 @@ test("canonical IDs preserve same-text peers and richer artifact blocks", () => 
   const committed = upsert(live, { id: "saved", canonicalId: "saved", runId: "new", role: "assistant", ts: 2, blocks: [{ kind: "text", text: "reply" }] });
   assert.equal(committed.at(-1).id, "live-new");
   assert.equal(applyChatEvent(merged, { runId: "other", state: "aborted" }, opts), merged);
+});
+
+test("an unlinked final cannot choose between distinct canonical rows with the same run ID", () => {
+  const opts = { showThinking: false };
+  const reply = { role: "assistant", content: "same reply", timestamp: 100 };
+  const runId = "shared-run";
+  const history = historyMessages({ messages: ["answer", "peer"].map((id) => ({ ...reply, id, runId })) }, opts);
+  const final = { runId, state: "final", message: reply };
+  const live = applyChatEvent([], final, opts);
+  for (const merged of [prependHistoryPage(history, live), applyChatEvent(history, final, opts)]) {
+    assert.deepEqual(merged.map(({ canonicalId }) => canonicalId), ["answer", "peer", undefined]);
+    assert.equal(merged[2].streaming, false);
+  }
 });
