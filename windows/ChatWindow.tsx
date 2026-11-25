@@ -1,26 +1,48 @@
 // The main window: integrated header, sessions, native message timeline,
 // composer. No WebView anywhere.
 
-import { Scroll, Text, View, createAnimatedValue, effect, reduceMotion, signal } from "nsh";
-import { Input } from "nsh/base";
+import {
+  Clipboard,
+  Easing,
+  Picker,
+  Scroll,
+  Text,
+  View,
+  computed,
+  createAnimatedValue,
+  createMotion,
+  effect,
+  openUrl,
+  reduceMotion,
+  signal,
+} from "nsh";
+import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
+import type { ViewStyle } from "nsh";
+import { Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Server, Settings as SettingsIcon, Trash2, User, X } from "lucide";
 import { NodeSettings } from "./NodeSettings";
-import { Button } from "../components/ui/button";
+import { Button, IconButton } from "../components/ui/button";
 import { MessageScroller, MessageScrollerViewport, MessageScrollerButton } from "../components/ui/message-scroller";
 
 import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/title-bar";
-import { Message, MessageContent, MessageHeader } from "../components/ui/message";
+import { TooltipContent } from "../components/ui/tooltip";
+import { Message, MessageAvatar, MessageContent } from "../components/ui/message";
 import { Bubble, BubbleContent } from "../components/ui/bubble";
-import { Trace, TraceDescription, TraceLine, TraceTitle } from "../components/ui/trace";
-import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
 import { Status } from "../components/ui/status";
 import { Badge } from "../components/ui/badge";
-import { animate, colors, finish, font, motion, stroke } from "../lib/ui/theme";
+import { Logo } from "../lib/ui/logo-mark";
+import { LOGO_CLAW, LOGO_INK, LOGO_REEF } from "../lib/ui/logo";
+import { Icon } from "../lib/ui/icons";
+import { useCopied } from "../lib/ui/copied";
+import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
 import { pressSink, pressTransition } from "../lib/ui/press";
-import type { Block, Message as ChatMessage } from "../lib/model/timeline";
+import { type Block, type Message as ChatMessage, textOf } from "../lib/model/timeline";
 import {
   acceptPlaintext,
   activeKey,
   abort,
+  attentionKeep,
+  attentionRank,
   banner,
   config,
   chatApprovals,
@@ -42,17 +64,111 @@ import {
   operatorState,
   patchConfig,
   profile,
+  requestSessionPreviews,
+  openOrSaveArtifact,
+  requestSessionFirstMessages,
   send,
   sendErrors,
   sending,
   sessions,
+  sessionsLoaded,
   timeline,
+  type ChatAttachment,
 } from "../lib/state";
 
 const draft = () => drafts()[activeKey()] ?? "";
-const canSend = () => !!activeKey() && operatorState() === "ready" && !sending()[activeKey()] && !!draft().trim();
-const confirmDelete = signal("");
+const canSend = () => !!activeKey() && operatorState() === "ready" && !sending()[activeKey()] &&
+  (!!draft().trim() || pendingImages().length > 0);
+
+/** An image waiting in the composer, before `chat.send` takes its base64 content. */
+type PendingImage = ChatAttachment & { id: string; size: number };
+
+/** The gateway's decoded-image ceiling (`policy.attachments.maxImageBytes`). */
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const pendingImages = signal<PendingImage[]>([]);
+const attachmentError = signal("");
+/** NSH passes text styles down from a view; its TS `ViewStyle` omits them. */
+const rootFont = { fontFamily } as unknown as ViewStyle;
+
+const BASE64_DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** Base64 of `bytes`: `File.arrayBuffer()` has no encoder of its own. */
+function encodeBase64(bytes: Uint8Array): string {
+  const out: string[] = [];
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index]!;
+    const second = bytes[index + 1];
+    const third = bytes[index + 2];
+    out.push(BASE64_DIGITS[first >> 2]!);
+    out.push(BASE64_DIGITS[((first & 0x03) << 4) | ((second ?? 0) >> 4)]!);
+    out.push(second === undefined ? "=" : BASE64_DIGITS[((second & 0x0f) << 2) | ((third ?? 0) >> 6)]!);
+    out.push(third === undefined ? "=" : BASE64_DIGITS[third & 0x3f]!);
+  }
+  return out.join("");
+}
+
+async function attachImages(files: File[]): Promise<void> {
+  const images = files.filter((file) => file.type.startsWith("image/"));
+  if (images.length === 0) return;
+  const accepted: PendingImage[] = [];
+  for (const file of images) {
+    if (file.size > MAX_IMAGE_BYTES) {
+      attachmentError.set(`${file.name || "This image"} is larger than 6 MB.`);
+      continue;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      accepted.push({
+        id: crypto.randomUUID(),
+        fileName: file.name || "image.png",
+        mimeType: file.type || "image/png",
+        size: file.size,
+        content: encodeBase64(bytes),
+      });
+    } catch (error) {
+      attachmentError.set(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (accepted.length > 0) {
+    attachmentError.set("");
+    pendingImages.update((list) => [...list, ...accepted]);
+  }
+}
+
+async function pickImages(): Promise<void> {
+  try {
+    const picked = await Picker.pickImages({ multiple: true, maxDimension: 2048 });
+    await attachImages(picked.map((image) => image.file));
+  } catch (error) {
+    attachmentError.set(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function submit(text: string): void {
+  const images = pendingImages();
+  if (!activeKey() || operatorState() !== "ready" || sending()[activeKey()] ||
+    (!text.trim() && images.length === 0)) return;
+  void send(text, images).then((sent) => {
+    if (sent) {
+      pendingImages.set([]);
+      attachmentError.set("");
+    }
+  });
+}
+
+function emptyCopy(): { title: string; hint: string } {
+  if (operatorState() !== "ready") return { title: "Waiting for the gateway", hint: "The conversation opens as soon as the operator is ready." };
+  if (!sessionsLoaded() && !activeKey()) return { title: "Loading conversations", hint: "Fetching your sessions from the gateway." };
+  if (activeKey()) return { title: "Start the conversation", hint: "Send a message below; replies and tool steps stay in one thread." };
+  if (sessions().length) return { title: "Choose a conversation", hint: "Pick a session in the sidebar, or start a new one." };
+  return { title: "No conversations yet", hint: "Start a chat with OpenClaw to see replies and artifacts here." };
+}
 const showSettings = signal(false);
+const sessionQuery = signal("");
+const sidebarOpen = signal(true);
+/** The two quiet groups start at five rows; each press adds five more. */
+const PREVIEW_ROWS = 5;
+const expandedGroups = signal<Record<string, number>>({});
 
 function clock(ts: number): string {
   if (!ts) return "";
@@ -61,6 +177,131 @@ function clock(ts: number): string {
   const mm = String(date.getMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
 }
+
+/** A day's identity, in the reader's own time zone. */
+function dayKey(ts: number): string {
+  if (!ts) return "";
+  const date = new Date(ts);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+/** Today, Yesterday, or a short date: the divider a long transcript needs. */
+function dayLabel(ts: number): string {
+  const date = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(date, today)) return "Today";
+  if (sameDay(date, yesterday)) return "Yesterday";
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  });
+}
+
+type SessionSummary = ReturnType<typeof sessions>[number];
+
+/** The sessions in the order they ask for attention: pinned, unread, running, then the rest. */
+const groupedSessions = computed(() => {
+  const groups: Array<{ key: string; label: string; rows: SessionSummary[] }> = [
+    { key: "pinned", label: "Pinned", rows: [] },
+    { key: "attention", label: "Needs attention", rows: [] },
+    { key: "running", label: "Running", rows: [] },
+    { key: "recent", label: "Recent", rows: [] },
+  ];
+  const keepAttention = attentionKeep();
+  const attentionRanks = attentionRank();
+  for (const session of sessions()) {
+    const group = session.pinned
+      ? groups[0]
+      : session.unread > 0 || keepAttention.has(session.key)
+        ? groups[1]
+        : session.hasActiveRun
+          ? groups[2]
+          : groups[3];
+    group?.rows.push(session);
+  }
+  groups[1]?.rows.sort((a, b) => (attentionRanks[b.key] ?? b.updatedAt) - (attentionRanks[a.key] ?? a.updatedAt));
+  return groups.filter((group) => group.rows.length > 0);
+});
+
+/** The sessions the search keeps, in the same groups. */
+const filteredGroups = computed(() => {
+  const query = sessionQuery().trim().toLowerCase();
+  if (!query) return groupedSessions();
+  return groupedSessions()
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((session) => {
+        // Search what the row shows: the two quiet groups show the message,
+        // the pinned and running rows show the title.
+        const text = group.key === "attention" || group.key === "recent"
+          ? `${session.name} ${session.firstMessage ?? ""} ${session.preview ?? ""}`
+          : session.name;
+        return text.toLowerCase().includes(query);
+      }),
+    }))
+    .filter((group) => group.rows.length > 0);
+});
+
+/** The rows a group shows: attention/recent start at five; a search shows every match. */
+function visibleCount(group: { key: string; rows: readonly unknown[] }): number {
+  if (group.key !== "attention" && group.key !== "recent") return group.rows.length;
+  if (sessionQuery().trim()) return group.rows.length;
+  return Math.min(group.rows.length, PREVIEW_ROWS + (expandedGroups()[group.key] ?? 0));
+}
+
+/** The rows whose previews need fetching; the state batches them after the list paints. */
+const previewCandidates = computed(() => {
+  // A search must see every preview, not only the five already on screen.
+  const groups = sessionQuery().trim() ? groupedSessions() : filteredGroups();
+  return groups
+    .filter((group) => group.key === "attention" || group.key === "recent")
+    .flatMap((group) => group.rows.slice(0, visibleCount(group)).map((session) => session.key));
+});
+
+/** Recent rows start from the first message; fetch those titles only for visible rows. */
+const firstCandidates = computed(() => {
+  const groups = sessionQuery().trim() ? groupedSessions() : filteredGroups();
+  const recent = groups.find((group) => group.key === "recent");
+  return recent ? recent.rows.slice(0, visibleCount(recent)).map((session) => session.key) : [];
+});
+
+/** A session's time: the clock today, the date before that. */
+function sessionTime(ts: number): string {
+  if (!ts) return "";
+  const date = new Date(ts);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return clock(ts);
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  });
+}
+
+type TimelineRow = { kind: "message"; key: string; message: ChatMessage; day?: string };
+
+/** Tool-only turns are internal: the transcript shows what OpenClaw said, not its steps. */
+const timelineRows = computed((): TimelineRow[] => {
+  const rows: TimelineRow[] = [];
+  let lastDay = "";
+  for (const message of timeline()) {
+    const toolOnly =
+      message.role === "assistant" &&
+      !message.notice &&
+      message.blocks.length > 0 &&
+      message.blocks.every((block) => block.kind === "tool");
+    if (toolOnly) continue;
+    const key = dayKey(message.ts);
+    const day = key && key !== lastDay ? dayLabel(message.ts) : undefined;
+    if (key) lastDay = key;
+    rows.push({ kind: "message", key: `message-${message.id}`, message, day });
+  }
+  return rows;
+});
 
 function tone(state: string) {
   if (state === "ready") return "up" as const;
@@ -78,16 +319,209 @@ function hostOf(url?: string | null): string {
   }
 }
 
-/** Text with fenced code blocks; enough markdown for an agent transcript. */
-function RichText(props: { text: string }) {
+/** One piece of a reply: prose, an artifact, or fenced code. */
+type RichPart = { kind: "text"; text: string } | { kind: "artifact"; path: string };
+
+const PREFIXED_ARTIFACT = /^\s*(?:MEDIA|ARTIFACT|ATTACHMENT):\s*(\S(?:.*\S)?)\s*$/i;
+const ABSOLUTE_ARTIFACT = /^\s*((?:[A-Za-z]:[\\/]|\/)[^\n]*\.[A-Za-z0-9]{1,8})\s*$/;
+const URL_ARTIFACT = /^\s*(https?:\/\/[^\s]+\.[A-Za-z0-9]{1,8}(?:\?[^\s]*)?)\s*$/;
+
+/** The path an artifact line names, or null for prose. */
+function artifactLine(line: string): string | null {
+  const prefixed = line.match(PREFIXED_ARTIFACT);
+  if (prefixed?.[1]) return prefixed[1].trim();
+  const url = line.match(URL_ARTIFACT);
+  if (url?.[1]) return url[1].trim();
+  const absolute = line.match(ABSOLUTE_ARTIFACT);
+  if (absolute?.[1]) return absolute[1].trim();
+  return null;
+}
+
+/** Splits prose from the file paths an agent reports as artifacts. */
+function splitArtifacts(text: string): RichPart[] {
+  const out: RichPart[] = [];
+  let prose: string[] = [];
+  const flush = () => {
+    if (prose.some((line) => line.trim())) out.push({ kind: "text", text: prose.join("\n") });
+    prose = [];
+  };
+  for (const line of text.split("\n")) {
+    const path = artifactLine(line);
+    if (path) {
+      flush();
+      out.push({ kind: "artifact", path });
+    } else {
+      prose.push(line);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** A file an agent produced: name, path, extension, and a copy/open action. */
+type CardFile = Omit<Extract<Block, { kind: "file" }>, "kind">;
+
+function ArtifactCard(props: { file: () => CardFile }) {
+  const copied = useCopied();
+  const opening = signal(false);
+  const savedPath = signal("");
+  const sink = pressSink();
+  const name = () => {
+    const file = props.file();
+    if (file.name) return file.name;
+    const raw = file.path.split("?")[0]?.split(/[\\/]/).pop() || file.path;
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  };
+  const extension = () => {
+    const parts = name().split(".");
+    if (parts.length > 1) return (parts.pop() || "file").toUpperCase();
+    if (props.file().mimeType?.startsWith("audio/")) return "AUDIO";
+    return props.file().mimeType === "application/pdf" ? "PDF" : "FILE";
+  };
+  const icon = () => {
+    const ext = extension();
+    if (["PNG", "JPG", "JPEG", "GIF", "WEBP", "SVG", "ICO"].includes(ext)) return FileImage;
+    if (["ZIP", "GZ", "TAR", "7Z", "RAR"].includes(ext)) return FileArchive;
+    if (["TS", "TSX", "JS", "JSX", "PY", "RS", "GO", "JSON", "CSS", "HTML", "SH", "PS1", "SQL", "YAML", "YML"].includes(ext)) return FileCode;
+    return FileText;
+  };
+  const copy = () => {
+    void Clipboard.writeText(savedPath() || props.file().path).then(copied.mark, () => {
+      banner.set("Copy failed: this app needs clipboard permission.");
+    });
+  };
+  const press = async (action: "open" | "save") => {
+    if (opening()) return;
+    opening.set(true);
+    try {
+      const result = await openOrSaveArtifact(props.file(), action);
+      if (!result) {
+        banner.set(`Could not retrieve ${name()}.`);
+      } else if (result.savedPath) {
+        savedPath.set(result.savedPath);
+        banner.set(action === "open" ? `Could not open a PDF viewer. Saved to ${result.savedPath}` : `Saved PDF to ${result.savedPath}`);
+      }
+    } catch (error) {
+      banner.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      opening.set(false);
+    }
+  };
+  return (
+    <View
+      role="button"
+      accessibilityLabel={`Open artifact ${name()}`}
+      onPress={() => void press("open")}
+      focusable
+      style={{
+        width: "100%",
+        maxWidth: 540,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        padding: 10,
+        borderRadius: 10,
+        borderWidth: stroke.hairline,
+        borderColor: colors.line,
+        backgroundColor: colors.card,
+        ...pressTransition("background-color, opacity"),
+      }}
+      hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+      activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
+      focusVisibleStyle={focusRing()}
+    >
+      <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.sidebarAccent }}>
+        <Icon icon={icon()} size={15} tint={colors.mutedForeground} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, numberOfLines: 1 }}>
+          {name()}
+        </Text>
+        <Text style={{ fontSize: 10, color: colors.mutedForeground, numberOfLines: 1 }}>{savedPath() || props.file().path}</Text>
+      </View>
+      <Text style={{ fontSize: 9, letterSpacing: 0.4, color: colors.faint }}>{opening() ? "OPENING…" : extension()}</Text>
+      <IconButton
+        size="xs"
+        variant="ghost"
+        icon={Download}
+        accessibilityLabel={`Download ${name()}`}
+        onPress={() => void press("save")}
+      />
+      <IconButton
+        size="xs"
+        variant="ghost"
+        icon={copied.copied() ? Check : Copy}
+        accessibilityLabel="Copy artifact path"
+        onPress={copy}
+      />
+    </View>
+  );
+}
+
+/** Markdown with fenced code blocks and artifact cards. */
+function RichText(props: { text: string; streaming?: boolean }) {
   return (
     <View style={{ flexDirection: "column", gap: 8 }}>
       <Each of={splitFences(props.text)} key="index">
         {(part) => (
-          <If when={part().code !== null} else={<Text style={{ fontSize: font.size("body"), color: colors.foreground }}>{part().text}</Text>}>
+          <If
+            when={part().code !== null}
+            else={
+              <Each of={splitArtifacts(part().text)} key={(item, index) => item.kind === "artifact" ? `${index}:${item.path}` : index}>
+                {(piece) => (
+                  <If
+                    when={piece().kind === "artifact"}
+                    else={
+                      <TextView
+                        markdown={(piece() as { kind: "text"; text: string }).text}
+                        options={{ streaming: props.streaming === true }}
+                        selectable
+                        onLinkPress={({ url }) => {
+                          if (/^(https?|mailto):/i.test(url)) void openUrl(url).catch(() => {});
+                        }}
+                        styles={{
+                          root: { fontFamily, fontSize: font.size("body"), lineHeight: 22, color: colors.foreground },
+                          paragraph: { marginBottom: 2 },
+                          heading: { color: colors.foreground, fontWeight: font.weight("label") },
+                          heading1: { fontSize: 20, lineHeight: 27 },
+                          heading2: { fontSize: 17, lineHeight: 24 },
+                          heading3: { fontSize: 15, lineHeight: 22 },
+                          strong: { fontWeight: font.weight("label") },
+                          emphasis: { fontStyle: "italic" },
+                          strikethrough: { textDecorationLine: "line-through" },
+                          blockquote: { borderLeftWidth: 2, borderColor: colors.line, paddingLeft: 10, color: colors.mutedForeground },
+                          list: { marginVertical: 2 },
+                          listItem: { marginBottom: 2 },
+                          listMarker: { color: colors.mutedForeground },
+                          code: { fontFamily: fontMono, fontSize: 13, color: colors.foreground, backgroundColor: colors.sidebarAccent },
+                          codeBlock: { borderWidth: stroke.hairline, borderColor: colors.line, borderRadius: 8, backgroundColor: colors.card },
+                          codeBlockCode: { fontFamily: fontMono, fontSize: 13, lineHeight: 20, color: colors.foreground },
+                          link: { color: colors.brand },
+                          table: { borderWidth: stroke.hairline, borderColor: colors.line, borderRadius: 8 },
+                          tableRow: { borderBottomWidth: stroke.hairline, borderColor: colors.line },
+                          tableCell: { paddingHorizontal: 8, paddingVertical: 6, fontSize: 13, lineHeight: 19 },
+                          tableHeaderCell: { backgroundColor: colors.sidebarAccent, fontWeight: font.weight("label") },
+                          rule: { borderTopWidth: stroke.hairline, borderColor: colors.line, marginVertical: 8 },
+                        }}
+                      />
+                    }
+                  >
+                    <ArtifactCard file={() => piece() as { path: string }} />
+                  </If>
+                )}
+              </Each>
+            }
+          >
             <CodeBlock>
               <CodeBlockHeader>
                 <CodeBlockTitle>{part().lang || "code"}</CodeBlockTitle>
+                <CodeBlockActions>
+                  <CodeBlockCopyButton value={part().code ?? ""} />
+                </CodeBlockActions>
               </CodeBlockHeader>
               <CodeBlockContent>{part().code ?? ""}</CodeBlockContent>
             </CodeBlock>
@@ -106,13 +540,14 @@ interface Part {
 
 function splitFences(source: string): Part[] {
   const parts: Part[] = [];
-  const pattern = /```(\w*)\n?([\s\S]*?)```/g;
+  const pattern = /(```+|~~~+)([^\n]*)\n([\s\S]*?)\1/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source)) !== null) {
     const before = source.slice(last, match.index).trim();
     if (before) parts.push({ text: before, code: null, lang: "" });
-    parts.push({ text: "", code: match[2].replace(/\n$/, ""), lang: match[1] });
+    const lang = match[2]?.trim().split(/\s+/)[0] ?? "";
+    parts.push({ text: "", code: match[3].replace(/\n$/, ""), lang });
     last = match.index + match[0].length;
   }
   const tail = source.slice(last).trim();
@@ -120,99 +555,409 @@ function splitFences(source: string): Part[] {
   return parts.length ? parts : [{ text: source, code: null, lang: "" }];
 }
 
-function ToolRun(props: { block: Extract<Block, { kind: "tool" }> }) {
+function DayDivider(props: { label: string }) {
   return (
-    <View style={{ flexDirection: "column", gap: 4, marginBottom: 6 }}>
-      <Trace>
-        <TraceLine status={props.block.status === "running" ? "running" : props.block.status === "error" ? "error" : undefined}>
-          <TraceTitle>{props.block.name}</TraceTitle>
-          <TraceDescription>{props.block.status}</TraceDescription>
-        </TraceLine>
-      </Trace>
-      <If when={config().showTools && !!props.block.result}>
-        <CodeBlock size="sm" style={{ maxHeight: 180 }}>
-          <CodeBlockContent wrap>{props.block.result ?? ""}</CodeBlockContent>
-        </CodeBlock>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 2, marginBottom: 14 }}>
+      <View style={{ flex: 1, height: stroke.hairline, backgroundColor: colors.line }} />
+      <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{props.label}</Text>
+      <View style={{ flex: 1, height: stroke.hairline, backgroundColor: colors.line }} />
+    </View>
+  );
+}
+
+function MessageBlocks(props: { message: ChatMessage }) {
+  return (
+    <View style={{ flexDirection: "column" }}>
+      <Each of={props.message.blocks.filter((block) => block.kind !== "tool")}
+        key={(item, index) => item.kind === "file" ? `${index}:file:${item.artifactId ?? ""}:${item.path}` : `${index}:${item.kind}`}>
+        {(block) =>
+          block().kind === "thinking" ? (
+            <Text style={{ fontSize: 12, lineHeight: 19, color: colors.mutedForeground }}>
+              {(block() as Extract<Block, {kind: "thinking"}>).text}
+            </Text>
+          ) : block().kind === "file" ? (
+            <View style={{ marginTop: 4 }}>
+              <ArtifactCard file={() => block() as CardFile} />
+            </View>
+          ) : (
+            <RichText text={(block() as Extract<Block, {kind: "text"}>).text} streaming={props.message.streaming === true} />
+          )
+        }
+      </Each>
+      <If when={!!props.message.notice}>
+        <Text style={{ marginTop: 6, fontSize: 12, color: colors.mutedForeground }}>{props.message.notice}</Text>
+      </If>
+      <If when={props.message.streaming === true}>
+        <Text style={{ fontSize: font.size("body"), color: colors.brand }}>▌</Text>
       </If>
     </View>
   );
 }
 
-function Turn(props: { message: ChatMessage }) {
+function Turn(props: { message: ChatMessage; day?: string }) {
   const mine = () => props.message.role === "user";
+  const over = signal(false);
+  const copied = useCopied();
+  const body = () => textOf(props.message);
+  // Sending is a frequent, keyboard-first action: the user's own turn lands at once.
+  // Incoming assistant turns get one restrained entrance.
+  const entrance =
+    !mine() &&
+    !reduceMotion() &&
+    (props.message.streaming === true || props.message.transient === true)
+      ? createMotion({
+          enter: {
+            keyframes: { opacity: [0, 1], translateY: [8, 0] },
+            duration: 180,
+            easing: Easing.bezier(0.23, 1, 0.32, 1),
+          },
+        })
+      : null;
+  const copy = () => {
+    if (!body()) return;
+    void Clipboard.writeText(body()).then(copied.mark, () => {});
+  };
   return (
-    <Message align={mine() ? "end" : "start"}>
-      <MessageContent>
-        <MessageHeader>
-          {mine() ? "You" : "OpenClaw"} · {clock(props.message.ts)}
-        </MessageHeader>
-        <Bubble align={mine() ? "end" : "start"} variant={mine() ? "secondary" : "ghost"}>
-          <BubbleContent>
-            <View style={{ flexDirection: "column" }}>
-              <Each of={props.message.blocks} key="index">
-                {(block) => (
-                  <If when={block().kind === "tool"} else={<RichText text={(block() as {text: string}).text ?? ""} />}>
-                    <ToolRun block={block() as Extract<Block, {kind: "tool"}>} />
-                  </If>
-                )}
-              </Each>
-              <If when={!!props.message.notice}><Text>{props.message.notice}</Text></If>
+    <View
+      style={[entrance?.style ?? null, { width: "100%", maxWidth: 860, alignSelf: "center", flexDirection: "column" }]}
+      onMouseEnter={() => over.set(true)}
+      onMouseLeave={() => over.set(false)}
+    >
+      <If when={!!props.day}>
+        <DayDivider label={props.day ?? ""} />
+      </If>
+      <Message align={mine() ? "end" : "start"} style={{ alignItems: "flex-start", gap: 10 }}>
+        <If when={!mine()}>
+          <MessageAvatar
+            accessibilityLabel="OpenClaw"
+            style={{ width: 28, height: 28, borderRadius: 8, backgroundColor: LOGO_INK, alignSelf: "flex-start", marginTop: 1 }}
+          >
+            <Logo size={28} tint={LOGO_CLAW} />
+          </MessageAvatar>
+        </If>
+        <MessageContent style={{ gap: 6 }}>
+          <View
+            style={{
+              width: "100%",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: mine() ? "flex-end" : "space-between",
+              gap: 6,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>
+                {mine() ? "You" : "OpenClaw"}
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.faint }}>{clock(props.message.ts)}</Text>
               <If when={props.message.streaming === true}>
-                <Text style={{ fontSize: font.size("body"), color: colors.mutedForeground }}>▌</Text>
+                <Text style={{ fontSize: 10, color: colors.brand }}>responding</Text>
               </If>
             </View>
-          </BubbleContent>
-        </Bubble>
-      </MessageContent>
-    </Message>
+            <If when={!!body()}>
+              <IconButton
+                size="xs"
+                variant="ghost"
+                accessibilityLabel={copied.copied() ? "Copied" : "Copy message"}
+                icon={copied.copied() ? Check : Copy}
+                onPress={copy}
+                style={{ opacity: over() || copied.copied() ? 1 : 0.45, transitionProperty: "opacity", transitionDuration: 150 }}
+              />
+            </If>
+          </View>
+          <Bubble align={mine() ? "end" : "start"} variant={mine() ? "secondary" : "ghost"}>
+            <BubbleContent
+              style={
+                mine()
+                  ? { backgroundColor: colors.sidebarAccent, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10 }
+                  : undefined
+              }
+            >
+              <MessageBlocks message={props.message} />
+            </BubbleContent>
+          </Bubble>
+        </MessageContent>
+      </Message>
+    </View>
   );
 }
 
-function SessionRow(props: { session: ReturnType<typeof sessions>[number] }) {
+function TimelineRowView(props: { row: TimelineRow }) {
+  const row = props.row;
+  // A hot reload can keep a list cell from the previous row shape for one frame.
+  if (!row || row.kind !== "message" || !row.message) return <View />;
+  return <Turn message={row.message} day={row.day} />;
+}
+
+/** A session row's line: one line, its space runs collapsed, and no more than 64 characters. */
+function sessionLine(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const characters = Array.from(clean);
+  return characters.length > 64 ? `${characters.slice(0, 63).join("")}…` : clean;
+}
+
+function SessionButton(props: { session: SessionSummary; mode: "title" | "first" | "last" }) {
   const selected = () => activeKey() === props.session.key;
   const sink = pressSink();
+  const initial = () => props.session.name.trim().slice(0, 1).toUpperCase() || "?";
+  // Needs attention is the latest line; Recent starts at the first message.
+  const line = () => props.mode === "last"
+    ? sessionLine(props.session.preview ?? props.session.name)
+    : props.mode === "first"
+      ? sessionLine(props.session.firstMessage ?? props.session.preview ?? props.session.name)
+      : props.session.name;
   return (
     <View
       role="button"
-      accessibilityLabel={`Open ${props.session.name}`}
-      onPress={() => { confirmDelete.set(""); void openSession(props.session.key); }}
+      accessibilityLabel={`Open ${props.session.name}${props.mode !== "title" ? `: ${line()}` : ""}`}
+      onPress={() => void openSession(props.session.key)}
+      focusable
+      tooltip={
+        <TooltipContent
+          rich
+          placement="right"
+          offset={8}
+          delay={450}
+          style={{ maxWidth: 320 }}
+          onOpen={() => requestSessionPreviews([props.session.key])}
+        >
+          <View style={{ width: 280, gap: 4 }}>
+            <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: font.weight("label"), color: finish.inverse.foreground }}>
+              {props.session.name}
+            </Text>
+            <Text style={{ fontSize: 11, lineHeight: 16, color: alpha(finish.inverse.foreground, 0.72), numberOfLines: 6 }}>
+              {props.session.preview ?? props.session.firstMessage ?? "No message preview yet."}
+            </Text>
+          </View>
+        </TooltipContent>
+      }
       style={{
-        position: "relative",
-        paddingHorizontal: 10,
-        paddingVertical: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
         borderRadius: 8,
-        flexDirection: "column",
-        gap: 3,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
         backgroundColor: selected() ? colors.sidebarAccent : "transparent",
-        ...pressTransition("background-color"),
+        ...pressTransition("background-color, opacity"),
       }}
       hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-      activeStyle={sink.activeStyle}
+      activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
+      focusVisibleStyle={focusRing()}
     >
-      <If when={selected()}>
-        <View style={{ position: "absolute", left: 2, top: 8, bottom: 8, width: 2, borderRadius: 1, backgroundColor: colors.foreground }} />
-      </If>
-      <Text
+      <View
         style={{
-          fontSize: font.size("body"),
-          color: colors.foreground,
-          fontWeight: selected() ? font.weight("label") : font.weight("body"),
-          numberOfLines: 1,
+          width: 28,
+          height: 28,
+          borderRadius: 8,
+          flexShrink: 0,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: selected() ? LOGO_INK : colors.card,
+          borderWidth: stroke.hairline,
+          borderColor: selected() ? LOGO_INK : colors.line,
         }}
       >
-        {props.session.name}
-      </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{clock(props.session.updatedAt)}</Text>
-        <If when={props.session.hasActiveRun}>
-          <Badge tone="accent" size="sm">
-            running
-          </Badge>
-        </If>
-        <If when={props.session.unread > 0}>
-          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{props.session.unread} new</Text>
-        </If>
+        <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: selected() ? LOGO_CLAW : colors.mutedForeground }}>
+          {initial()}
+        </Text>
       </View>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "column", gap: 2 }}>
+        <Text
+          style={{
+            fontSize: font.size("label"),
+            color: colors.foreground,
+            fontWeight: selected() ? font.weight("label") : font.weight("body"),
+            numberOfLines: 1,
+          }}
+        >
+          {line()}
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text style={{ fontSize: 10, color: colors.faint }}>{sessionTime(props.session.updatedAt)}</Text>
+          <If when={props.session.hasActiveRun}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: LOGO_REEF }} />
+              <Text style={{ fontSize: 10, color: colors.mutedForeground }}>Running</Text>
+            </View>
+          </If>
+        </View>
+      </View>
+      <If when={props.session.unread > 0}>
+        <View
+          style={{
+            minWidth: 18,
+            height: 18,
+            paddingHorizontal: 5,
+            borderRadius: 9,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: LOGO_CLAW,
+          }}
+        >
+          <Text style={{ fontSize: 10, fontWeight: font.weight("label"), color: LOGO_INK }}>
+            {props.session.unread > 99 ? "99+" : props.session.unread}
+          </Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** The menu's surface: the floating card the settings panel uses, around one quiet item. */
+function contextMenuStyle() {
+  return {
+    minWidth: 160,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    borderWidth: stroke.hairline,
+    borderColor: colors.line,
+    boxShadow: finish.overlay.boxShadow,
+    ...rootFont,
+  };
+}
+
+/** Deleting is rare: the row's secondary click opens it, and the system asks once. */
+async function requestDelete(session: SessionSummary): Promise<void> {
+  try {
+    const result = await AlertDialog.show({
+      title: "Delete chat?",
+      description: `“${session.name}” and its messages will be deleted.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "delete", label: "Delete", role: "destructive" },
+      ],
+      closeOnEscape: true,
+    });
+    if (result.action === "delete") await deleteSession(session.key);
+  } catch (error) {
+    banner.set(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | "last" }) {
+  const copy = (text: string) => {
+    if (!text) return;
+    void Clipboard.writeText(text).catch(() => banner.set("Copy failed: this app needs clipboard permission."));
+  };
+  return (
+    <ContextMenu
+      popupStyle={contextMenuStyle()}
+      trigger={<SessionButton session={props.session} mode={props.mode} />}
+    >
+      <MenuItem
+        style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
+        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        onSelect={() => copy(props.session.key)}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Icon icon={Copy} size={13} tint={colors.mutedForeground} />
+          <Text style={{ fontSize: 12, color: colors.foreground }}>Copy session ID</Text>
+        </View>
+      </MenuItem>
+      <MenuItem
+        style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
+        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        onSelect={() => copy(props.session.name)}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Icon icon={Copy} size={13} tint={colors.mutedForeground} />
+          <Text style={{ fontSize: 12, color: colors.foreground }}>Copy title</Text>
+        </View>
+      </MenuItem>
+      <If when={!!props.session.preview}>
+        <MenuItem
+          style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
+          hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+          onSelect={() => copy(props.session.preview ?? "")}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Icon icon={Copy} size={13} tint={colors.mutedForeground} />
+            <Text style={{ fontSize: 12, color: colors.foreground }}>Copy latest message</Text>
+          </View>
+        </MenuItem>
+      </If>
+      <View style={{ height: stroke.hairline, marginHorizontal: 6, marginVertical: 4, backgroundColor: colors.line }} />
+      <MenuItem
+        style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
+        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        onSelect={() => void requestDelete(props.session)}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Icon icon={Trash2} size={13} tint={colors.destructive} />
+          <Text style={{ fontSize: 12, color: colors.destructive }}>Delete chat</Text>
+        </View>
+      </MenuItem>
+    </ContextMenu>
+  );
+}
+
+/** A group's rows: five shown, then an animated reveal of five more per press. */
+function SessionGroupView(props: { group: () => { key: string; label: string; rows: SessionSummary[] } }) {
+  const rows = () => props.group().rows;
+  const base = () => sessionQuery().trim() ? rows().length : Math.min(rows().length, PREVIEW_ROWS);
+  const shown = () => visibleCount(props.group());
+  const head = () => rows().slice(0, base());
+  // Each press reveals one more five-row chunk, so every batch gets its own
+  // native height spring instead of the open panel jumping to a new height.
+  const extraChunks = () => {
+    const out: SessionSummary[][] = [];
+    for (let start = base(); start < shown(); start += PREVIEW_ROWS) {
+      out.push(rows().slice(start, Math.min(start + PREVIEW_ROWS, shown())));
+    }
+    return out;
+  };
+  const openChunks = () => Math.ceil(Math.max(0, shown() - base()) / PREVIEW_ROWS);
+  const hidden = () => rows().length - shown();
+  const mode = () => props.group().key === "attention" ? "last" as const
+    : props.group().key === "recent" ? "first" as const
+      : "title" as const;
+  return (
+    <View style={{ flexDirection: "column", gap: 2, marginBottom: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingTop: 9, paddingBottom: 4 }}>
+        <Text style={{ fontSize: 10, fontWeight: font.weight("label"), letterSpacing: 0.4, color: colors.faint }}>
+          {props.group().label.toUpperCase()}
+        </Text>
+        <Text style={{ fontSize: 10, color: colors.faint }}>{rows().length}</Text>
+      </View>
+      <Each of={head()} key={(session) => session.key}>
+        {(session) => (
+          <SessionRow session={session()} mode={mode()} />
+        )}
+      </Each>
+      <Each of={extraChunks()} key={(chunk) => chunk[0]?.key ?? "chunk"}>
+        {(chunk, index) => (
+          <Collapsible
+            open={index() < openChunks()}
+            reveal
+            content={
+              <View style={{ flexDirection: "column", gap: 2, paddingTop: 2 }}>
+                <Each of={chunk()} key={(session) => session.key}>
+                  {(session) => (
+                    <SessionRow session={session()} mode={mode()} />
+                  )}
+                </Each>
+              </View>
+            }
+          />
+        )}
+      </Each>
+      <If when={hidden() > 0}>
+        <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
+          <Button
+            size="sm"
+            variant="ghost"
+            accessibilityLabel={`Show more ${props.group().label} sessions`}
+            onPress={() => expandedGroups.update((values) => ({
+              ...values,
+              [props.group().key]: (values[props.group().key] ?? 0) + PREVIEW_ROWS,
+            }))}
+          >
+            {`Show ${Math.min(PREVIEW_ROWS, hidden())} more`}
+          </Button>
+        </View>
+      </If>
     </View>
   );
 }
@@ -225,9 +970,8 @@ function SettingsPanel() {
       panel.set(open ? 1 : 0);
       return;
     }
-    void animate(panel, open ? 1 : 0, motion.fast);
+    void animate(panel, open ? 1 : 0, open ? motion.default : motion.fast);
   });
-  const closeSink = pressSink();
   const row = (label: string, value: boolean, onPress: () => void, hint: string) => {
     const sink = pressSink();
     return (
@@ -235,6 +979,7 @@ function SettingsPanel() {
         role="button"
         accessibilityLabel={`${label}: ${value ? "on" : "off"}`}
         onPress={onPress}
+        focusable
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -246,10 +991,11 @@ function SettingsPanel() {
           borderBottomWidth: stroke.hairline,
           borderBottomColor: colors.line,
           gap: 12,
-          ...pressTransition("background-color"),
+          ...pressTransition("background-color, opacity"),
         }}
         hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-        activeStyle={sink.activeStyle}
+        activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
+        focusVisibleStyle={focusRing()}
       >
         <View style={{ flexDirection: "column", gap: 2 }}>
           <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>{label}</Text>
@@ -264,45 +1010,45 @@ function SettingsPanel() {
 
   return (
     <View
+      accessibilityElementsHidden={!showSettings()}
+      importantForAccessibility={showSettings() ? "auto" : "no-hide-descendants"}
       style={{
         position: "absolute",
-        top: 44,
-        right: 0,
-        bottom: 0,
-        width: 330,
+        top: 52,
+        right: 12,
+        bottom: 12,
+        width: 336,
         padding: 16,
-        gap: 4,
-        backgroundColor: colors.background,
-        borderLeftWidth: stroke.hairline,
-        borderLeftColor: colors.line,
+        gap: 8,
+        backgroundColor: colors.card,
+        borderRadius: 12,
+        borderWidth: stroke.hairline,
+        borderColor: colors.line,
         boxShadow: finish.overlay.boxShadow,
         opacity: panel,
         transform: [{ translateX: panel.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
         pointerEvents: showSettings() ? "auto" : "none",
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      <View style={{ width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
           Settings
         </Text>
-        <View
-          role="button"
+        <IconButton
+          size="sm"
+          variant="ghost"
+          icon={X}
           accessibilityLabel="Close settings"
           onPress={() => showSettings.set(false)}
-          style={{ padding: 6, borderRadius: 6, ...pressTransition("background-color") }}
-          hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-          activeStyle={closeSink.activeStyle}
-        >
-          <Text style={{ fontSize: 16, color: colors.mutedForeground }}>✕</Text>
-        </View>
+        />
       </View>
-      <Scroll testID="settings-content" style={{ flex: 1, minHeight: 0 }}>
+      <View style={{ height: stroke.hairline, backgroundColor: colors.line }} />
+      <Scroll testID={showSettings() ? "settings-content" : undefined} style={{ flex: 1, minHeight: 0 }}>
         <View style={{ flexDirection: "column", gap: 4 }}>
           <Text style={{ fontSize: 11, color: colors.mutedForeground, marginBottom: 6 }}>
             {profile()?.gatewayUrl ?? ""} · device {profile()?.deviceId.slice(0, 10) ?? ""}…
           </Text>
           {row("Show thinking", config().showThinking, () => patchConfig({ showThinking: !config().showThinking }), "Render the model's thinking blocks")}
-          {row("Show tool output", config().showTools, () => patchConfig({ showTools: !config().showTools }), "Expand trace rows with their result")}
           <NodeSettings />
           {row("Start hidden in tray", config().startHidden, () => patchConfig({ startHidden: !config().startHidden }), "Launch without the chat window")}
           <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
@@ -321,26 +1067,59 @@ function SettingsPanel() {
 }
 
 export function ChatWindow() {
+  // A draft's images belong to the conversation it was written in.
+  effect(() => {
+    activeKey();
+    pendingImages.set([]);
+    attachmentError.set("");
+  });
+  // The list paints without transcript reads; only the rows on screen ask for their preview.
+  effect(() => {
+    if (!sidebarOpen()) return;
+    const keys = previewCandidates();
+    if (keys.length) requestSessionPreviews(keys);
+    const first = firstCandidates();
+    if (first.length) requestSessionFirstMessages(first);
+  });
   return (
-    <View style={{ flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background }}>
+    <View style={{ flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont }}>
       <TitleBar>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ width: 20, height: 20, borderRadius: 5, backgroundColor: colors.foreground, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ fontSize: 12, color: colors.background, fontWeight: font.weight("label") }}>O</Text>
+          <IconButton
+            size="sm"
+            variant="ghost"
+            icon={sidebarOpen() ? PanelLeftClose : PanelLeftOpen}
+            accessibilityLabel={sidebarOpen() ? "Collapse sidebar" : "Expand sidebar"}
+            onPress={() => sidebarOpen.set(!sidebarOpen())}
+          />
+          <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
+            <Logo size={18} tint={LOGO_CLAW} />
           </View>
           <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground }}>
             OpenClaw
           </Text>
-          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+          <Text
+            style={{
+              maxWidth: 190,
+              fontSize: 11,
+              color: colors.mutedForeground,
+              numberOfLines: 1,
+            }}
+          >
             {profile()?.friendlyName ?? hostOf(profile()?.gatewayUrl)}
           </Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Status label={`operator ${operatorState()}`} tone={tone(operatorState())} />
-          <Status label={`node ${nodeState()}`} tone={tone(nodeState())} />
-          <Button variant="ghost" size="sm" accessibilityLabel="Settings" onPress={() => showSettings.set(!showSettings())}>
-            Settings
-          </Button>
+          <Status label={`Operator ${operatorState()}`} tone={tone(operatorState())} icon={User} />
+          <Status label={`Node ${nodeState()}`} tone={tone(nodeState())} icon={Server} />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            icon={SettingsIcon}
+            accessibilityLabel="Settings"
+            selected={showSettings()}
+            onPress={() => showSettings.set(!showSettings())}
+          />
           <WindowControls variant="caption" />
         </View>
       </TitleBar>
@@ -381,73 +1160,152 @@ export function ChatWindow() {
       </If>
 
       <View style={{ flex: 1, width: "100%", flexDirection: "row", alignItems: "stretch", minHeight: 0 }}>
+        <If when={sidebarOpen()}>
         <View
           style={{
-            width: 236,
+            width: 268,
             flexDirection: "column",
             backgroundColor: colors.sidebar,
             borderRightWidth: stroke.hairline,
             borderRightColor: colors.sidebarBorder,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6 }}>
-            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-              SESSIONS · {sessions().length}
-            </Text>
-            <Button size="sm" variant="ghost" disabled={operatorState() !== "ready" || creatingSession()} onPress={() => void newSession()}>
-              New chat
-            </Button>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 7 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ fontSize: 10, fontWeight: font.weight("label"), letterSpacing: 0.5, color: colors.mutedForeground }}>
+                SESSIONS
+              </Text>
+              <Text style={{ fontSize: 10, color: colors.faint }}>{sessions().length}</Text>
+            </View>
+            <IconButton
+              size="sm"
+              variant="secondary"
+              icon={Plus}
+              accessibilityLabel="New chat"
+              disabled={operatorState() !== "ready" || creatingSession()}
+              onPress={() => void newSession()}
+            />
+          </View>
+          <View style={{ paddingHorizontal: 10, paddingBottom: 8 }}>
+            <View
+              style={{
+                height: 32,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingLeft: 9,
+                paddingRight: 4,
+                borderRadius: 8,
+                backgroundColor: colors.card,
+                borderWidth: stroke.hairline,
+                borderColor: colors.line,
+                transitionProperty: "border-color",
+                transitionDuration: 150,
+              }}
+              hoverStyle={{ borderColor: colors.faint }}
+              focusWithinStyle={{ borderColor: colors.brand }}
+            >
+              <Icon icon={Search} size={13} tint={colors.faint} />
+              <Input
+                value={sessionQuery()}
+                onChange={(event) => sessionQuery.set(event.value)}
+                placeholder="Search sessions"
+                accessibilityLabel="Search sessions"
+                style={{ flex: 1, minWidth: 0, fontSize: 12, height: 30, paddingHorizontal: 0, borderWidth: 0, backgroundColor: "transparent" }}
+              />
+              <If when={!!sessionQuery()}>
+                <IconButton size="xs" variant="ghost" icon={X} accessibilityLabel="Clear search" onPress={() => sessionQuery.set("")} />
+              </If>
+            </View>
           </View>
           <Scroll style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
-              <Each of={sessions()} key={(session) => session.key}>
-                {(session) => <SessionRow session={session()} />}
+              <If when={filteredGroups().length === 0}>
+                <Text style={{ paddingHorizontal: 10, paddingVertical: 16, fontSize: 12, color: colors.mutedForeground }}>
+                  {sessionQuery().trim()
+                    ? "No sessions match."
+                    : sessionsLoaded()
+                      ? "No sessions yet."
+                      : operatorState() === "ready"
+                        ? "Loading sessions…"
+                        : "Waiting for the gateway…"}
+                </Text>
+              </If>
+              <Each of={filteredGroups()} key={(group) => group.key}>
+                {(group) => <SessionGroupView group={group} />}
               </Each>
-              <If when={moreSessions()}><Button onPress={loadMoreSessions}>More sessions</Button></If>
-            </View>
-          </Scroll>
-          <If when={!!activeKey() && operatorState() === "ready"}>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6, paddingHorizontal: 8, paddingVertical: 8, borderTopWidth: stroke.hairline, borderTopColor: colors.line }}>
-              <If when={confirmDelete() === activeKey()} else={<Button size="sm" variant="ghost" onPress={() => confirmDelete.set(activeKey())}>Delete chat…</Button>}>
-                <Button size="sm" variant="ghost" onPress={() => confirmDelete.set("")}>Cancel</Button>
-                <Button size="sm" variant="destructive" onPress={() => { const key = confirmDelete(); confirmDelete.set(""); void deleteSession(key); }}>Delete</Button>
-              </If>
-            </View>
-          </If>
-        </View>
-
-        <View style={{ flex: 1, flexDirection: "column", minWidth: 0 }}>
-          <If when={hasOlderHistory()}>
-            <View style={{ alignItems: "center", paddingTop: 8 }}>
-              <Button size="sm" variant="ghost" disabled={loadingHistory()} onPress={() => void loadHistory(true)}>
-                Load older messages
-              </Button>
-            </View>
-          </If>
-              <If when={loadingHistory()}>
-                <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Loading history…</Text>
-              </If>
-              <If when={!loadingHistory() && timeline().length === 0}>
-                <View style={{ flexDirection: "column", gap: 6, paddingVertical: 40, alignItems: "center" }}>
-                  <Text style={{ fontSize: 20, color: colors.foreground }}>No messages yet</Text>
-                  <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-                    {operatorState() !== "ready" ? "Waiting for the gateway…" : activeKey() ? "Send the first message." : "Choose New chat to start a conversation."}
-                  </Text>
+              <If when={moreSessions()}>
+                <View style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
+                  <Button size="sm" variant="ghost" onPress={loadMoreSessions}>More sessions</Button>
                 </View>
               </If>
-          <MessageScroller style={{ flex: 1, minHeight: 0 }}>
-            <MessageScrollerViewport each={timeline()} keyExtractor={(message) => message.id} contentStyle={{ padding: 18 }}>
-              {(message) => <Turn message={message()} />}
-            </MessageScrollerViewport>
-            <MessageScrollerButton />
-          </MessageScroller>
+            </View>
+          </Scroll>
+        </View>
+        </If>
+
+        <View style={{ flex: 1, flexDirection: "column", minWidth: 0 }}>
+          <If when={loadingHistory() && timeline().length === 0}>
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 8 }}>
+              <Text style={{ fontSize: 13, color: colors.mutedForeground }}>Loading conversation…</Text>
+            </View>
+          </If>
+          <If when={!loadingHistory() && timeline().length === 0}>
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 }}>
+              <View
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 11,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: LOGO_INK,
+                  borderWidth: stroke.hairline,
+                  borderColor: colors.line,
+                }}
+              >
+                <Logo size={29} tint={LOGO_CLAW} />
+              </View>
+              <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
+                {emptyCopy().title}
+              </Text>
+              <Text style={{ maxWidth: 340, fontSize: 12, lineHeight: 18, color: colors.mutedForeground, textAlign: "center" }}>
+                {emptyCopy().hint}
+              </Text>
+              <If when={operatorState() === "ready" && !activeKey()}>
+                <Button icon={Plus} disabled={creatingSession()} onPress={() => void newSession()}>
+                  New chat
+                </Button>
+              </If>
+            </View>
+          </If>
+          <If when={timeline().length > 0}>
+            <MessageScroller style={{ flex: 1, minHeight: 0 }}>
+              <MessageScrollerViewport
+                each={timelineRows()}
+                keyExtractor={(row) => row.key}
+                contentStyle={{ padding: 18 }}
+                onLoadMoreAtStart={() => {
+                  if (hasOlderHistory() && !loadingHistory()) void loadHistory(true);
+                }}
+                loadMoreAtStartThreshold={2}
+              >
+                {(row) => <TimelineRowView row={row()} />}
+              </MessageScrollerViewport>
+              <MessageScrollerButton direction="start" />
+              <MessageScrollerButton />
+            </MessageScroller>
+          </If>
           <Each of={chatApprovals().filter((item) => item.key === activeKey())} key={(item) => item.id}>
             {(item) => (
-              <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: colors.sidebarAccent, borderWidth: stroke.hairline, borderColor: colors.line }}>
-                <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
+              <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: tints.warn, borderWidth: stroke.hairline, borderColor: alpha(colors.warn, 0.32) }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
+                  <Badge tone="warn" variant="outline" size="sm">action needed</Badge>
+                </View>
                 <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button size="sm" variant="ghost" disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
+                  <Button size="sm" variant="secondary" disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
                   <Button size="sm" disabled={!item().allowOnce || operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
                 </View>
               </View>
@@ -459,59 +1317,124 @@ export function ChatWindow() {
             </Text>
           </If>
 
-          <View
-            style={{
-              width: "100%",
-              padding: 12,
-              borderTopWidth: stroke.hairline,
-              borderTopColor: colors.line,
-              flexDirection: "row",
-              alignItems: "flex-end",
-            }}
-          >
-            <View style={{ flex: 1 }}>
-              <View style={{ paddingRight: 84 }}>
-                <Input
-                  value={draft()}
-                  onChange={(event) => editDraft(event.value)}
-                  onSubmit={(event) => {
-                    editDraft(event.text);
-                    if (canSend()) void send(event.text);
-                  }}
-                  placeholder={
-                    operatorState() === "ready" ? "Message OpenClaw…  (Enter to send, Shift+Enter for a line)" : "Waiting for the gateway…"
-                  }
-                  multiline
-                  submitBehavior="submit"
-                  style={{ maxHeight: 140 }}
-                />
-              </View>
-              <If
-                when={timeline().some((message) => message.streaming)}
-                else={
-                  <Button
-                    disabled={!canSend()}
-                    accessibilityLabel="Send"
-                    onPress={() => {
-                      if (canSend()) void send(draft());
+      {/* The composer sits in the chat column, below the messages. */}
+      <View
+        style={{
+          width: "100%",
+          flexDirection: "column",
+          gap: 8,
+          padding: 12,
+          borderTopWidth: stroke.hairline,
+          borderTopColor: colors.line,
+        }}
+      >
+          <If when={pendingImages().length > 0 || !!attachmentError()}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+              <Each of={pendingImages()} key={(image) => image.id}>
+                {(image) => (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      maxWidth: 260,
+                      height: 26,
+                      paddingLeft: 8,
+                      paddingRight: 2,
+                      borderRadius: 6,
+                      backgroundColor: colors.sidebarAccent,
+                      borderWidth: stroke.hairline,
+                      borderColor: colors.line,
                     }}
-                    style={{ position: "absolute", right: 0, bottom: 0, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 8, backgroundColor: colors.foreground }}
                   >
-                    {sending()[activeKey()] ? "Sending…" : "Send"}
-                  </Button>
-                }
-              >
-                <View
-                  role="button"
-                  accessibilityLabel="Stop"
-                  onPress={() => void abort()}
-                  style={{ position: "absolute", right: 0, bottom: 0, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 8, backgroundColor: colors.sidebarAccent }}
-                >
-                  <Text style={{ fontSize: 12, color: colors.foreground }}>Stop</Text>
-                </View>
+                    <Icon icon={FileImage} size={12} tint={colors.mutedForeground} />
+                    <Text style={{ flexShrink: 1, fontSize: 11, color: colors.foreground, numberOfLines: 1 }}>
+                      {image().fileName}
+                    </Text>
+                    <IconButton
+                      size="xs"
+                      variant="ghost"
+                      icon={X}
+                      accessibilityLabel={`Remove ${image().fileName}`}
+                      onPress={() => pendingImages.update((list) => list.filter((item) => item.id !== image().id))}
+                    />
+                  </View>
+                )}
+              </Each>
+              <If when={!!attachmentError()}>
+                <Text style={{ fontSize: 11, color: colors.destructive }}>{attachmentError()}</Text>
               </If>
             </View>
+          </If>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={Paperclip}
+              accessibilityLabel="Attach images"
+              onPress={() => void pickImages()}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Input
+                value={draft()}
+                onChange={(event) => editDraft(event.value)}
+                onSubmit={(event) => {
+                  editDraft(event.text);
+                  submit(event.text);
+                }}
+                onPaste={(event) => {
+                  if (event.files.length > 0) void attachImages(event.files);
+                }}
+                placeholder={
+                  operatorState() === "ready" ? "Message OpenClaw…  (Enter to send, Shift+Enter for a line)" : "Waiting for the gateway…"
+                }
+                multiline
+                submitBehavior="submit"
+                style={{ maxHeight: 140 }}
+              />
+            </View>
+            <If
+              when={timeline().some((message) => message.streaming)}
+              else={
+                <Button
+                  disabled={!canSend()}
+                  accessibilityLabel="Send"
+                  onPress={() => submit(draft())}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 9,
+                    borderRadius: 8,
+                    backgroundColor: colors.foreground,
+                    opacity: canSend() ? 1 : 0.4,
+                    transitionProperty: "opacity",
+                    transitionDuration: 100,
+                  }}
+                >
+                  {sending()[activeKey()] ? "Sending…" : "Send"}
+                </Button>
+              }
+            >
+              <View
+                role="button"
+                accessibilityLabel="Stop"
+                onPress={() => void abort()}
+                focusable
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 9,
+                  borderRadius: 8,
+                  backgroundColor: colors.sidebarAccent,
+                  ...pressTransition("background-color, opacity"),
+                }}
+                hoverStyle={{ backgroundColor: colors.card }}
+                activeStyle={{ opacity: 0.82 }}
+                focusVisibleStyle={focusRing()}
+              >
+                <Text style={{ fontSize: 12, color: colors.foreground }}>Stop</Text>
+              </View>
+            </If>
           </View>
+      </View>
         </View>
       </View>
 

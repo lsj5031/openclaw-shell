@@ -1,6 +1,7 @@
 // App state and gateway orchestration. Signals only; the UI reads them.
 
-import { signal } from "nsh";
+import { openUrl, signal } from "nsh";
+import { Buffer } from "buffer";
 import { Profile } from "openclaw-shell/native";
 import {
   OPERATOR_SCOPES,
@@ -12,7 +13,7 @@ import {
 } from "./gateway/protocol";
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { GatewaySocket, type SocketState } from "./gateway/socket";
-import { applyChatEvent, commitMessage, historyMessages, upsert, type Message } from "./model/timeline";
+import { applyChatEvent, commitMessage, historyMessages, prependHistoryPage, upsert, type Message } from "./model/timeline";
 
 export interface SessionSummary {
   key: string;
@@ -21,6 +22,16 @@ export interface SessionSummary {
   isMain: boolean;
   hasActiveRun: boolean;
   unread: number;
+  pinned?: boolean;
+  archived?: boolean;
+  status?: string;
+  markedUnreadAt?: number | null;
+  /** The session incarnation: a reset gives it a new id and a new first message. */
+  sessionId?: string;
+  /** The newest message, fetched in a small `sessions.preview` batch for the visible rows. */
+  preview?: string;
+  /** The first message, fetched lazily for visible Recent rows. */
+  firstMessage?: string;
 }
 
 interface Config {
@@ -60,6 +71,10 @@ export const nodeState = signal<SocketState>("idle");
 export const operatorDetail = signal("");
 export const nodeDetail = signal("");
 export const sessions = signal<SessionSummary[]>([]);
+/** Sessions first seen unread stay in Needs attention after they are read, for this run. */
+export const attentionKeep = signal<ReadonlySet<string>>(new Set());
+/** Their last unread timestamp: reading them clears the badge without moving the row. */
+export const attentionRank = signal<Readonly<Record<string, number>>>({});
 export const activeKey = signal("");
 export const timeline = signal<Message[]>([]);
 export const loadingHistory = signal(false);
@@ -72,6 +87,29 @@ let nodeWatch: ReturnType<typeof setInterval> | null = null;
 let sessionsTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** `sessions.changed` arrives in bursts; coalesce it. */
+function keepInAttention(rows: readonly SessionSummary[]): void {
+  const unread = rows.filter((row) => row.unread > 0);
+  if (!unread.length) return;
+  attentionKeep.update((current) => {
+    let next: Set<string> | null = null;
+    for (const row of unread) {
+      if (current.has(row.key)) continue;
+      next ??= new Set(current);
+      next.add(row.key);
+    }
+    return next ?? current;
+  });
+  attentionRank.update((current) => {
+    let next: Record<string, number> | null = null;
+    for (const row of unread) {
+      if (current[row.key] === row.updatedAt) continue;
+      next ??= { ...current };
+      next[row.key] = row.updatedAt;
+    }
+    return next ?? current;
+  });
+}
+
 function scheduleRefresh(): void {
   if (sessionsTimer) return;
   sessionsTimer = setTimeout(() => {
@@ -238,6 +276,7 @@ let listVersion = 0;
 let sessionLimit = 100;
 const older = signal<{ cursor: string } | { offset: number } | null>(null);
 export const moreSessions = signal(false);
+export const sessionsLoaded = signal(false);
 export const creatingSession = signal(false);
 export const drafts = signal<Record<string, string>>({});
 export const sending = signal<Record<string, boolean>>({});
@@ -258,14 +297,19 @@ export function editDraft(text: string): void {
   drafts.update((values) => ({ ...values, [key]: text }));
 }
 
+/** Oldest first, stable for messages sharing a timestamp. */
+function inTimeOrder(list: Message[]): Message[] {
+  return list.slice().sort((a, b) => a.ts - b.ts);
+}
+
 function updateConversation(key: string, change: TimelineUpdate): void {
   if (!key || activeKey() !== key) return;
   replay?.push(change);
-  timeline.update(change);
+  timeline.update((list) => inTimeOrder(change(list)));
 }
 
 function onOperatorEvent(event: string, payload: any): void {
-  const key = payload?.sessionKey ?? payload?.key;
+  const key = payload?.sessionKey ?? payload?.key ?? payload?.session?.key ?? payload?.id;
   if (event === "exec.approval.resolved") {
     chatApprovals.update((items) => items.filter((item) => item.id !== payload?.id));
     return;
@@ -313,19 +357,46 @@ export async function decideChatApproval(id: string, decision: "allow-once" | "d
 export async function refreshSessions(): Promise<void> {
   if (!operator || operatorState() !== "ready") return;
   const version = ++listVersion;
+  const previous = new Map(sessions().map((row) => [row.key, row]));
   try {
+    // `sessions.list` returns the index only. Preview text is a transcript read per row, so it is
+    // fetched after the list paints, for the visible attention/recent rows only.
     const page = await operator.request("sessions.list", { limit: sessionLimit });
     if (version !== listVersion) return;
-    const rows: SessionSummary[] = (page?.sessions ?? []).map((row: any) => ({
-      key: String(row.key ?? ""),
-      name: String(row.displayName ?? row.label ?? row.key ?? "Session"),
-      updatedAt: Number(row.updatedAt ?? row.lastActivityAt ?? 0),
-      isMain: row.isMain === true,
-      hasActiveRun: row.hasActiveRun === true,
-      unread: Number(row.unread ?? 0),
-    }));
+    const rows: SessionSummary[] = (page?.sessions ?? [])
+      .map((row: any) => {
+        const key = String(row.key ?? "");
+        const updatedAt = Number(row.updatedAt ?? row.lastActivityAt ?? 0);
+        const before = previous.get(key);
+        const current = before?.updatedAt === updatedAt ? before : undefined;
+        const sessionId = typeof row.sessionId === "string" && row.sessionId
+          ? row.sessionId
+          : before?.sessionId;
+        const sameIncarnation = !before?.sessionId || !sessionId || before.sessionId === sessionId;
+        return {
+          key,
+          sessionId,
+          name: String(row.displayName ?? row.label ?? row.key ?? "Session"),
+          updatedAt,
+          isMain: row.isMain === true,
+          hasActiveRun: row.hasActiveRun === true || (Array.isArray(row.activeRunIds) && row.activeRunIds.length > 0),
+          unread: Number(row.unread ?? 0),
+          pinned: row.pinned === true,
+          archived: row.archived === true,
+          status: typeof row.status === "string" ? row.status : undefined,
+          markedUnreadAt: typeof row.markedUnreadAt === "number" ? row.markedUnreadAt : null,
+          preview: typeof row.lastMessagePreview === "string" && row.lastMessagePreview.trim()
+            ? row.lastMessagePreview
+            : current?.preview,
+          firstMessage: sameIncarnation ? before?.firstMessage : undefined,
+        };
+      })
+      .filter((row: { archived?: boolean }) => !row.archived);
+    keepInAttention(rows.filter((row) => row.unread > 0));
     sessions.set(rows);
-    moreSessions.set(rows.length < Number(page?.totalCount ?? rows.length));
+    sessionsLoaded.set(true);
+    const hasMore = page?.hasMore;
+    moreSessions.set(hasMore === true || (hasMore === undefined && rows.length < Number(page?.totalCount ?? rows.length)));
     log(`sessions.list · ${rows.length} sessions`);
     // Never navigate away from what the user is reading: choose once, then
     // only refresh the list.
@@ -340,6 +411,163 @@ export async function refreshSessions(): Promise<void> {
     if (chosen !== current) await openSession(chosen);
   } catch (error) {
     if (version === listVersion) banner.set(String(error));
+  }
+}
+
+const previewChecked = new Set<string>();
+const previewPending = new Set<string>();
+
+/** A row's preview identity: a newer `updatedAt` makes its preview eligible again. */
+function previewSignature(row: SessionSummary): string {
+  return `${row.key}\u0000${row.updatedAt}`;
+}
+
+/** The newest user/assistant line in a `sessions.preview` item list (the list is chronological). */
+function latestPreview(items: unknown): string | undefined {
+  if (!Array.isArray(items)) return undefined;
+  let latest: string | undefined;
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const role = (item as { role?: unknown }).role;
+    const text = (item as { text?: unknown }).text;
+    if (role !== "assistant" && role !== "user") continue;
+    if (typeof text !== "string" || !text.trim()) continue;
+    latest = text.replace(/\s+/g, " ").trim();
+  }
+  return latest;
+}
+
+/**
+ * Fetch previews for exactly the rows the sidebar can see. `sessions.preview` is one bounded
+ * transcript read per key, so this runs after the list and only for attention/recent rows.
+ */
+export function requestSessionPreviews(keys: readonly string[]): void {
+  if (!operator || operatorState() !== "ready") return;
+  const wanted = [...new Set(keys)].filter(Boolean);
+  if (!wanted.length) return;
+  const rows = new Map(sessions().map((row) => [row.key, row]));
+  const batch = wanted
+    .map((key) => rows.get(key))
+    .filter((row): row is SessionSummary => !!row)
+    .filter((row) => {
+      if (row.preview) return false;
+      const signature = previewSignature(row);
+      return !previewChecked.has(signature) && !previewPending.has(signature);
+    });
+  if (!batch.length) return;
+  // The gateway caps one preview request at 64 keys; the normal sidebar sends ten or fewer.
+  for (let index = 0; index < batch.length; index += 64) {
+    const chunk = batch.slice(index, index + 64);
+    for (const row of chunk) previewPending.add(previewSignature(row));
+    void operator.request("sessions.preview", {
+      keys: chunk.map((row) => row.key),
+      limit: 4,
+      maxChars: 240,
+    }).then((page: any) => {
+      const updates = new Map<string, string>();
+      for (const entry of page?.previews ?? []) {
+        const key = String(entry?.key ?? "");
+        const text = latestPreview(entry?.items);
+        if (key && text) updates.set(key, text);
+      }
+      if (updates.size) {
+        sessions.update((list) => list.map((row) => {
+          const preview = updates.get(row.key);
+          return preview && preview !== row.preview ? { ...row, preview } : row;
+        }));
+      }
+      for (const row of chunk) previewChecked.add(previewSignature(row));
+    }).catch((error) => {
+      log(`sessions.preview failed · ${String(error)}`);
+    }).finally(() => {
+      for (const row of chunk) previewPending.delete(previewSignature(row));
+    });
+  }
+}
+
+const firstChecked = new Set<string>();
+const firstPending = new Set<string>();
+
+/** A session incarnation's first-message identity; a reset must read again. */
+function firstSignature(row: SessionSummary): string {
+  return `${row.key}\u0000${row.sessionId ?? ""}`;
+}
+
+/** The visible text of one transcript message's content blocks. */
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content.replace(/\s+/g, " ").trim();
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (typeof block === "string") {
+      const clean = block.replace(/\s+/g, " ").trim();
+      if (clean) parts.push(clean);
+      continue;
+    }
+    if (!block || typeof block !== "object") continue;
+    const { type, text } = block as { type?: unknown; text?: unknown };
+    if (type !== "text" || typeof text !== "string") continue;
+    const clean = text.replace(/\s+/g, " ").trim();
+    if (clean) parts.push(clean);
+  }
+  return parts.join(" ");
+}
+
+/** The first user/assistant line on a transcript page, in the order the gateway returned it. */
+function firstMessageText(items: unknown): string | undefined {
+  if (!Array.isArray(items)) return undefined;
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const role = (item as { role?: unknown }).role;
+    if (role !== "assistant" && role !== "user") continue;
+    const text = messageText((item as { content?: unknown }).content);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/**
+ * Fetch the first message for visible Recent rows. The gateway has no head-of-transcript
+ * read: a one-message tail page supplies `totalMessages`, and `total - 1` is the first row.
+ */
+export function requestSessionFirstMessages(keys: readonly string[]): void {
+  if (!operator || operatorState() !== "ready") return;
+  const socket = operator;
+  const wanted = [...new Set(keys)].filter(Boolean);
+  if (!wanted.length) return;
+  const rows = new Map(sessions().map((row) => [row.key, row]));
+  const batch = wanted
+    .map((key) => rows.get(key))
+    .filter((row): row is SessionSummary => !!row)
+    .filter((row) => {
+      if (row.firstMessage) return false;
+      const signature = firstSignature(row);
+      return !firstChecked.has(signature) && !firstPending.has(signature);
+    });
+  for (const row of batch) {
+    const signature = firstSignature(row);
+    firstPending.add(signature);
+    void (async () => {
+      const tail = await socket.request("chat.history", { sessionKey: row.key, limit: 1 }) as any;
+      const total = Number(tail?.totalMessages ?? 0);
+      // An empty session keeps its slot unchecked: its first message has not been written yet.
+      if (!Number.isInteger(total) || total <= 0) return;
+      const page = await socket.request("chat.history", {
+        sessionKey: row.key,
+        offset: total - 1,
+        limit: 1,
+      }) as any;
+      const text = firstMessageText(page?.messages);
+      firstChecked.add(signature);
+      if (!text) return;
+      sessions.update((list) => list.map((session) => session.key === row.key && session.sessionId === row.sessionId
+        ? { ...session, firstMessage: text }
+        : session));
+    })().catch((error) => {
+      log(`chat.history first message failed · ${String(error)}`);
+    }).finally(() => {
+      firstPending.delete(signature);
+    });
   }
 }
 
@@ -371,7 +599,7 @@ export async function newSession(): Promise<void> {
 }
 
 export async function deleteSession(key: string): Promise<void> {
-  if (!key || activeKey() !== key || operatorState() !== "ready" || !operator) return;
+  if (!key || operatorState() !== "ready" || !operator) return;
   try {
     await operator.request("sessions.delete", { key });
     if (activeKey() === key) await openSession("");
@@ -381,8 +609,28 @@ export async function deleteSession(key: string): Promise<void> {
   }
 }
 
+/** A read acknowledgement on the gateway, guarded by the row's manual-unread marker. */
+async function acknowledgeRead(key: string): Promise<void> {
+  if (!operator || operatorState() !== "ready") return;
+  const row = sessions().find((session) => session.key === key);
+  if (!row || row.unread <= 0) return;
+  try {
+    await operator.request("sessions.patch", {
+      key,
+      unread: false,
+      expectedMarkedUnreadAt: row.markedUnreadAt ?? null,
+    });
+    log(`sessions.patch · read ${key}`);
+    scheduleRefresh();
+  } catch (error) {
+    log(`sessions.patch read failed · ${String(error)}`);
+  }
+}
+
 export async function openSession(key: string): Promise<void> {
   const previous = activeKey();
+  const opening = sessions().find((row) => row.key === key);
+  if (opening && opening.unread > 0) keepInAttention([opening]);
   if (previous && previous !== key) {
     void operator?.request("sessions.messages.unsubscribe", { key: previous }).catch((error) => log(String(error)));
   }
@@ -395,7 +643,186 @@ export async function openSession(key: string): Promise<void> {
   loadingHistory.set(false);
   if (!key || !operator) return;
   void operator.request("sessions.messages.subscribe", { key }).catch((error) => log(String(error)));
+  void acknowledgeRead(key);
   await loadHistory(false);
+}
+
+/** A gateway-relative artifact URL, resolved against the active WebSocket's HTTP origin. */
+function artifactHttpUrl(url: string, gateway?: string | null): string | null {
+  if (!/^https?:\/\//i.test(url) && !url.startsWith("/api/")) return null;
+  if (/[\\\u0000-\u0020]/.test(url)) return null;
+  try {
+    const parsed = new URL(url, gateway?.replace(/^ws(s?):\/\//i, "http$1://"));
+    return /^https?:$/.test(parsed.protocol) && !parsed.username && !parsed.password ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Mints a short-lived Control UI media ticket for a Gateway-host path or an
+ * inbound media reference. The returned URL is safe to hand to the browser:
+ * the Gateway token stays in this request and never reaches the URL.
+ */
+async function resolveMediaTicketUrl(source: string, key: string, p: GatewayProfile | null): Promise<ArtifactLink | null> {
+  if (!source || /^https?:/i.test(source)) return null;
+  if (!p?.gatewayUrl || !key) return null;
+  let gateway: URL;
+  try {
+    gateway = new URL(p.gatewayUrl.replace(/^ws(s?):\/\//i, "http$1://"));
+  } catch {
+    return null;
+  }
+  const route = `${gateway.origin}${gateway.pathname.replace(/\/+$/, "")}/__openclaw__/assistant-media`;
+  const meta = new URLSearchParams({ meta: "1", source, sessionKey: key });
+  const token = p.sharedGatewayToken ?? p.operatorToken;
+  if (!token) return null;
+  const headers = { Authorization: `Bearer ${token}` };
+  try {
+    const response = await fetch(`${route}?${meta}`, { headers, redirect: "error", signal: AbortSignal.timeout(15000) });
+    if (!response.ok) return null;
+    const result = await response.json() as { available?: unknown; mediaTicket?: unknown; mimeType?: unknown };
+    if (result.available !== true || typeof result.mediaTicket !== "string" || !result.mediaTicket) return null;
+    const ticket = new URLSearchParams({ source, sessionKey: key, mediaTicket: result.mediaTicket });
+    return { url: `${route}?${ticket}`, mimeType: typeof result.mimeType === "string" ? result.mimeType : undefined };
+  } catch (error) {
+    log(`media ticket unavailable · ${String(error)}`);
+    return null;
+  }
+}
+
+type ArtifactFile = Omit<Extract<import("./model/timeline").Block, { kind: "file" }>, "kind">;
+type ArtifactLink = { url: string; name?: string; mimeType?: string };
+type ArtifactTarget = ArtifactLink | { data: string; name: string };
+interface ArtifactDownload {
+  url?: unknown;
+  encoding?: string;
+  data?: unknown;
+  artifact?: { id?: string; title?: string; mimeType?: string };
+}
+
+async function resolveArtifact(file: ArtifactFile): Promise<ArtifactTarget | null> {
+  const { path } = file;
+  const key = activeKey();
+  const socket = operator;
+  const gateway = profile();
+  const baseName = (value: unknown): string => {
+    if (typeof value !== "string") return "";
+    const raw = value.split(/[?#]/)[0]?.split(/[\\/]/).pop() ?? "";
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  };
+  const wanted = baseName(file.name || path);
+  const pdf = (data: string, name: string, mime?: string): ArtifactTarget => {
+    if (!(mime?.toLowerCase() === "application/pdf" || ((!mime || mime === "application/octet-stream") && /\.pdf$/i.test(name)))) {
+      throw new Error("Only PDF attachments can be saved from inline bytes.");
+    }
+    return { data, name };
+  };
+  const direct = artifactHttpUrl(path, gateway?.gatewayUrl);
+  const managed = direct && new URL(direct).origin === artifactHttpOrigin(gateway?.gatewayUrl)
+    ? new URL(direct).pathname.match(/^\/api\/chat\/media\/outgoing\/[^/]+\/([0-9a-f-]{36})\/full$/i)
+    : null;
+  let id = file.artifactId || (managed ? `artifact_managed_media_${managed[1]}` : undefined);
+  if (!id && file.data !== undefined) return pdf(file.data, wanted, file.mimeType);
+  if (!id && direct && /^https?:/i.test(path)) return { url: direct };
+  if (key && socket && operatorState() === "ready") {
+    let downloaded: ArtifactDownload | null = null;
+    try {
+      if (!id && wanted) {
+        const listed = await socket.request("artifacts.list", { sessionKey: key }) as { artifacts?: any[] } | null;
+        const entries = Array.isArray(listed?.artifacts) ? listed.artifacts : [];
+        const exact = entries.filter(entry => entry?.path === path);
+        const matches = exact.length ? exact : entries.filter(entry =>
+          [entry?.title, entry?.filename, entry?.path].some(value => baseName(value) === wanted));
+        if (matches.length === 1 && typeof matches[0]?.id === "string") id = matches[0].id;
+      }
+      if (id) downloaded = await socket.request("artifacts.download", { sessionKey: key, artifactId: id }) as ArtifactDownload | null;
+    } catch {
+      log("Artifact RPC unavailable; trying the transcript source.");
+    }
+    if (downloaded && (!downloaded.artifact?.id || downloaded.artifact.id === id)) {
+      if (typeof downloaded.url === "string") {
+        const url = artifactHttpUrl(downloaded.url, gateway?.gatewayUrl);
+        if (url) return { url, name: downloaded.artifact?.title, mimeType: downloaded.artifact?.mimeType };
+      }
+      if (downloaded.encoding === "base64" && typeof downloaded.data === "string") {
+        return pdf(downloaded.data, downloaded.artifact?.title || wanted, downloaded.artifact?.mimeType ?? file.mimeType);
+      }
+    }
+  }
+  if (file.data !== undefined) return pdf(file.data, wanted, file.mimeType);
+  if (direct && (!id || new URL(direct).searchParams.has("mediaTicket"))) return { url: direct };
+  return resolveMediaTicketUrl(path, key, gateway);
+}
+
+function artifactHttpOrigin(gateway?: string | null): string | null {
+  try { return new URL(gateway?.replace(/^ws(s?):\/\//i, "http$1://") ?? "").origin; } catch { return null; }
+}
+
+const MAX_ARTIFACT_PDF_BYTES = 20 * 1024 * 1024;
+
+async function fetchGatewayPdf(url: URL, gateway: GatewayProfile): Promise<string> {
+  const token = gateway.sharedGatewayToken || gateway.operatorToken;
+  const headers: Record<string, string> = { Accept: "application/pdf, application/octet-stream" };
+  if (token && /^(?:\/api\/(?:artifacts\/download|chat\/media)\/|(?:\/[^/]+)*\/__openclaw__\/assistant-media$)/.test(url.pathname)) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch(url.href, { headers, signal: controller.signal, redirect: "error", credentials: "omit" });
+    if (response.status !== 200 || !response.body) throw new Error(`Could not retrieve the PDF (HTTP ${response.status}).`);
+    const limitError = "PDF exceeds the 20 MiB limit.";
+    if (Number(response.headers.get("content-length")) > MAX_ARTIFACT_PDF_BYTES) throw new Error(limitError);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_ARTIFACT_PDF_BYTES) throw new Error(limitError);
+      chunks.push(value);
+    }
+    const bytes = Buffer.concat(chunks, size);
+    if (bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46 || bytes[4] !== 0x2d) {
+      throw new Error("The downloaded file does not contain a PDF.");
+    }
+    return bytes.toString("base64");
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+export async function openOrSaveArtifact(file: ArtifactFile, action: "open" | "save" = "open"): Promise<{ savedPath?: string } | null> {
+  const gateway = profile();
+  let target = await resolveArtifact(file);
+  if (!target) return null;
+  if ("url" in target) {
+    const url = new URL(target.url);
+    const name = file.name || target.name || file.path.split(/[?#]/)[0]?.split(/[\\/]/).pop() || "document";
+    const mime = (target.mimeType || file.mimeType || "").split(";")[0]?.trim().toLowerCase();
+    const isPdf = mime === "application/pdf" || ((!mime || mime === "application/octet-stream") &&
+      [name, url.pathname].some(value => /\.pdf$/i.test(value)));
+    if (!gateway || url.origin !== artifactHttpOrigin(gateway.gatewayUrl) || !isPdf) {
+      if (!(await openUrl(target.url)).opened) throw new Error(`No app opened ${name}.`);
+      return {};
+    }
+    target = { name, data: await fetchGatewayPdf(url, gateway) };
+  }
+  if (action === "save") return { savedPath: await Profile.saveArtifactPdf(target.name, target.data) };
+  const fallback = await Profile.openArtifactPdf(target.name, target.data);
+  return fallback ? { savedPath: fallback } : {};
+}
+
+export async function resolveArtifactUrl(path: string, artifactId?: string): Promise<string | null> {
+  const target = await resolveArtifact({ path, artifactId });
+  return target && "url" in target ? target.url : null;
 }
 
 export async function loadHistory(earlier: boolean): Promise<void> {
@@ -416,12 +843,12 @@ export async function loadHistory(earlier: boolean): Promise<void> {
       ? { cursor: page.olderCursor }
       : Number.isInteger(nextOffset) && nextOffset > offset ? { offset: nextOffset } : null);
     let merged = reduced;
-    if (earlier) merged = timeline().reduce(upsert, reduced);
+    if (earlier) merged = prependHistoryPage(reduced, timeline());
     else {
       if (page.inFlightRun) merged = applyChatEvent(merged, { ...page.inFlightRun, state: "delta" }, { showThinking: config().showThinking });
       merged = pending.reduce((list, update) => update(list), merged);
     }
-    timeline.set(merged);
+    timeline.set(inTimeOrder(merged));
     log(`chat.history · ${reduced.length} rendered · ${(page as any)?.totalMessages ?? "?"} total · ${key}`);
   } catch (error) {
     if (version === historyVersion) banner.set(String(error));
@@ -433,10 +860,17 @@ export async function loadHistory(earlier: boolean): Promise<void> {
   }
 }
 
-export async function send(text: string): Promise<boolean> {
+/** An image the composer sends with a message: base64 content, as `chat.send` takes it. */
+export interface ChatAttachment {
+  fileName: string;
+  mimeType: string;
+  content: string;
+}
+
+export async function send(text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
   const body = text.trim();
   const key = activeKey();
-  if (!body || !key || !operator || operatorState() !== "ready" || sending()[key]) return false;
+  if ((!body && attachments.length === 0) || !key || !operator || operatorState() !== "ready" || sending()[key]) return false;
   const retry = retries.get(key);
   const idempotencyKey = retry?.body === body ? retry.id : crypto.randomUUID();
   retries.set(key, { body, id: idempotencyKey });
@@ -445,14 +879,20 @@ export async function send(text: string): Promise<boolean> {
   const ts = Date.now();
   const known = new Set(timeline().map((message) => message.id));
   try {
-    await operator.request("chat.send", { sessionKey: key, message: body, idempotencyKey });
+    await operator.request("chat.send", {
+      sessionKey: key, message: body, idempotencyKey,
+      ...(attachments.length > 0
+        ? { attachments: attachments.map((image) => ({ type: "image", ...image })) }
+        : {}),
+    });
     retries.delete(key);
     if (drafts()[key] === text) drafts.update((values) => ({ ...values, [key]: "" }));
+    const localText = body || `Attached ${attachments.map((image) => image.fileName).join(", ")}`;
     updateConversation(key, (list) => {
       if (list.some((message) => message.role === "user" && !known.has(message.id) &&
-        message.blocks.some((block) => block.kind === "text" && block.text === body))) return list;
+        message.blocks.some((block) => block.kind === "text" && block.text === localText))) return list;
       const local: Message = { id: `local-${idempotencyKey}`, role: "user", runId: idempotencyKey,
-        transient: true, blocks: [{ kind: "text", text: body }], ts };
+        transient: true, blocks: [{ kind: "text", text: localText }], ts };
       const reply = list.findIndex((message) => message.role === "assistant" && message.runId === idempotencyKey);
       return reply < 0 ? [...list, local] : [...list.slice(0, reply), local, ...list.slice(reply)];
     });

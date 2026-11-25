@@ -133,6 +133,12 @@ for (const a of attempts) {
 }
 if (!hello) throw new Error("no operator auth path worked");
 console.log("operator hello-ok:", shape(hello));
+if (process.env.METHODS) {
+  const methods = (hello?.features?.methods ?? []).filter((name) => /session|read|chat/i.test(name));
+  console.log("session/read methods:", methods.join(", "));
+  const events = (hello?.features?.events ?? []).filter((name) => /session|read|chat/i.test(name));
+  console.log("session/read events:", events.join(", "));
+}
 console.log("  issued deviceToken:", hello?.auth?.deviceToken ? `yes (${hello.auth.deviceToken.length})` : "no",
   "scopes:", JSON.stringify(hello?.auth?.scopes ?? null));
 const opConn = op;
