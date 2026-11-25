@@ -1,7 +1,7 @@
 // The main window: integrated header, sessions, native message timeline,
 // composer. No WebView anywhere.
 
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, View, createAnimatedValue, effect, reduceMotion, signal } from "nsh";
 import { Input } from "nsh/base";
 import { NodeSettings } from "./NodeSettings";
 import { Button } from "../components/ui/button";
@@ -14,7 +14,8 @@ import { Trace, TraceDescription, TraceLine, TraceTitle } from "../components/ui
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
 import { Status } from "../components/ui/status";
 import { Badge } from "../components/ui/badge";
-import { colors, font, stroke } from "../lib/ui/theme";
+import { animate, colors, finish, font, motion, stroke } from "../lib/ui/theme";
+import { pressSink, pressTransition } from "../lib/ui/press";
 import type { Block, Message as ChatMessage } from "../lib/model/timeline";
 import {
   acceptPlaintext,
@@ -169,21 +170,28 @@ function Turn(props: { message: ChatMessage }) {
 
 function SessionRow(props: { session: ReturnType<typeof sessions>[number] }) {
   const selected = () => activeKey() === props.session.key;
+  const sink = pressSink();
   return (
     <View
       role="button"
       accessibilityLabel={`Open ${props.session.name}`}
       onPress={() => { confirmDelete.set(""); void openSession(props.session.key); }}
       style={{
+        position: "relative",
         paddingHorizontal: 10,
         paddingVertical: 8,
         borderRadius: 8,
         flexDirection: "column",
         gap: 3,
         backgroundColor: selected() ? colors.sidebarAccent : "transparent",
+        ...pressTransition("background-color"),
       }}
       hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+      activeStyle={sink.activeStyle}
     >
+      <If when={selected()}>
+        <View style={{ position: "absolute", left: 2, top: 8, bottom: 8, width: 2, borderRadius: 1, backgroundColor: colors.foreground }} />
+      </If>
       <Text
         style={{
           fontSize: font.size("body"),
@@ -210,31 +218,49 @@ function SessionRow(props: { session: ReturnType<typeof sessions>[number] }) {
 }
 
 function SettingsPanel() {
-  const row = (label: string, value: boolean, onPress: () => void, hint: string) => (
-    <View
-      role="button"
-      accessibilityLabel={`${label}: ${value ? "on" : "off"}`}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingVertical: 10,
-        borderBottomWidth: stroke.hairline,
-        borderBottomColor: colors.line,
-        gap: 12,
-      }}
-      hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-    >
-      <View style={{ flexDirection: "column", gap: 2 }}>
-        <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>{label}</Text>
-        <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{hint}</Text>
+  const panel = createAnimatedValue(0);
+  effect(() => {
+    const open = showSettings();
+    if (reduceMotion()) {
+      panel.set(open ? 1 : 0);
+      return;
+    }
+    void animate(panel, open ? 1 : 0, motion.fast);
+  });
+  const closeSink = pressSink();
+  const row = (label: string, value: boolean, onPress: () => void, hint: string) => {
+    const sink = pressSink();
+    return (
+      <View
+        role="button"
+        accessibilityLabel={`${label}: ${value ? "on" : "off"}`}
+        onPress={onPress}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingVertical: 10,
+          paddingHorizontal: 6,
+          marginHorizontal: -6,
+          borderRadius: 6,
+          borderBottomWidth: stroke.hairline,
+          borderBottomColor: colors.line,
+          gap: 12,
+          ...pressTransition("background-color"),
+        }}
+        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        activeStyle={sink.activeStyle}
+      >
+        <View style={{ flexDirection: "column", gap: 2 }}>
+          <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>{label}</Text>
+          <Text style={{ fontSize: 11, color: colors.mutedForeground }}>{hint}</Text>
+        </View>
+        <Badge tone={value ? "accent" : "neutral"} variant="outline" size="sm">
+          {value ? "on" : "off"}
+        </Badge>
       </View>
-      <Badge tone={value ? "accent" : "neutral"} variant="outline" size="sm">
-        {value ? "on" : "off"}
-      </Badge>
-    </View>
-  );
+    );
+  };
 
   return (
     <View
@@ -249,13 +275,24 @@ function SettingsPanel() {
         backgroundColor: colors.background,
         borderLeftWidth: stroke.hairline,
         borderLeftColor: colors.line,
+        boxShadow: finish.overlay.boxShadow,
+        opacity: panel,
+        transform: [{ translateX: panel.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+        pointerEvents: showSettings() ? "auto" : "none",
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
           Settings
         </Text>
-        <View role="button" accessibilityLabel="Close settings" onPress={() => showSettings.set(false)} style={{ padding: 6 }}>
+        <View
+          role="button"
+          accessibilityLabel="Close settings"
+          onPress={() => showSettings.set(false)}
+          style={{ padding: 6, borderRadius: 6, ...pressTransition("background-color") }}
+          hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+          activeStyle={closeSink.activeStyle}
+        >
           <Text style={{ fontSize: 16, color: colors.mutedForeground }}>✕</Text>
         </View>
       </View>
@@ -301,15 +338,9 @@ export function ChatWindow() {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Status label={`operator ${operatorState()}`} tone={tone(operatorState())} />
           <Status label={`node ${nodeState()}`} tone={tone(nodeState())} />
-          <View
-            role="button"
-            accessibilityLabel="Settings"
-            onPress={() => showSettings.set(!showSettings())}
-            style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}
-            hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-          >
-            <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Settings</Text>
-          </View>
+          <Button variant="ghost" size="sm" accessibilityLabel="Settings" onPress={() => showSettings.set(!showSettings())}>
+            Settings
+          </Button>
           <WindowControls variant="caption" />
         </View>
       </TitleBar>
@@ -334,17 +365,17 @@ export function ChatWindow() {
             {banner() ?? operatorDetail()}
           </Text>
           <If when={operatorDetail().includes("plaintext") || (banner() ?? "").includes("plaintext")}>
-            <View
-              role="button"
+            <Button
+              size="sm"
+              variant="secondary"
               accessibilityLabel="Allow plaintext for this gateway"
               onPress={() => {
                 const host = hostOf(profile()?.gatewayUrl);
                 if (host) acceptPlaintext(host);
               }}
-              style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: colors.foreground }}
             >
-              <Text style={{ fontSize: 12, color: colors.background }}>Allow this host</Text>
-            </View>
+              Allow this host
+            </Button>
           </If>
         </View>
       </If>
@@ -359,10 +390,14 @@ export function ChatWindow() {
             borderRightColor: colors.sidebarBorder,
           }}
         >
-          <Text style={{ fontSize: 11, color: colors.mutedForeground, padding: 12, paddingBottom: 6 }}>
-            SESSIONS · {sessions().length}
-          </Text>
-          <Button disabled={operatorState() !== "ready" || creatingSession()} onPress={() => void newSession()}>New chat</Button>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6 }}>
+            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+              SESSIONS · {sessions().length}
+            </Text>
+            <Button size="sm" variant="ghost" disabled={operatorState() !== "ready" || creatingSession()} onPress={() => void newSession()}>
+              New chat
+            </Button>
+          </View>
           <Scroll style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
               <Each of={sessions()} key={(session) => session.key}>
@@ -372,15 +407,23 @@ export function ChatWindow() {
             </View>
           </Scroll>
           <If when={!!activeKey() && operatorState() === "ready"}>
-            <If when={confirmDelete() === activeKey()} else={<Button onPress={() => confirmDelete.set(activeKey())}>Delete chat…</Button>}>
-              <Button onPress={() => { const key = confirmDelete(); confirmDelete.set(""); void deleteSession(key); }}>Confirm delete</Button>
-              <Button onPress={() => confirmDelete.set("")}>Cancel</Button>
-            </If>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6, paddingHorizontal: 8, paddingVertical: 8, borderTopWidth: stroke.hairline, borderTopColor: colors.line }}>
+              <If when={confirmDelete() === activeKey()} else={<Button size="sm" variant="ghost" onPress={() => confirmDelete.set(activeKey())}>Delete chat…</Button>}>
+                <Button size="sm" variant="ghost" onPress={() => confirmDelete.set("")}>Cancel</Button>
+                <Button size="sm" variant="destructive" onPress={() => { const key = confirmDelete(); confirmDelete.set(""); void deleteSession(key); }}>Delete</Button>
+              </If>
+            </View>
           </If>
         </View>
 
         <View style={{ flex: 1, flexDirection: "column", minWidth: 0 }}>
-          <If when={hasOlderHistory()}><Button disabled={loadingHistory()} onPress={() => void loadHistory(true)}>Load older messages</Button></If>
+          <If when={hasOlderHistory()}>
+            <View style={{ alignItems: "center", paddingTop: 8 }}>
+              <Button size="sm" variant="ghost" disabled={loadingHistory()} onPress={() => void loadHistory(true)}>
+                Load older messages
+              </Button>
+            </View>
+          </If>
               <If when={loadingHistory()}>
                 <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Loading history…</Text>
               </If>
@@ -400,17 +443,21 @@ export function ChatWindow() {
           </MessageScroller>
           <Each of={chatApprovals().filter((item) => item.key === activeKey())} key={(item) => item.id}>
             {(item) => (
-              <View style={{ gap: 4, padding: 8 }}>
-                <Text>Gateway execution approval</Text>
-                <Scroll style={{ maxHeight: 120 }}><Text>{item().details}</Text></Scroll>
+              <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: colors.sidebarAccent, borderWidth: stroke.hairline, borderColor: colors.line }}>
+                <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
+                <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button disabled={!item().allowOnce || operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
-                  <Button disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
+                  <Button size="sm" variant="ghost" disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
+                  <Button size="sm" disabled={!item().allowOnce || operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
                 </View>
               </View>
             )}
           </Each>
-          <If when={!!sendErrors()[activeKey()]}><Text>Send failed · {sendErrors()[activeKey()]} · Submit again to retry.</Text></If>
+          <If when={!!sendErrors()[activeKey()]}>
+            <Text style={{ paddingHorizontal: 14, paddingBottom: 8, fontSize: 12, color: colors.destructive }}>
+              Send failed · {sendErrors()[activeKey()]} · Submit again to retry.
+            </Text>
+          </If>
 
           <View
             style={{
@@ -468,9 +515,7 @@ export function ChatWindow() {
         </View>
       </View>
 
-      <If when={showSettings()}>
-        <SettingsPanel />
-      </If>
+      <SettingsPanel />
       <WindowResizeEdges />
     </View>
   );
