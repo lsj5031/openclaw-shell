@@ -178,6 +178,7 @@ function clock(ts: number): string {
   return `${hh}:${mm}`;
 }
 
+/** A day's identity, in the reader's own time zone. */
 function dayKey(ts: number): string {
   if (!ts) return "";
   const date = new Date(ts);
@@ -282,6 +283,7 @@ function sessionTime(ts: number): string {
 }
 
 type TimelineRow = { kind: "message"; key: string; message: ChatMessage; day?: string };
+const rowsByMessage = new WeakMap<ChatMessage, TimelineRow>();
 
 /** Tool-only turns are internal: the transcript shows what OpenClaw said, not its steps. */
 const timelineRows = computed((): TimelineRow[] => {
@@ -297,7 +299,12 @@ const timelineRows = computed((): TimelineRow[] => {
     const key = dayKey(message.ts);
     const day = key && key !== lastDay ? dayLabel(message.ts) : undefined;
     if (key) lastDay = key;
-    rows.push({ kind: "message", key: `message-${message.id}`, message, day });
+    let row = rowsByMessage.get(message);
+    if (!row || row.day !== day) {
+      row = { kind: "message", key: `message-${message.id}`, message, day };
+      rowsByMessage.set(message, row);
+    }
+    rows.push(row);
   }
   return rows;
 });
