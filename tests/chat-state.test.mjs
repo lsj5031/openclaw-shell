@@ -343,6 +343,68 @@ test("an opened unread session stays in Needs attention without its badge", asyn
   }
 });
 
+test("first-chat creation migrates the current empty-view draft and fences a stale create", async () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQSFjwHwADpAIQs3+0EAAAAABJRU5ErkJggg==", "base64");
+  const image = new File([png], "first.png", { type: "image/png" });
+  const invalid = new File(["not a PNG"], "invalid.png", { type: "image/png" });
+  let completeCreate;
+  let created = [];
+  globalThis.fixtureRequest = async (method) => {
+    if (method === "sessions.create") return new Promise((resolve) => { completeCreate = resolve; });
+    if (method === "sessions.list") return { sessions: created.map((key) => ({ key })) };
+    if (method === "chat.history") return { messages: [] };
+    return {};
+  };
+  state.start();
+  try {
+    state.editDraft("Before create");
+    const stalePick = state.captureComposerView();
+    let finishRead;
+    const slowImage = {
+      name: "slow.png",
+      type: "image/png",
+      size: png.length,
+      arrayBuffer: () => new Promise((resolve) => { finishRead = resolve; }),
+    };
+    const reading = state.readDraftImages([slowImage], stalePick);
+    let focused = 0;
+    const stale = state.newSession(() => focused++);
+    await state.openSession("B");
+    state.editDraft("B stays independent");
+    await state.openSession("");
+    finishRead(await image.arrayBuffer());
+    await reading;
+    created = ["stale"];
+    completeCreate({ key: "stale" });
+    await stale;
+    assert.equal(state.activeKey(), "");
+    assert.equal(focused, 0);
+    assert.equal(state.composerDraft().text, "Before create");
+    assert.deepEqual(state.composerDraft().images, []);
+    assert.equal(state.sessions()[0].key, "stale");
+    const first = state.newSession(() => focused++);
+    state.editDraft("Newer text while creating");
+    await state.readDraftImages([image, invalid], state.captureComposerView());
+    created.push("fresh");
+    completeCreate({ key: "fresh" });
+    await first;
+    assert.equal(state.activeKey(), "fresh");
+    assert.equal(focused, 1);
+    assert.equal(state.composerDraft().text, "Newer text while creating");
+    assert.deepEqual(state.composerDraft().images.map((entry) => entry.fileName), ["first.png"]);
+    assert.match(state.composerDraft().error, /valid PNG/);
+    await state.openSession("B");
+    assert.equal(state.composerDraft().text, "B stays independent");
+    assert.equal(state.composerDraft().error, "");
+    await state.openSession("fresh");
+    await state.deleteSession("fresh");
+    await state.openSession("fresh");
+    assert.deepEqual(state.composerDraft(), { text: "", images: [], error: "" });
+  } finally {
+    state.stop();
+  }
+});
+
 test("forgetting the gateway clears it and returns to setup", () => {
   globalThis.fixtureClearGateway = 0;
   state.start();

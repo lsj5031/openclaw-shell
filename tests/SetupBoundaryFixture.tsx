@@ -1,5 +1,5 @@
-import { Picker, Text, View, mount } from "nsh";
-import { activeKey, config, profile, setupOpen } from "../lib/state";
+import { Picker, Text, View, host, mount, signal } from "nsh";
+import { activeKey, config, openSession, openSetup, profile, retryProfile, setupOpen } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
 
@@ -40,6 +40,7 @@ let rejectPairing = () => {};
 Object.assign(globalThis, { WebSocket: FixtureSocket });
 
 let finishPick = () => {};
+host.on("finish-pick", () => finishPick());
 const pickImages = Picker.pickImages.bind(Picker);
 Picker.pickImages = async (options) => {
   const picked = await pickImages(options);
@@ -52,15 +53,25 @@ Picker.pickImages = async (options) => {
 profile.set(fixtureProfile);
 activeKey.set("first");
 config.update((current) => ({ ...current, allowPlaintext: ["stored.example.invalid"] }));
+const showWindow = signal(true);
+
+function toggleSetup() {
+  if (!setupOpen()) {
+    openSetup();
+  } else {
+    retryProfile();
+    void openSession("first");
+  }
+}
 
 mount(() => (
   <View style={{ flex: 1 }}>
     <View style={{ flexDirection: "row", gap: 12 }}>
-      <View role="button" onPress={() => setupOpen.set(!setupOpen())}><Text>Toggle setup</Text></View>
-      <View role="button" onPress={() => activeKey.set(activeKey() === "first" ? "second" : "first")}><Text>Switch chat</Text></View>
-      <View role="button" onPress={() => finishPick()}><Text>Finish pick</Text></View>
+      <View role="button" onPress={toggleSetup}><Text>Toggle setup</Text></View>
+      <View role="button" onPress={() => void openSession(activeKey() === "first" ? "second" : "first")}><Text>Switch chat</Text></View>
+      <View role="button" onPress={() => showWindow.update((shown) => !shown)}><Text>Toggle chat window</Text></View>
       <View role="button" onPress={() => rejectPairing()}><Text>Deny pairing</Text></View>
     </View>
-    <ChatWindow />
+    <If when={showWindow()}><ChatWindow /></If>
   </View>
 ));

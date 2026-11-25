@@ -80,6 +80,15 @@ export function decodeChatPng(content: string): Buffer | null {
     ? bytes : null;
 }
 
+export function validateChatImage({ fileName, mimeType, content }: ChatAttachment) {
+  if (mimeType !== "image/png" || !/^[^/\\\x00-\x1f]{1,240}\.png$/i.test(fileName)) {
+    throw Error("Choose a PNG image of up to 2 MiB.");
+  }
+  const bytes = decodeChatPng(content);
+  if (!bytes) throw Error("Choose a valid PNG image of up to 2 MiB and 4096 pixels per side.");
+  return { fileName, mimeType, content: bytes.toString("base64") };
+}
+
 export function prepareSend(
   capabilities: ChatCapabilities, sessionKey: string, idempotencyKey: string,
   text: string, images: readonly ChatAttachment[],
@@ -87,14 +96,7 @@ export function prepareSend(
   if (!capabilities.text) throw Error("This gateway is not qualified for sending chat.");
   if (images.length && !capabilities.images) throw Error("Image delivery is unavailable on this gateway. Remove the image to send text.");
   if (images.length > 4) throw Error("Attach up to four PNG images.");
-  const attachments = images.map(({ fileName, mimeType, content }) => {
-    if (mimeType !== "image/png" || !/^[^/\\\x00-\x1f]{1,240}\.png$/i.test(fileName)) {
-      throw Error("Choose a PNG image of up to 2 MiB.");
-    }
-    const bytes = decodeChatPng(content);
-    if (!bytes) throw Error("Choose a valid PNG image of up to 2 MiB and 4096 pixels per side.");
-    return Object.freeze({ type: "image" as const, fileName, mimeType, content: bytes.toString("base64") });
-  });
+  const attachments = images.map((image) => Object.freeze({ type: "image" as const, ...validateChatImage(image) }));
   const params = Object.freeze({
     sessionKey, idempotencyKey, message: text.trim(),
     ...(attachments.length ? { attachments: Object.freeze(attachments) } : {}),

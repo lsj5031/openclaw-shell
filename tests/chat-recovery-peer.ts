@@ -11,6 +11,8 @@ export function installRecoveryPeer(changed: () => void) {
   let admissions = 0;
   let terminal = "";
   let active = "";
+  let holdAck = false;
+  let pendingAck: (() => void) | undefined;
   let pendingStop: (() => void) | undefined;
   const activeRuns = new Set<string>();
   const sockets: ScriptedSocket[] = [];
@@ -67,7 +69,10 @@ export function installRecoveryPeer(changed: () => void) {
         });
       } else if (method === "chat.send") {
         sends.push(request);
-        if (sends.length === 1) {
+        if (holdAck) {
+          admissions++;
+          pendingAck = () => this.respond(id, { runId: params.idempotencyKey, status: "started" });
+        } else if (sends.length === 1) {
           if (JSON.stringify(params.attachments) !== JSON.stringify([image]) || params.message !== prompt) {
             throw Error("The first send did not contain the exact PNG wire fields and bytes");
           }
@@ -114,6 +119,11 @@ export function installRecoveryPeer(changed: () => void) {
 
   Object.assign(globalThis, { WebSocket: ScriptedSocket });
   return {
+    holdAcknowledgments: () => { holdAck = true; },
+    finishAcknowledgment: () => { pendingAck?.(); pendingAck = undefined; },
+    composerWire: () => sends.map(({ params }) => `${params.message}:${params.attachments?.[0]?.content === fixturePng ? "first" :
+      params.attachments?.[0]?.content === secondPng ? "replacement" : "other"}`).join(" | ") +
+      (sends.length === 2 && sends[0].params.idempotencyKey !== sends[1].params.idempotencyKey ? " · distinct keys" : ""),
     dropWithoutAdmission: () => { acceptFirst = false; },
     finishStop: () => { pendingStop?.(); pendingStop = undefined; },
     lateFrames: () => {

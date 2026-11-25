@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
+import { Buffer } from "buffer";
 import { fixtureProfile } from "./tests/fixture-profile";
+import { fixturePng } from "./tests/chat-recovery-peer";
 
 const address = "label:Gateway address";
 const token = "label:Gateway token";
@@ -13,6 +15,7 @@ const pairing = "Approve this device in the gateway, then it connects on its own
 function openFixture() {
   return open("./tests/SetupBoundaryFixture.tsx", {
     platform: "windows", width: 1040, height: 720, reducedMotion: true,
+    host: {},
     modules: { "openclaw-shell/native": {
       "Profile.previewGateway": JSON.stringify({ ...fixtureProfile, gatewayId: "candidate" }),
       "Profile.signShell": "fixture-signature",
@@ -20,6 +23,8 @@ function openFixture() {
       "Profile.readState": JSON.stringify({ nodeEnabled: false, allowPlaintext: [storedHost] }),
       "Profile.log": null,
       "Profile.releaseNodeLock": null,
+      "Profile.writeState": null,
+      "Profile.acquireNodeLock": false,
     } },
   });
 }
@@ -76,19 +81,35 @@ test("plaintext consent follows the hostname and an explicit off overrides store
   expect(app.shows("label:Allow unencrypted ws:// for 127.0.0.1")).toBe(false);
 });
 
-test("the composer drops completed and in-flight picks across setup and conversation changes", async () => {
+test("drafts survive chat changes and window remount while stale picks and Setup images are discarded", async () => {
   const app = await openFixture();
+  const editor = "label:Message OpenClaw";
   let filename = "ready.png";
-  app.onPick(() => [{ name: filename, type: "image/png", data: Uint8Array.of(1, 2, 3) }]);
+  app.onPick(() => [{ name: filename, type: "image/png", data: Uint8Array.from(Buffer.from(fixturePng, "base64")) }]);
+  await app.type(editor, "First draft");
   await app.press("label:Attach images");
   expect(app.texts()).toContain("ready.png");
   filename = "slow.png";
   await app.press("label:Attach images");
   await app.press("text:Switch chat");
-  await app.press("text:Switch chat");
-  await app.press("text:Finish pick");
+  expect(app.value(editor)).toBe("");
   expect(app.texts()).not.toContain("ready.png");
+  await app.type(editor, "Second draft");
+  filename = "second.png";
+  await app.press("label:Attach images");
+  await app.press("text:Switch chat");
+  await app.type(editor, "!");
+  await app.host.send("finish-pick");
+  await app.keyboard.press("backspace");
+  expect(app.value(editor)).toBe("First draft");
+  expect(app.texts()).toContain("ready.png");
+  expect(app.texts()).not.toContain("second.png");
   expect(app.texts()).not.toContain("slow.png");
+  await app.press("text:Toggle chat window");
+  expect(app.count(editor)).toBe(0);
+  await app.press("text:Toggle chat window");
+  expect(app.value(editor)).toBe("First draft");
+  expect(app.texts()).toContain("ready.png");
   filename = "fresh.png";
   await app.press("label:Attach images");
   expect(app.texts()).toContain("fresh.png");
@@ -96,7 +117,12 @@ test("the composer drops completed and in-flight picks across setup and conversa
   await app.press("label:Attach images");
   await app.press("text:Toggle setup");
   await app.press("text:Toggle setup");
-  await app.press("text:Finish pick");
+  await app.host.send("finish-pick");
+  expect(app.value(editor)).toBe("First draft");
+  expect(app.texts()).not.toContain("ready.png");
   expect(app.texts()).not.toContain("fresh.png");
   expect(app.texts()).not.toContain("slow.png");
+  await app.press("text:Switch chat");
+  expect(app.value(editor)).toBe("Second draft");
+  expect(app.texts()).not.toContain("second.png");
 });
