@@ -31,9 +31,29 @@ fn profile_root() -> Result<PathBuf, String> {
 }
 
 fn read_json(path: &Path) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("{}: {}", path.display(), e))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {}", path.display(), e))
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("profile file");
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound && name == "settings.json" {
+            "OpenClaw profile not found. Start the OpenClaw desktop app once, finish pairing, then reopen OpenClaw Shell."
+                .to_owned()
+        } else if error.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "OpenClaw profile is incomplete: {name} is missing. Start the OpenClaw desktop app once, finish pairing, then reopen OpenClaw Shell."
+            )
+        } else {
+            format!(
+                "Could not read the OpenClaw profile file {name}: {error}. Check %APPDATA%\\OpenClawTray, then reopen OpenClaw Shell."
+            )
+        }
+    })?;
+    serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "The OpenClaw profile file {name} is not valid JSON: {error}. Open the OpenClaw desktop app once so it rewrites the profile, then reopen OpenClaw Shell."
+        )
+    })
 }
 
 fn app_dir() -> PathBuf {
@@ -385,3 +405,18 @@ fn memory_info() -> Value {
 }
 
 static NODE_LOCK: StdMutex<Option<isize>> = StdMutex::new(None);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_profile_file_returns_guidance_without_a_raw_path() {
+        let root = std::env::temp_dir().join(format!("openclaw-profile-{}", std::process::id()));
+        let message = read_json(&root.join("settings.json")).unwrap_err();
+        assert!(message.contains("OpenClaw profile not found"));
+        assert!(!message.contains("settings.json"));
+        assert!(message.contains("Start the OpenClaw desktop app"));
+        assert!(!message.contains(&root.to_string_lossy().to_string()));
+    }
+}
