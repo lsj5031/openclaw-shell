@@ -3,3 +3,5 @@
 node_modules/
 skills-lock.json
 target/
+/hwnd.png
+/hwnd-live.png
