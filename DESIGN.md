@@ -298,12 +298,12 @@ gone.
 | Tier | Commands | Default | Notes |
 | --- | --- | --- | --- |
 | A | `device.info`, `device.status`, `system.notify` | on | No user data touched; notify uses NSH notifications |
-| B | `system.which`, `system.run.prepare`, `system.run` | off | Direct host execution, per-command allowlist, explicit toggle, 30 s timeout, output cap. **No sandbox.** The UI says so. |
+| B | `system.which`, `system.run.prepare`, `system.run` | opt-in | Direct host execution with a saved allowlist or explicit unrestricted access, 30 s timeout, output cap. **No sandbox.** |
 | C | screen, camera, canvas, stt, tts, location, browser proxy, ollama | absent | Out of scope; not advertised at all |
 
 Tier B is the honest equivalent of the old app's `Sandbox = Open` path minus
-MXC. If the gateway requires containment, this app is the wrong tool and should
-say so in the toggle's description rather than pretend.
+MXC. The Settings switch enables unrestricted remote commands. Turning it off
+restores any saved allowlist or removes the three execution commands.
 
 ## 9. Performance budget
 
@@ -366,7 +366,7 @@ Roughly **9–13 working days** for 0–4.
 | shadcn-nsh component churn | Low | Files are vendored and owned; pinned registry |
 | Host grant makes the zip gateway-specific | Medium | `configure.ts` at build; documented; Phase 5 escape hatch |
 | Unverified cross-boundary event API in mixed apps | Low | Avoided: WS stays in TSX |
-| Tier B exec is unsandboxed | High | Off by default, explicit copy, allowlist, output caps |
+| Tier B exec is unsandboxed | High | Unrestricted access requires an explicit switch. The UI names the risk. Execution has output and time caps. |
 
 ## 12. Open questions
 

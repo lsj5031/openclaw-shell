@@ -1,112 +1,222 @@
 # OpenClaw Shell
 
-A portable Windows client for a remote OpenClaw gateway: a native chat window
-(no WebView) plus a node connection, in one folder — no installer, no setup
-wizard, no WebView2.
+<img src="assets/icon.png" alt="The OpenClaw claw on Space Dark" width="72" align="right">
 
-Read `DESIGN.md` for the architecture and `JOURNAL.md` for what was verified
-against a live gateway, including the bugs found on the way.
+A portable Windows client for a remote [OpenClaw](https://github.com/openclaw/openclaw)
+gateway. One window, one tray icon, one folder: native chat UI, no WebView2, no
+installer, no setup wizard, no gateway install.
 
-## Run (development)
+The UI is TSX rendered by NSH (Direct2D/DirectWrite on Windows). A Rust module
+beside it handles the device identity, Ed25519 signing, portable state, and
+optional remote command execution for the gateway. It reads the existing OpenClaw desktop profile
+in place and joins the gateway as both an operator (chat) and a node.
+
+The mark is the bounded real oval of the elliptic curve `y² = x(x−1)(x−2)`,
+rebuilt from a 21-term Fourier series and cut into a lobster claw. Claw Red on
+Space Dark is OpenClaw's identity; the same geometry is the header and tray
+panel mark, the notification-area icon (`assets/claw.svg`), and the app icon
+(`assets/icon.png`).
+
+Replies are rendered by NSH's native `TextView`: headings, emphasis, lists,
+tables, links, and fenced code all arrive as real text. Historical attachments,
+`MEDIA:` lines, and file paths reported by tools appear as file cards. Opening
+a gateway-hosted PDF downloads it to `state/artifacts/` and opens it in your
+Windows PDF reader. Inline PDFs use the same reader. The card shows the saved
+path if Windows cannot open it.
+Tool-only turns stay out of the transcript. Session rows come from the gateway's official
+`sessions.list` shape (pinned, unread, active run, archived); previews for the
+visible attention/recent rows come from one bounded `sessions.preview` batch,
+while a Recent row's first message is read from the transcript head with `chat.history`,
+and opening a session acknowledges its read state with `sessions.patch`.
+
+## Requirements
+
+- Windows 10/11
+- NSH **0.6.1+** (`nsh update`)
+- Node 24 (for `tools/configure.ts` and the tests)
+- Rust stable with edition 2024 support (Cargo builds the native module)
+- An existing paired profile at `%APPDATA%\OpenClawTray` — the shell reuses that
+  device identity; it never generates a new key
+
+## Run from source
 
 ```sh
-nsh update                 # 0.6.1 or newer
-node tools/configure.ts    # grants the profile's gateway host in nsh.json
+nsh update                 # once
+node tools/configure.ts    # grants the active gateway host in nsh.json
 nsh run
 ```
 
-State and logs live beside the development host:
-`target/debug/state/config.json`, `target/debug/state/shell.log`.
+`tools/configure.ts` matters because the gateway host is a **build-time**
+network capability in `nsh.json`. Re-run it whenever the active gateway changes.
 
-## Package (portable)
+Development state and logs:
+
+```text
+target/debug/state/config.json   UI preferences, saved tokens, allowlist
+target/debug/state/shell.log     rotating, redacted connection log
+```
+
+## Package
 
 ```sh
 node tools/configure.ts
 nsh package --target windows
 ```
 
-Ship the produced directory as a zip. `OpenClaw Shell.exe` sits beside `nsh\`,
-`capabilities.json` and the app's resources. Unzip anywhere and run the exe;
-`state\` is created next to it.
+Output:
 
-### First run
+```text
+.nsh\out\OpenClaw Shell\        portable app folder
+.nsh\out\OpenClaw Shell.zip     same folder, zipped
+```
 
-Windows Firewall asks once whether to let the exe through. **Allow it**, then
-keep the folder path stable: the rule matches that path, so moving the
-unzipped folder makes Windows ask again. The app only makes outbound
-connections to the gateway.
+`OpenClaw Shell.exe` sits beside `nsh\`, `capabilities.json`, and resources.
+Unzip anywhere and run the exe; `state\` is created next to it.
 
-Packaging rebuilds the output directory and removes `state\`; copy the folder
-somewhere permanent before storing tokens or changing settings.
+Notes:
+
+- Windows Firewall asks once. **Allow it**, and keep the folder path stable —
+  the rule matches that path, so moving the folder prompts again. The app only
+  makes outbound connections to the gateway.
+- Packaging rebuilds the output folder and removes `state\`. Move the folder
+  somewhere permanent before storing tokens or changing settings.
+- `nsh` also writes `OpenClaw Shell.iss`; the installer target needs Inno Setup
+  6 separately. The portable folder and zip are complete without it.
+
+## Tests
+
+```sh
+npm test                        # Node: protocol, state, and logo geometry
+cargo test                      # native action and profile tests
+nsh test sidebar-ui.test.tsx    # headless window: grouped sessions and search
+nsh test timeline-ui.test.tsx   # headless window: Markdown and artifacts
+node tools/tier-b-check.mjs     # live Tier B round-trip (approved exe, shell running)
+node tools/tier-b-check.mjs --hostname  # prepare and run hostname with unrestricted access enabled
+```
+
+The Node tests cover the handshake and reconnect state machine, token rotation,
+timeline reduction, Tier B policy, session orchestration and guarded read
+acknowledgements, and the Fourier mark.
+`cargo test` exercises the native action and profile code.
+The window tests open `tests/SidebarFixture.tsx` and `tests/TimelineFixture.tsx`
+with the native module attached.
 
 ## Verify the window chrome
+
+Content screenshots do not prove the system caption is gone, so the repository
+ships a hidden-HWND check:
 
 ```sh
 nsh package --target windows
 cargo run --manifest-path tools/hwnd-check/Cargo.toml -- ".nsh/out/OpenClaw Shell"
 ```
 
-The check starts a temporary copy of the packaged exe with an empty profile,
-inspects the real HWND (client vs
-non-client geometry, `WS_CAPTION`, hit tests), captures `hwnd.png`, and drives
-maximize and close with window messages. It never moves the mouse. Add
-`capture` as a second argument to screenshot a live gateway using the paired
-profile and a temporary copy of the package settings. Both modes leave the
-supplied package directory intact.
+The check starts an isolated copy of the packaged exe with an empty profile and
+inspects the real window without moving the pointer:
 
-## What it does
+- `WS_CAPTION` is clear and non-client height is borders only
+- corners hit-test as resize edges; the header is `HTCAPTION`
+- the trailing cells are the OS's own min/max/close buttons
+- Settings still hit-tests as client area
+- caption double-click maximizes; `WM_CLOSE` hides to the tray
+
+It captures `hwnd.png` in the current directory and leaves the supplied package
+untouched. Add `capture` as a second argument to screenshot a live gateway with
+the paired profile instead of an empty one.
+
+Latest run against the packaged build (2026-11-25, 200% DPI): **PASS** —
+`WS_CAPTION false`, frame height 0, `HTTOPLEFT` corner, `HTMINBUTTON` /
+`HTMAXBUTTON` / `HTCLOSE` cells, maximize toggled, close hid the window.
+
+## How it works
 
 - **Operator socket** — `gateway-client` / mode `ui`, scopes
-  `operator.admin`, `operator.pairing`. Chat history, send, abort, sessions.
-- **Node socket** — `node-host` / mode `node`, scopes `[]`. Advertises
-  `device.info`, `device.status`, `system.notify` (tier A); optionally
-  `system.which`, `system.run.prepare`, `system.run` (tier B, off by default,
-  unsandboxed).
-- **Tray** — connection state in the tooltip, a popover, retry/turn-off, quit.
-- **Window chrome** — one integrated header with branding and native
-  minimize/maximize/close; no system caption (`titleBar: { style: "hidden" }`).
-  The empty header is a native caption (drag, double-click maximize, snap);
-  close hides the window into the tray, and Quit is in the tray menu.
+  `operator.admin`, `operator.pairing`. Chat history, send, abort, sessions,
+  read acknowledgements (`sessions.patch`), and execution approvals. Session
+  state follows the gateway's `sessions.changed`, `session.message`, and `chat`
+  events rather than a private model.
+- **Node socket** — `node-host` / mode `node`, scopes `[]`. Advertises six
+  commands: `device.info`, `device.status`, `system.notify`, plus
+  `system.which`, `system.run.prepare`, `system.run`. Remote commands are on by
+  default and can be switched off in Settings, which drops the last three.
+- **Tray** — connection state in the tooltip, a popover, retry / turn node off,
+  open chat, quit. Closing the window hides it to the tray; Quit is in the tray
+  menu.
+- **Window chrome** — an integrated header with branding, status, Settings, and
+  native minimize/maximize/close; no system caption
+  (`window.titleBar.style: "hidden"`). The header stays a real Win32 caption for
+  drag, double-click maximize, and snap layouts.
+
+```
+App.tsx                     tray + window routing
+windows/                    ChatWindow, NodeSettings, TrayPanel
+lib/state.ts                signals, sockets, sessions, config
+lib/gateway/                transport, handshake, operator/node dispatch
+lib/model/                  timeline reducer
+lib/ui/, components/ui/     theme, motion, vendored shadcn-nsh components
+src/                        Rust profile, signing, state, Tier B actions
+tools/                      configure, probe, node check, hwnd-check
+tests/                      reducer and state tests
+```
 
 ## Profile compatibility
 
-The shell **reads** `%APPDATA%\OpenClawTray` in place and **only writes** its own
-`state\config.json`:
+The shell **reads** `%APPDATA%\OpenClawTray` in place and **only writes** its
+own `state\config.json`:
 
-- `settings.json` — gateway URL, node flags, theme/show preferences.
-- `gateways.json` — active id, URL, shared gateway token, v2 hint, identity dir.
-- `gateways\<id>\device-key-ed25519.json` — the Ed25519 seed and both device
-  tokens. The seed never leaves the Rust module; TSX only receives signatures.
+- `settings.json` — gateway URL, node flags, theme/show preferences
+- `gateways.json` — active id, URL, shared gateway token, v2 hint, identity dir
+- `gateways\<id>\device-key-ed25519.json` — Ed25519 seed and both device tokens
 
-`settings.json` is never rewritten. Tokens issued by `hello-ok.auth.deviceToken`
-are stored in `state\config.json` (per gateway and role), so a rotation does not
-force a re-pair and does not touch the old app's files.
+The seed never leaves the Rust module; TSX only receives signatures.
+`settings.json` is never rewritten. Tokens issued by
+`hello-ok.auth.deviceToken` are saved in `state\config.json` per gateway and
+role, so a rotation does not force a re-pair and does not touch the old app's
+files.
 
-If the installed tray app is running — `OpenClaw.Tray.WinUI.exe` (or an older
-`OpenClawTray.exe`) — the node socket yields to it (a named mutex keyed by
-gateway and device id keeps one owner) while chat stays connected. The header
-shows `node idle` and the tray panel says why.
+If the installed tray app is running (`OpenClaw.Tray.WinUI.exe` or an older
+`OpenClawTray.exe`), the node socket yields to it via a named mutex keyed by
+gateway and device id, while chat stays connected. The header shows `node idle`
+and the tray panel says why.
+
+## Remote commands
+
+Enable **Remote commands** in Settings to let the gateway run a program on
+this PC as the signed-in Windows user. The choice persists across launches.
+Older installations keep their existing executable allowlist when unrestricted
+commands are off. Fresh installations advertise device info, status, and notifications.
+
+`state\config.json` records the choice as `allowAllCommands`. A command arrives
+as a program plus an argument array; a bare program name is resolved on `PATH`.
+Execution is unsandboxed, runs with the desktop user's permissions, and is capped
+at 30 seconds and 256 KB of output. Keep it on only for a gateway you trust.
+
+On 2026-11-25 the node registered six commands with gateway `2026.10.8`.
+The live `--hostname` check prepared the command, ran the returned plan, and
+received the Windows hostname with exit code 0.
 
 ## Security
 
-- `wss://` is accepted; `ws://` only for loopback or after an explicit,
-  per-host consent stored in `state\config.json`. A TLS failure stops the
-  connection rather than falling back.
-- The device signature is `Ed25519(v3|device|client|mode|role|scopes|signedAt|token|nonce|platform|family)`,
+- `wss://` is accepted; `ws://` only for loopback or after explicit, per-host
+  consent stored in `state\config.json`. A TLS failure stops the connection
+  rather than falling back.
+- Device signature:
+  `Ed25519(v3|device|client|mode|role|scopes|signedAt|token|nonce|platform|family)`,
   base64url, signed in Rust.
-- Tier B is off by default. Each local approval identifies a Windows `.exe`
-  and its complete argument list. An empty list authorizes zero executions.
-  Existing executable-name-only approvals must be entered again in Settings.
-  Approved programs run with the desktop user's permissions.
-  Use `system.run` with a direct executable and argument array. OpenClaw
-  `v2026.11.8` wraps its stock Windows agent `exec` requests in a shell, so
-  those requests fall outside a direct executable approval.
+- With **Remote commands** enabled, a gateway paired with this device can
+  execute a program on this PC as the signed-in Windows user.
+- `system.run` takes a program and an argument array. Execution is unsandboxed
+  and capped at 30 seconds and 256 KB of output. The native module also enforces
+  the exact executable and argument list in allowlist mode.
 
 ## Known limits
 
-- No camera, screen, canvas, STT/TTS, location, browser proxy, Ollama, MCP or
+- No camera, screen, canvas, STT/TTS, location, browser proxy, Ollama, MCP, or
   file worker; those are not advertised.
-- `device.status` reports OS, CPU, memory, uptime and a nominal thermal state;
+- `device.status` reports OS, CPU, memory, uptime, and a nominal thermal state;
   disk is reported as not collected.
-- Dev builds put state under `target/debug/state`; packaged builds put it next
-  to the exe.
+- The gateway host is baked into each build. A different gateway needs
+  `node tools/configure.ts` and a rebuild.
+
+`DESIGN.md` has the protocol and architecture rationale; `JOURNAL.md` records
+what was verified against a live gateway, including the bugs found on the way.
