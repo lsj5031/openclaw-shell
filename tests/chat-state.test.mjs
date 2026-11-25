@@ -16,9 +16,23 @@ registerHooks({
   },
 });
 const state = await import("../lib/state.ts");
-const { historyMessages, textOf } = await import("../lib/model/timeline.ts");
+const { commitMessage, historyMessages, textOf } = await import("../lib/model/timeline.ts");
 const turns = () => state.timeline().map(textOf);
 const page = (text, rest = {}) => ({ messages: [{ id: text, role: "assistant", content: text }], ...rest });
+
+test("a tool result replaces only its matching rows and a replay preserves the timeline", () => {
+  const timeline = Array.from({ length: 2000 }, (_, index) => ({
+    id: `row-${index}`, role: "assistant", ts: index,
+    blocks: [{ kind: "tool", id: `tool-${index}`, name: "status", args: "{}", status: "running" }],
+  }));
+  const event = { message: { role: "toolResult", toolCallId: "tool-1200", content: "complete" } };
+  const opts = { showThinking: false };
+  const next = commitMessage(timeline, event, opts);
+  assert.equal(next.filter((row, index) => row !== timeline[index]).length, 1);
+  assert.equal(next[1200].blocks[0].status, "ok");
+  assert.equal(timeline[1200].blocks[0].status, "running");
+  assert.equal(commitMessage(next, event, opts), next);
+});
 
 test("session routing, reconnect, paging, creation, deletion and retry", async () => {
   let keys = ["A", "B"];

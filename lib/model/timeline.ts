@@ -409,10 +409,23 @@ export function commitMessage(list: Message[], payload: any, opts: ReduceOptions
   if (!raw) return list;
   if (raw.role === "toolResult") {
     const results = toolResults([raw]);
-    return list.map((message) => ({ ...message, blocks: message.blocks.map((block) => {
-      const result = block.kind === "tool" ? results.get(block.id) : undefined;
-      return block.kind === "tool" && result ? { ...block, result: result.text, status: result.isError ? "error" : "ok" } : block;
-    }) }));
+    let next = list;
+    for (const [position, message] of list.entries()) {
+      let blocks = message.blocks;
+      for (const [index, block] of message.blocks.entries()) {
+        if (block.kind !== "tool") continue;
+        const result = results.get(block.id);
+        if (!result) continue;
+        const status = result.isError ? "error" : "ok";
+        if (block.status === status && block.result === result.text) continue;
+        if (blocks === message.blocks) blocks = blocks.slice();
+        blocks[index] = { ...block, result: result.text, status };
+      }
+      if (blocks === message.blocks) continue;
+      if (next === list) next = list.slice();
+      next[position] = { ...message, blocks };
+    }
+    return next;
   }
   const message = historyMessages({ messages: [{ ...raw, id: payload.messageId ?? raw.id, runId: raw.runId ?? payload.runId }] }, opts)[0];
   return message ? upsert(list, message) : list;
