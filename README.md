@@ -8,8 +8,10 @@ installer, no setup wizard, no gateway install.
 
 The UI is TSX rendered by NSH (Direct2D/DirectWrite on Windows). A Rust module
 beside it handles the device identity, Ed25519 signing, portable state, and
-optional remote command execution for the gateway. It reads the existing OpenClaw desktop profile
-in place and joins the gateway as both an operator (chat) and a node.
+optional remote command execution for the gateway. On first run it connects to
+the gateway you enter and creates this shell's own device key; an existing
+OpenClaw desktop profile is still read in place when present. It joins the
+gateway as both an operator (chat) and a node.
 
 The mark is the bounded real oval of the elliptic curve `y² = x(x−1)(x−2)`,
 rebuilt from a 21-term Fourier series and cut into a lobster claw. Claw Red on
@@ -35,19 +37,24 @@ and opening a session acknowledges its read state with `sessions.patch`.
 - NSH **0.6.1+** (`nsh update`)
 - Node 24 (for `tools/configure.ts` and the tests)
 - Rust stable with edition 2024 support (Cargo builds the native module)
-- An existing paired profile at `%APPDATA%\OpenClawTray` — the shell reuses that
-  device identity; it never generates a new key
+- A remote OpenClaw gateway URL and its token. Setup creates this shell's own
+  Ed25519 device key in `state\identity.json`. If `%APPDATA%\OpenClawTray`
+  exists, the shell reuses that profile instead and never rewrites it
 
 ## Run from source
 
 ```sh
 nsh update                 # once
-node tools/configure.ts    # grants the active gateway host in nsh.json
 nsh run
 ```
 
-`tools/configure.ts` matters because the gateway host is a **build-time**
-network capability in `nsh.json`. Re-run it whenever the active gateway changes.
+When no OpenClaw profile exists, first launch opens **Connect to your gateway**:
+enter the gateway address (`wss://…`, or `ws://…` on a trusted LAN) and its token. `nsh.json` grants any
+host, so a packaged build can reach the gateway you choose at runtime; `ws://`
+off loopback still asks for explicit consent.
+
+To restrict a build to the active companion gateway, run `node tools/configure.ts`
+before building. It replaces the entire host list in `nsh.json` with that hostname.
 
 Development state and logs:
 
@@ -59,7 +66,6 @@ target/debug/state/shell.log     rotating, redacted connection log
 ## Package
 
 ```sh
-node tools/configure.ts
 nsh package --target windows
 ```
 
@@ -149,8 +155,9 @@ Latest run against the packaged build (2026-11-25, 200% DPI): **PASS** —
 
 ```
 App.tsx                     tray + window routing
-windows/                    ChatWindow, NodeSettings, TrayPanel
+windows/                    ChatWindow, Setup, NodeSettings, TrayPanel
 lib/state.ts                signals, sockets, sessions, config
+lib/gateway/setup.ts        gateway URL rules for first-run setup
 lib/gateway/                transport, handshake, operator/node dispatch
 lib/model/                  timeline reducer
 lib/ui/, components/ui/     theme, motion, vendored shadcn-nsh components
@@ -161,23 +168,33 @@ tests/                      reducer and state tests
 
 ## Profile compatibility
 
-The shell **reads** `%APPDATA%\OpenClawTray` in place and **only writes** its
-own `state\config.json`:
+The shell stores the gateway you enter in `state\gateway.json` and its own
+Ed25519 key in `state\identity.json`; both stay beside the executable. The
+private seed never leaves the Rust module; TSX only receives signatures. Tokens
+issued by `hello-ok.auth.deviceToken` are saved in `state\config.json` per
+gateway and role, so a rotation does not force a re-pair.
+
+When `%APPDATA%\OpenClawTray` exists, the shell **reads** it in place and
+**never writes** it:
 
 - `settings.json` — gateway URL, node flags, theme/show preferences
 - `gateways.json` — active id, URL, shared gateway token, v2 hint, identity dir
 - `gateways\<id>\device-key-ed25519.json` — Ed25519 seed and both device tokens
 
-The seed never leaves the Rust module; TSX only receives signatures.
-`settings.json` is never rewritten. Tokens issued by
-`hello-ok.auth.deviceToken` are saved in `state\config.json` per gateway and
-role, so a rotation does not force a re-pair and does not touch the old app's
-files.
+A saved `state\gateway.json` takes precedence, so **Change gateway** in Settings
+can move this shell to another gateway without touching the companion profile.
+Setup waits for the new gateway to authenticate before replacing the saved
+connection. During pairing, **Cancel and retry existing profile** returns to the saved
+connection.
+**Forget gateway** removes that saved file and returns to setup; the device key
+and any companion profile stay on disk. `settings.json` and the companion's
+identity are never rewritten.
 
 If the installed tray app is running (`OpenClaw.Tray.WinUI.exe` or an older
 `OpenClawTray.exe`), the node socket yields to it via a named mutex keyed by
 gateway and device id, while chat stays connected. The header shows `node idle`
-and the tray panel says why.
+and the tray panel says why. The companion is not required: once it is removed,
+this shell keeps the node.
 
 ## Remote commands
 
@@ -200,6 +217,8 @@ received the Windows hostname with exit code 0.
 - `wss://` is accepted; `ws://` only for loopback or after explicit, per-host
   consent stored in `state\config.json`. A TLS failure stops the connection
   rather than falling back.
+- The gateway token is stored in `state\gateway.json`; the Ed25519 seed in
+  `state\identity.json`. Keep `state\` with the app when moving the folder.
 - Device signature:
   `Ed25519(v3|device|client|mode|role|scopes|signedAt|token|nonce|platform|family)`,
   base64url, signed in Rust.
@@ -215,8 +234,8 @@ received the Windows hostname with exit code 0.
   file worker; those are not advertised.
 - `device.status` reports OS, CPU, memory, uptime, and a nominal thermal state;
   disk is reported as not collected.
-- The gateway host is baked into each build. A different gateway needs
-  `node tools/configure.ts` and a rebuild.
+- `nsh.json` grants all hosts so setup can connect to any gateway. Pin a host
+  with `tools/configure.ts` if you prefer a narrower build.
 
 `DESIGN.md` has the protocol and architecture rationale; `JOURNAL.md` records
 what was verified against a live gateway, including the bugs found on the way.

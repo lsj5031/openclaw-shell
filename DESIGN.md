@@ -211,7 +211,23 @@ in the window.
 
 ## 6. Profile and portability
 
-### 6.1 Read (never write) — `%APPDATA%\OpenClawTray`
+### 6.1 Shell-owned setup — `state\gateway.json` + `state\identity.json`
+
+First run without a companion profile (or **Change gateway** in Settings) uses
+the shell key in `state\identity.json`, creating a 32-byte Ed25519 seed on first
+use. The setup form stays open through pairing. An authenticated operator
+`hello-ok` commits the chosen gateway to `state\gateway.json`.
+A saved shell gateway takes precedence over the companion profile below. The
+token is used as `auth.token`; `hello-ok.auth.deviceToken` rotations are still
+saved in `state\config.json`. `Profile.saveGateway` validates `ws`/`wss`, refuses
+embedded credentials, and never writes `%APPDATA%\OpenClawTray`. **Forget
+gateway** calls `Profile.clearGateway`, drops the saved per-role tokens for that
+shell gateway, and returns to setup; `state\identity.json` and any companion
+profile remain.
+
+When no shell gateway is saved, the existing profile is read in place.
+
+### 6.2 Read (never write) — `%APPDATA%\OpenClawTray`
 
 | File | Fields used |
 | --- | --- |
@@ -226,10 +242,12 @@ Identity invariants:
 - Reuse as-is. **Never** generate a new key, **never** overwrite the token
   fields. A regenerated identity forces a fresh pairing approval on the gateway.
 
-### 6.2 Write — beside the executable
+### 6.3 Write — beside the executable
 
 ```
-.\state\config.json      chosen gateway id, UI prefs, capability toggles
+.\state\gateway.json     gateway URL, token, friendly name (shell-owned setup)
+.\state\identity.json    Ed25519 seed and public key for that gateway
+.\state\config.json      chosen gateway id, UI prefs, capability toggles, tokens
 .\state\shell.log        rotating, redacted
 ```
 
@@ -238,7 +256,7 @@ two writers would silently clobber each other. If the user later wants this app
 to own the profile, that is an explicit, separate "take over" action that
 copies a backup first — not part of v1.
 
-### 6.3 Coexistence
+### 6.4 Coexistence
 
 Before opening or reopening the node socket, acquire a Windows named mutex
 keyed by user, gateway and device ID so portable copies share ownership across
@@ -248,14 +266,13 @@ While the old app runs, suspend node reconnect and close any existing node
 socket. On exit, reevaluate the node toggle and acquire ownership before
 reconnecting. Keep operator chat available and show the reason in the tray.
 
-### 6.4 Network grants
+### 6.5 Network grants
 
-The WS lives in TSX, so the gateway host must be in `nsh.json`:
-`capabilities.network.hosts: ["192.0.2.10"]`. Because that is a build-time
-constant, `tools/configure.ts` reads the profile and regenerates `nsh.json`
-before `nsh build`/`nsh package`. Changing gateway later means re-running it.
-Escape hatch for arbitrary gateways: move the socket into the Rust module (no
-capability check applies to the app's own native code) — deferred, see §11.
+The WS lives in TSX, so the gateway host must be granted in `nsh.json`.
+`capabilities.network.hosts: ["*"]` lets setup reach the gateway the user
+enters at runtime; pinning one host with `tools/configure.ts` remains possible
+for a narrower build. A WebSocket GET is checked against that grant, and
+plaintext `ws://` still needs per-host consent outside loopback.
 
 Validate transport before either socket sends credentials. Default to
 certificate-validated `wss://` or a loopback `ws://` endpoint forwarded through
@@ -361,7 +378,7 @@ Roughly **9–13 working days** for 0–4.
 | --- | --- | --- |
 | `chat.*` payload shapes differ from the C# assumptions | High | Phase 0 records real frames; reducer tests use them |
 | Signature rejected | Medium | Use the existing gateway version hint, retry expiry with a fresh challenge, surface persistent failures |
-| Duplicate node registration | High | §6.3 shared identity mutex and old-app lifecycle detection |
+| Duplicate node registration | High | §6.4 shared identity mutex and old-app lifecycle detection |
 | Profile format changes upstream | Medium | Read defensively; missing fields → clear error, never write |
 | shadcn-nsh component churn | Low | Files are vendored and owned; pinned registry |
 | Host grant makes the zip gateway-specific | Medium | `configure.ts` at build; documented; Phase 5 escape hatch |
