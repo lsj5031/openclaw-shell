@@ -848,17 +848,12 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
           responding: phase === "delta" && (!!payload.text || !!payload.deltaText || !!payload.message?.content?.length) });
       }
     }
-    const needsCanonicalRead = event === "chat" && !!context && key === activeKey() &&
-      payload.state === "final" && typeof payload.runId === "string" && !chatMessageId(payload.message);
-    if (needsCanonicalRead) {
-      updateConversation(key, (list) => list.some((message) => message.transient && message.runId === payload.runId)
-        ? list.filter((message) => !message.transient || message.runId !== payload.runId)
-        : list);
+    updateConversation(key, (list) => event === "chat"
+      ? applyChatEvent(list, payload, transcriptOptions)
+      : commitMessage(list, payload, transcriptOptions));
+    if (event === "chat" && context && key === activeKey() &&
+      payload.state === "final" && typeof payload.runId === "string" && !chatMessageId(payload.message)) {
       requestChatRefresh(sessionChat(key), key);
-    } else {
-      updateConversation(key, (list) => event === "chat"
-        ? applyChatEvent(list, payload, transcriptOptions)
-        : commitMessage(list, payload, transcriptOptions));
     }
     return;
   }

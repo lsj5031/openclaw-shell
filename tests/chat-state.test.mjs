@@ -393,7 +393,8 @@ test("basic re-entry keeps fresh run evidence and reloads canonical replies afte
   setupFixture(context);
   const scope = { sessionKey: "A", sessionId: "A-instance" };
   const canonical = ["answer", "peer"].map((id) => ({
-    __openclaw: { id }, role: "assistant", content: "Same answer", timestamp: 100,
+    __openclaw: { id, ...(id === "answer" ? { runId: "fresh" } : {}) },
+    role: "assistant", content: "Same answer", timestamp: 100,
   }));
   let held;
   let finished = false;
@@ -423,8 +424,46 @@ test("basic re-entry keeps fresh run evidence and reloads canonical replies afte
   finished = true;
   emit("fresh", "final", "Same answer");
   await new Promise(setImmediate);
-  assert.deepEqual(state.timeline().map(({ canonicalId }) => canonicalId), ["answer", "peer"]);
+  assert.deepEqual(state.timeline().map(({ canonicalId }) => canonicalId).sort(), ["answer", "peer"]);
+  assert.ok(state.timeline().every(({ streaming, transient }) => !streaming && !transient));
   assert.equal(state.canSubmitChat("Follow up", 0), true);
+});
+
+test("an unlinked live final survives history without its reply and reconciles on a later run-linked commit", async (context) => {
+  setupFixture(context);
+  const scope = { sessionKey: "A", sessionId: "A-instance" };
+  const reply = { role: "assistant", content: "Completed answer", timestamp: 100 };
+  const refresh = Promise.withResolvers();
+  let historyReads = 0;
+  globalThis.fixtureRequest = async (method) => {
+    if (method === "sessions.list") return { sessions: [{ key: "A" }] };
+    if (method === "chat.history") return ++historyReads === 1 ? { ...scope, messages: [] } : refresh.promise;
+    return {};
+  };
+  const socket = globalThis.fixtureSocket;
+  const emit = (event, payload) => socket.hooks.onEvent(event, { ...scope, ...payload }, socket, { epoch: socket.epoch });
+  socket.hooks.onHello(basicHello);
+  await new Promise(setImmediate);
+
+  emit("chat", { runId: "reply-run", state: "delta", text: "Partial" });
+  const rowId = state.timeline()[0].id;
+  emit("chat", { runId: "reply-run", state: "final", message: reply });
+  assert.equal(historyReads, 2);
+  assert.deepEqual(turns(), ["Completed answer"]);
+  assert.equal(state.timeline()[0].streaming, false);
+
+  refresh.resolve({ ...scope, messages: [] });
+  await new Promise(setImmediate);
+  assert.deepEqual(turns(), ["Completed answer"]);
+  assert.equal(state.timeline()[0].id, rowId);
+
+  emit("session.message", { messageId: "peer", message: reply });
+  assert.deepEqual(turns(), ["Completed answer", "Completed answer"]);
+  emit("session.message", { messageId: "answer", runId: "reply-run", message: reply });
+  assert.deepEqual(state.timeline().map(({ canonicalId }) => canonicalId).sort(), ["answer", "peer"]);
+  const linked = state.timeline().find(({ canonicalId }) => canonicalId === "answer");
+  assert.equal(linked.id, rowId);
+  assert.ok(!linked.streaming && !linked.transient);
 });
 
 test("first-chat creation migrates the current empty-view draft and fences a stale create", async () => {

@@ -366,6 +366,11 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
   return recovered;
 }
 
+function sameAssistantRun(message: Message, runId: string, canonicalId?: string): boolean {
+  return message.role === "assistant" && message.runId === runId &&
+    (!canonicalId || !message.canonicalId || message.canonicalId === canonicalId);
+}
+
 /** A live `chat` delta or final, with the shapes the gateway has used. */
 export function applyChatEvent(list: Message[], payload: any, opts: ReduceOptions): Message[] {
   if (!payload || typeof payload !== "object") return list;
@@ -373,9 +378,10 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const runId = payload.runId ?? payload.run_id ?? full?.runId ?? undefined;
   const canonicalId = chatMessageId(full);
 
-  const previous = list.find((message) => message.role === "assistant" && (runId
-    ? message.runId === runId && (!canonicalId || !message.canonicalId || message.canonicalId === canonicalId)
-    : !message.runId && message.streaming));
+  const runRows = runId ? list.filter((message) => sameAssistantRun(message, runId, canonicalId)) : [];
+  const previous = runId
+    ? runRows.find((message) => message.transient) ?? (runRows.length === 1 ? runRows[0] : undefined)
+    : list.find((message) => message.role === "assistant" && !message.runId && message.streaming);
   const seq = typeof payload.seq === "number" ? payload.seq : undefined;
   if (seq !== undefined && previous?.seq !== undefined && seq <= previous.seq) return list;
   const snapshot = historyMessages({ messages: [full] }, opts)[0];
@@ -399,30 +405,33 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
       else blocks.push({ kind: "text", text });
     }
   }
+  const settledId = snapshot?.canonicalId ?? previous?.canonicalId;
+  const liveId = runId ? `live-${runId}` : snapshot?.id;
+  const id = committed?.id ?? previous?.id ?? settledId ??
+    (runId && list.some((message) => message.id === liveId) ? undefined : liveId) ?? `live-${crypto.randomUUID()}`;
   return upsert(committed ? list.filter((message) => message !== previous) : list, {
-    id: committed?.id ?? previous?.id ?? snapshot?.canonicalId ??
-      (runId ? `live-${runId}` : snapshot?.id ?? `live-${crypto.randomUUID()}`),
-    canonicalId: snapshot?.canonicalId ?? previous?.canonicalId,
+    id, canonicalId: settledId,
     role: snapshot?.role ?? "assistant", blocks, ts: previous?.ts ?? snapshot?.ts ?? Date.now(),
-    runId, seq: seq ?? previous?.seq, streaming, transient: !!runId && !snapshot?.canonicalId, notice,
+    runId, seq: seq ?? previous?.seq, streaming, transient: !!runId && !settledId, notice,
   });
 }
 
 export function upsert(list: Message[], message: Message): Message[] {
   let index = list.findIndex((existing) => existing.role === message.role && (
-    existing.id === message.id || (message.canonicalId && existing.canonicalId === message.canonicalId)
+    message.canonicalId && existing.canonicalId ? message.canonicalId === existing.canonicalId : existing.id === message.id
   ));
-  if (index < 0 && message.runId && message.role === "assistant") {
-    index = list.findIndex((existing) => existing.role === "assistant" && existing.runId === message.runId &&
-      (existing.transient || message.transient) &&
-      (!existing.canonicalId || !message.canonicalId || existing.canonicalId === message.canonicalId));
+  const runId = message.runId;
+  if (index < 0 && runId && message.role === "assistant") {
+    const matches = list.filter((existing) => sameAssistantRun(existing, runId, message.canonicalId));
+    if (matches.length === 1 && (matches[0].transient || message.transient)) index = list.indexOf(matches[0]);
   }
   if (index < 0) return [...list, message];
   const previous = list[index];
   if (previous === message) return list;
   if (!previous.transient && message.transient && message.streaming) return list;
   const blocks = preserveFiles(message.blocks, previous.blocks);
-  const nextMessage = { ...message, id: previous.id, canonicalId: message.canonicalId ?? previous.canonicalId,
+  const canonicalId = message.canonicalId ?? previous.canonicalId;
+  const nextMessage = { ...message, id: previous.id, canonicalId, transient: message.transient && !canonicalId,
     blocks, runId: message.runId ?? previous.runId, seq: message.seq ?? previous.seq,
     streaming: message.streaming ?? false };
   if (JSON.stringify(nextMessage) === JSON.stringify({ ...previous, streaming: previous.streaming ?? false })) return list;
