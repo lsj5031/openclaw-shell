@@ -43,12 +43,13 @@ function isPng(bytes: Buffer): boolean {
   if (bytes.length < 57 || bytes.subarray(0, 8).toString("hex") !== pngSignature) return false;
   let offset = 8;
   let hasData = false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   while (offset + 12 <= bytes.length) {
-    const size = bytes.readUInt32BE(offset);
+    const size = view.getUint32(offset);
     const type = bytes.toString("ascii", offset + 4, offset + 8);
     const end = offset + size + 12;
     if (end > bytes.length || (offset === 8 && (type !== "IHDR" || size !== 13 ||
-      !bytes.readUInt32BE(16) || !bytes.readUInt32BE(20)))) return false;
+      !view.getUint32(16) || !view.getUint32(20)))) return false;
     if (type === "IDAT" && size > 0) hasData = true;
     if (type === "IEND") return hasData && size === 0 && end === bytes.length;
     offset = end;
