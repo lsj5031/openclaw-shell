@@ -20,6 +20,36 @@ const { commitMessage, historyMessages, textOf } = await import("../lib/model/ti
 const turns = () => state.timeline().map(textOf);
 const page = (text, rest = {}) => ({ messages: [{ id: text, role: "assistant", content: text }], ...rest });
 
+test("display preferences preserve supplied thinking across history, chat snapshots and commits", async () => {
+  const reply = id => ({ role: "assistant", id, content: [
+    { type: "thinking", thinking: `Summary ${id}` }, { type: "text", text: `Answer ${id}` },
+  ] });
+  let reads = 0;
+  globalThis.fixtureRequest = async method => {
+    if (method !== "chat.history") return {};
+    reads++;
+    return { messages: [reply("saved")] };
+  };
+  state.start();
+  try {
+    await state.openSession("example");
+    const emit = globalThis.fixtureHooks.onEvent;
+    emit("chat", { sessionKey: "example", runId: "live", state: "delta", message: reply("live") });
+    emit("session.message", { sessionKey: "example", message: reply("committed") });
+    const loaded = state.timeline();
+    assert.equal(state.config().showThinking, false);
+    assert.deepEqual(loaded.flatMap(message => message.blocks.filter(block => block.kind === "thinking").map(block => block.text)).sort(),
+      ["Summary committed", "Summary live", "Summary saved"]);
+    for (const showThinking of [true, false]) {
+      assert.equal(state.patchConfig({ showThinking }), true);
+      assert.equal(state.timeline(), loaded);
+    }
+    assert.equal(reads, 1);
+  } finally {
+    state.stop();
+  }
+});
+
 test("a tool result replaces only its matching rows and a replay preserves the timeline", () => {
   const timeline = Array.from({ length: 2000 }, (_, index) => ({
     id: `row-${index}`, role: "assistant", ts: index,

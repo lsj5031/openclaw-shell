@@ -59,6 +59,24 @@ test("thinking is opt-in", () => {
   expect(messages[1].blocks[0].kind).toBe("thinking");
 });
 
+test("Show thinking reveals and hides summaries in the open conversation", async () => {
+  const app = await open("./tests/ThinkingFixture.tsx", {
+    platform: "windows", width: 1040, height: 720,
+    modules: { "openclaw-shell/native": { "Profile.writeState": () => {} } },
+  });
+  for (const visible of [false, true, false]) {
+    if (visible || app.texts().includes("Reply summary")) {
+      await app.press("label:Settings");
+      await app.press("label:Show thinking");
+      await app.press("label:Close settings");
+    }
+    for (const summary of ["Earlier summary", "Reply summary"]) {
+      expect(app.texts().includes(summary)).toBe(visible);
+    }
+    expect(app.texts()).toContain("Visible answer");
+  }
+});
+
 test("a streamed delta updates one assistant row, a final closes it", () => {
   let list = historyMessages({ messages: [] }, { showThinking: false });
   list = applyChatEvent(list, { runId: "run-1", delta: { text: "Hel" } }, { showThinking: false });

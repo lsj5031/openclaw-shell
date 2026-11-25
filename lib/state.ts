@@ -332,8 +332,7 @@ function onOperatorEvent(event: string, payload: any): void {
     return;
   }
   if (event === "chat" || event === "session.message") {
-    const opts = { showThinking: config().showThinking };
-    updateConversation(key, (list) => event === "chat" ? applyChatEvent(list, payload, opts) : commitMessage(list, payload, opts));
+    updateConversation(key, (list) => event === "chat" ? applyChatEvent(list, payload, transcriptOptions) : commitMessage(list, payload, transcriptOptions));
     return;
   }
   if (event === "sessions.changed" || event === "session.created" || event === "session.deleted") {
@@ -825,6 +824,8 @@ export async function resolveArtifactUrl(path: string, artifactId?: string): Pro
   return target && "url" in target ? target.url : null;
 }
 
+const transcriptOptions = { showThinking: true };
+
 export async function loadHistory(earlier: boolean): Promise<void> {
   const key = activeKey();
   const selector = earlier ? older() : {};
@@ -836,7 +837,7 @@ export async function loadHistory(earlier: boolean): Promise<void> {
   try {
     const page = await operator.request("chat.history", { sessionKey: key, ...selector });
     if (version !== historyVersion || (page.sessionKey && page.sessionKey !== key)) return;
-    const reduced = historyMessages(page, { showThinking: config().showThinking, historical: true });
+    const reduced = historyMessages(page, { ...transcriptOptions, historical: true });
     const offset = "offset" in selector ? Number(selector.offset) : 0;
     const nextOffset = page.nextOffset ?? (page.hasMore && Array.isArray(page.messages) ? offset + page.messages.length : null);
     older.set(typeof page.olderCursor === "string" && page.olderCursor !== ("cursor" in selector ? selector.cursor : null)
@@ -845,7 +846,7 @@ export async function loadHistory(earlier: boolean): Promise<void> {
     let merged = reduced;
     if (earlier) merged = prependHistoryPage(reduced, timeline());
     else {
-      if (page.inFlightRun) merged = applyChatEvent(merged, { ...page.inFlightRun, state: "delta" }, { showThinking: config().showThinking });
+      if (page.inFlightRun) merged = applyChatEvent(merged, { ...page.inFlightRun, state: "delta" }, transcriptOptions);
       merged = pending.reduce((list, update) => update(list), merged);
     }
     timeline.set(inTimeOrder(merged));
