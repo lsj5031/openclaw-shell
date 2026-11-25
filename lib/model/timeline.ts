@@ -4,6 +4,7 @@
 export type Block =
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string }
+  | { kind: "file"; path: string; name?: string; artifactId?: string; mimeType?: string; data?: string }
   | {
       kind: "tool";
       id: string;
@@ -55,6 +56,59 @@ function partsOf(content: any): any[] {
   return Array.isArray(content) ? content : typeof content === "string" ? [content] : [];
 }
 
+/** A path or URL a tool result names, cleaned of quotes and media prefixes, or null. */
+function filePath(value: string): string | null {
+  let text = value.trim();
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+    text = text.slice(1, -1).trim();
+  }
+  text = text.replace(/^(?:MEDIA|ATTACHMENT|ARTIFACT):\s*/i, "");
+  if (!text || text.length > 2048 || /[\r\n]/.test(text) || text.startsWith("data:")) return null;
+  return /^(?:https?|file):\/\//i.test(text) || /\.[a-z0-9]{1,8}(?:[?#].*)?$/i.test(text) ? text : null;
+}
+
+/** Paths under a media/file-shaped object, without reading prose fields such as `code`. */
+function addFiles(value: unknown, out: string[], depth = 0): void {
+  if (depth > 3) return;
+  if (typeof value === "string") {
+    const path = filePath(value);
+    if (path) out.push(path);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) addFiles(item, out, depth + 1);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  for (const key of ["path", "filePath", "media", "mediaUrl", "url", "contentUrl", "href"]) {
+    if (record[key] !== undefined) addFiles(record[key], out, depth + 1);
+  }
+}
+
+/** Files a message or content part names (attachments, media, file paths). */
+function filesOf(value: unknown): string[] {
+  if (!value || typeof value !== "object") return [];
+  const record = value as Record<string, unknown>;
+  const out: string[] = [];
+  for (const key of ["media", "mediaUrl", "mediaPath", "file", "filePath", "path", "paths", "files",
+    "attachments", "documents", "url", "contentUrl", "href"]) {
+    if (record[key] !== undefined) addFiles(record[key], out);
+  }
+  if (["file", "document"].includes(String(record.type))) addFiles(record.source, out);
+  return [...new Set(out)];
+}
+
+/** A tool call's structured arguments: `message`'s media, not an `exec` code block. */
+function filesOfToolCall(value: unknown): string[] {
+  if (!value || typeof value !== "object") return [];
+  let args = (value as Record<string, unknown>).arguments;
+  if (typeof args === "string") {
+    try { args = JSON.parse(args); } catch { return []; }
+  }
+  return filesOf(args);
+}
+
 function toolResults(messages: any[]): Map<string, { text: string; isError: boolean }> {
   const results = new Map<string, { text: string; isError: boolean }>();
   for (const message of messages) {
@@ -75,6 +129,24 @@ function toolResults(messages: any[]): Map<string, { text: string; isError: bool
   return results;
 }
 
+function attachmentBlock(part: any): Extract<Block, { kind: "file" }> | null {
+  const attachment = part?.attachment ?? part;
+  if (!attachment || typeof attachment !== "object") return null;
+  const field = (...values: unknown[]) => values.find((value): value is string =>
+    typeof value === "string" && !!value.trim());
+  const name = field(attachment.label, attachment.name, attachment.filename, attachment.fileName, attachment.title);
+  const artifactId = field(attachment.artifactId, part.artifactId);
+  const url = field(attachment.url, attachment.source?.url);
+  const payload = field(attachment.data, attachment.source?.data, attachment.content, url?.startsWith("data:") ? url : undefined);
+  const dataUrl = payload?.match(/^data:([^;,]+);base64,/i);
+  const mimeType = field(attachment.mimeType, attachment.contentType, attachment.media_type, attachment.source?.media_type, dataUrl?.[1]);
+  const data = payload && (mimeType === "application/pdf" || /\.pdf$/i.test(name ?? ""))
+    ? payload.slice(dataUrl?.[0].length ?? 0) : undefined;
+  const path = field(attachment.path, url?.startsWith("data:") ? undefined : url, name, artifactId, data ? "document.pdf" : undefined);
+  if (!path) return null;
+  return { kind: "file", path, ...(name && { name }), ...(artifactId && { artifactId }), ...(mimeType && { mimeType }), ...(data && { data }) };
+}
+
 function blockOf(part: any, results: Map<string, { text: string; isError: boolean }>, opts: ReduceOptions): Block | null {
   if (typeof part === "string") return part.trim() ? { kind: "text", text: part } : null;
   if (!part || typeof part !== "object") return null;
@@ -87,6 +159,10 @@ function blockOf(part: any, results: Map<string, { text: string; isError: boolea
       return opts.showThinking && typeof part.thinking === "string" && part.thinking.trim()
         ? { kind: "thinking", text: part.thinking }
         : null;
+    case "attachment":
+    case "document":
+    case "file":
+      return attachmentBlock(part);
     case "toolCall": {
       const id = String(part.id ?? part.toolCallId ?? crypto.randomUUID());
       const result = results.get(id);
@@ -104,29 +180,168 @@ function blockOf(part: any, results: Map<string, { text: string; isError: boolea
   }
 }
 
+type PdfScope = { session: string; run: string; seq: number };
+type PdfListing = PdfScope & { paths: string[] };
+type PdfReference = PdfScope & { original: string; matches: Set<string> };
+const pdfListings = new WeakMap<Message[], PdfListing[]>();
+const pdfReferences = new WeakMap<Block, PdfReference>();
+
+function pdfScope(page: any, raw: any): PdfScope | null {
+  const run = raw.runId ?? raw.__openclaw?.runId;
+  const seq = raw.__openclaw?.seq;
+  return typeof page.sessionKey === "string" && page.sessionKey && typeof run === "string" && run && Number.isSafeInteger(seq)
+    ? { session: JSON.stringify([page.sessionKey, page.sessionId ?? null]), run, seq } : null;
+}
+
+function listingDirectory(command: unknown): string | null {
+  if (typeof command !== "string") return null;
+  const bindings = [...command.matchAll(/\b([A-Za-z_]\w*)\s*=\s*Path\((['"])(\/[^'"\r\n]+)\2\)/g)];
+  const globs = [...command.matchAll(/\b([A-Za-z_]\w*)\.glob\((['"])\*(?:\.pdf)?\2\)/g)];
+  const shell = command.trim().match(/^ls(?:\s+-[1aA]+)*\s+(?:'([^']+)'|"([^"]+)"|(\/[^\s]+))$/);
+  const dir = shell ? shell[1] ?? shell[2] ?? shell[3]
+    : bindings.length === 1 && globs.length === 1 && bindings[0][1] === globs[0][1] ? bindings[0][3] : null;
+  if (!dir || !/^\/[\p{L}\p{N}._ /-]+$/u.test(dir)) return null;
+  const cleaned = dir.replace(/\/$/, "");
+  return cleaned.slice(1).split("/").every(part => part && part !== "." && part !== "..") ? cleaned : null;
+}
+
+function nestedPdfListing(raw: any, scope: PdfScope): PdfListing | null {
+  const parts = partsOf(raw.content);
+  const paths = new Set<string>();
+  for (const call of parts) {
+    if (call?.type !== "toolCall" || call.name !== "exec" || typeof call.id !== "string") continue;
+    const dir = listingDirectory(call.arguments?.command);
+    if (!dir) continue;
+    const result = parts.find(part => part?.type === "toolResult" && part.toolCallId === call.id && !part.isError);
+    for (const part of partsOf(result?.content)) {
+      if (part?.type !== "text" || typeof part.text !== "string") continue;
+      for (const match of part.text.matchAll(/[[,(]\s*(['"])([\p{L}\p{N}_-][\p{L}\p{N} ._-]*\.pdf)\1(?=\s*[,)\]])|^([\p{L}\p{N}_-][\p{L}\p{N} ._-]*\.pdf)\r?$/gimu)) {
+        paths.add(`${dir}/${match[2] ?? match[3]}`);
+      }
+    }
+  }
+  return paths.size ? { ...scope, paths: [...paths] } : null;
+}
+
+function recoverPdfBlocks(message: Message, listings: PdfListing[]): Message {
+  let changed = false;
+  const blocks = message.blocks.map(block => {
+    const ref = pdfReferences.get(block);
+    if (!ref || block.kind !== "file") return block;
+    const [prefix, suffix] = ref.original.split("…");
+    const matches = new Set(ref.matches);
+    for (const listing of listings) {
+      const distance = ref.seq - listing.seq;
+      if (ref.session !== listing.session || ref.run !== listing.run || distance < 0 || distance > 16) continue;
+      for (const path of listing.paths) {
+        if (path.length > prefix.length + suffix.length && path.startsWith(prefix) && path.endsWith(suffix)) matches.add(path);
+      }
+    }
+    if (matches.size === ref.matches.size) return block;
+    const next = { ...block, path: matches.size === 1 ? [...matches][0] : ref.original };
+    pdfReferences.set(next, { ...ref, matches });
+    changed = true;
+    return next;
+  });
+  return changed ? { ...message, blocks } : message;
+}
+
+export function prependHistoryPage(earlier: Message[], existing: Message[]): Message[] {
+  const listings = pdfListings.get(earlier) ?? [];
+  return existing.reduce((list, message) => upsert(list, recoverPdfBlocks(message, listings)), earlier);
+}
+
 export function historyMessages(payload: unknown, opts: ReduceOptions): Message[] {
   const messages = (payload as any)?.messages;
   if (!Array.isArray(messages)) return [];
   const results = toolResults(messages);
   const out: Message[] = [];
+  const listings: PdfListing[] = [];
   messages.forEach((raw: any, index: number) => {
+    let scope: PdfScope | null = null;
+    if (raw?.role === "custom" && raw.customType === "openclaw.nested-tool.v1" && raw.display === true) {
+      scope = opts.historical ? pdfScope(payload, raw) : null;
+      const listing = scope && nestedPdfListing(raw, scope);
+      if (listing) listings.push(listing);
+      const attachments = partsOf(raw.content)
+        .filter(part => part?.type === "toolCall" && part.name === "message" && part.arguments?.action === "send")
+        .flatMap(part => filesOf({ media: part.arguments.media }));
+      raw = { role: "assistant", attachments, timestamp: raw.timestamp, id: raw.id ?? raw.idempotencyKey,
+        __openclaw: raw.__openclaw };
+    }
     const role = raw?.role;
     if (role !== "user" && role !== "assistant") return;
     const blocks: Block[] = [];
+    const files = new Set<string>();
+    const addFile = (path: string) => {
+      if (files.has(path)) return;
+      files.add(path);
+      const file: Block = { kind: "file", path };
+      if (scope && /^\/[^…\r\n]+…[^…\r\n]*\.pdf$/i.test(path)) {
+        pdfReferences.set(file, { ...scope, original: path, matches: new Set() });
+      }
+      blocks.push(file);
+    };
+    const addAttachment = (file: Extract<Block, { kind: "file" }>) => {
+      if (files.has(file.path)) {
+        const index = blocks.findIndex(block => block.kind === "file" && block.path === file.path &&
+          (!block.artifactId || !file.artifactId || block.artifactId === file.artifactId));
+        const existing = blocks[index];
+        if (existing?.kind === "file" && !(existing.data && file.data && existing.data !== file.data)) {
+          blocks[index] = { ...existing, ...file };
+          return;
+        }
+      }
+      files.add(file.path);
+      blocks.push(file);
+    };
     for (const part of partsOf(raw?.content)) {
       const block = blockOf(part, results, opts);
-      if (block) blocks.push(block);
+      if (block?.kind === "file") addAttachment(block);
+      else if (block) blocks.push(block);
+      for (const path of filesOf(part)) addFile(path);
+      if (part && typeof part === "object" && part.type === "toolCall") {
+        for (const path of filesOfToolCall(part)) addFile(path);
+      }
     }
+    // Channel voice notes and inbound media live under the transcript envelope, not `media`.
+    const inbound = (raw as any)?.__openclaw?.media;
+    if (Array.isArray(inbound)) {
+      for (const item of inbound) {
+        if (!item || typeof item !== "object") continue;
+        const url = typeof item.url === "string" ? item.url.trim() : "";
+        if (!url) continue;
+        const kind = typeof item.kind === "string" ? item.kind : "";
+        const mimeType = typeof item.contentType === "string" ? item.contentType : undefined;
+        if (kind === "audio" || mimeType?.startsWith("audio/")) {
+          blocks.push({ kind: "file", path: url, name: "Voice message", mimeType });
+        } else if (url.startsWith("media://")) {
+          blocks.push({ kind: "file", path: url, mimeType });
+        }
+      }
+    }
+    for (const items of [raw.attachments, raw.documents]) {
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        const file = attachmentBlock(item);
+        if (file) addAttachment(file);
+      }
+    }
+    for (const path of filesOf(raw)) addFile(path);
     if (!blocks.length) return;
     out.push({
       id: String(raw?.__openclaw?.id ?? raw?.id ?? raw?.responseId ?? `h-${raw?.timestamp ?? 0}-${raw?.__openclaw?.seq ?? index}`),
       runId: raw?.runId ?? raw?.__openclaw?.runId,
       role,
       blocks,
-      ts: Number(raw?.timestamp ?? Date.now()),
+      // Historical pages keep their gateway order when they carry no timestamp; live events need a clock.
+      ts: Number(raw?.timestamp ?? (opts.historical ? 0 : Date.now())),
     });
   });
-  return out;
+  if (!listings.length) return out;
+  const recovered = out.map(message => recoverPdfBlocks(message, listings));
+  pdfListings.set(recovered, listings);
+  return recovered;
 }
 
 /** A live `chat` delta or final, with the shapes the gateway has used. */

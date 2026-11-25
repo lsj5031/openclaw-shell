@@ -32,6 +32,15 @@
       ]
     },
     "notifications": true,
+    "clipboard": true,
+    "openUrl": {
+      "schemes": [
+        "http",
+        "https",
+        "mailto"
+      ]
+    },
+    "picker": true,
     "statusBar": true,
     "windows": {
       "kinds": [

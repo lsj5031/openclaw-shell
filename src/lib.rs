@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 
 mod actions;
+mod artifacts;
 mod action_process;
 
 #[native_module("openclaw-shell/native")]
@@ -120,6 +121,19 @@ fn signing_key() -> Result<ed25519_dalek::SigningKey, String> {
 
 #[module]
 impl Profile {
+    pub async fn open_artifact_pdf(name: String, data: String) -> Result<Option<String>, String> {
+        tokio::task::spawn_blocking(move || {
+            artifacts::open_pdf(&app_dir().join("state").join("artifacts"), &name, &data)
+        }).await.map_err(|error| error.to_string())?
+    }
+
+    pub async fn save_artifact_pdf(name: String, data: String) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || {
+            artifacts::save_pdf(&app_dir().join("state").join("artifacts"), &name, &data)
+                .map(|path| path.to_string_lossy().into_owned())
+        }).await.map_err(|error| error.to_string())?
+    }
+
     /// The active gateway and identity, with no private key in the payload.
     pub fn load() -> Result<String, String> {
         let root = profile_root()?;
