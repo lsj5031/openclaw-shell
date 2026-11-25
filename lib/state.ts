@@ -529,7 +529,10 @@ let scriptedOperator: GatewaySocket | null = null;
 let lastRecoveryOwner: string | null = null;
 const chatPolicy = signal(chatCapabilities(null));
 const chatChanged = signal(0);
-const defaultChatSources = { now: () => Date.now(), uuid: () => crypto.randomUUID() };
+const defaultChatSources: { now: () => number; uuid: () => string } = {
+  now: () => Date.now(),
+  uuid: () => crypto.randomUUID(),
+};
 let chatSources = defaultChatSources;
 type ChatSession = {
   delivery?: Delivery;
@@ -1399,6 +1402,7 @@ export function chatControls() {
     review: delivery?.params && (delivery.phase === "uncertain" || delivery.phase === "notSent" || delivery.phase === "unconfirmed")
       ? delivery.phase : null,
     expired: delivery?.phase === "unconfirmed" && !delivery.params,
+    imageAvailable: policy.images,
     unavailable: ready && !policy.text };
 }
 

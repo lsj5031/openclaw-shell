@@ -1,0 +1,130 @@
+export const fixturePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQSFjwHwADpAIQs3+0EAAAAABJRU5ErkJggg==";
+export const secondPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN4sEDhPwAGpAKgyYVqegAAAABJRU5ErkJggg==";
+export const prompt = "Recover this PNG";
+export const imageName = "recovery.png";
+export const scope = { sessionKey: "fixture-chat", sessionId: "fixture-instance" };
+
+type Request = { id: string; method: string; params: Record<string, any> };
+
+export function installRecoveryPeer(changed: () => void) {
+  let acceptFirst = true;
+  let admissions = 0;
+  let terminal = "";
+  let active = "";
+  let pendingStop: (() => void) | undefined;
+  const activeRuns = new Set<string>();
+  const sockets: ScriptedSocket[] = [];
+  const sends: Request[] = [];
+  const stops: Request[] = [];
+  const messages: Record<string, unknown>[] = [];
+  const image = { type: "image", fileName: imageName, mimeType: "image/png", content: fixturePng };
+  const user = (id: string, body: string, withImage = false) => ({
+    id, role: "user", timestamp: 10 + messages.length,
+    content: [{ type: "text", text: body }, ...(withImage ? [image] : [])],
+  });
+
+  class ScriptedSocket {
+    readyState = 1;
+    onmessage?: (event: { data: string }) => void;
+    onclose?: () => void;
+
+    constructor(url: string) {
+      if (url !== "ws://127.0.0.1:1") throw Error("Unexpected scripted gateway address");
+      sockets.push(this);
+      queueMicrotask(() => this.event("connect.challenge", { nonce: "fixture", ts: 1 }));
+      changed();
+    }
+
+    frame(frame: unknown) { this.onmessage?.({ data: JSON.stringify(frame) }); }
+    event(event: string, payload: unknown) { this.frame({ type: "event", event, payload }); }
+    respond(id: string, payload: unknown) { this.frame({ type: "res", id, ok: true, payload }); }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.onclose?.();
+    }
+
+    send(serialized: string) {
+      const request: Request = JSON.parse(serialized);
+      const { id, method, params } = request;
+      if (method === "connect") {
+        this.respond(id, {
+          type: "hello-ok", protocol: 4, server: { version: "shell-scripted", namespace: "fixture-boot" },
+          auth: { role: "operator", scopes: ["operator.admin"], principal: "fixture-operator" },
+          features: { methods: ["chat.history", "chat.send", "chat.abort", "sessions.messages.subscribe"] },
+        });
+      } else if (method === "sessions.list") {
+        this.respond(id, { sessions: [{ key: scope.sessionKey, isMain: true, displayName: "Scripted chat" }] });
+      } else if (method === "chat.history") {
+        const recovered = acceptFirst && messages.some((message) => message.id === "user-initial");
+        const initial = sends[0]?.params.idempotencyKey;
+        this.respond(id, {
+          ...scope, messages,
+          ...(recovered && params.inputRunIds?.includes(initial) ? {
+            inputReceipts: [{ runId: initial, state: "consumed", consumedByEventId: "user-initial" }],
+          } : {}),
+          ...(active || terminal ? { inFlightRun: { runId: active || terminal, text: "" } } : {}),
+        });
+      } else if (method === "chat.send") {
+        sends.push(request);
+        if (sends.length === 1) {
+          if (JSON.stringify(params.attachments) !== JSON.stringify([image]) || params.message !== prompt) {
+            throw Error("The first send did not contain the exact PNG wire fields and bytes");
+          }
+          if (acceptFirst) {
+            active = params.idempotencyKey;
+            activeRuns.add(active);
+            messages.push(user("user-initial", params.message, true));
+            admissions++;
+          }
+          this.close();
+        } else {
+          if (params.idempotencyKey === sends[0].params.idempotencyKey || params.attachments || params.message !== "Follow up") {
+            throw Error("Expected a fresh, text-only follow-up");
+          }
+          admissions++;
+          const committed = user("user-follow-up", params.message);
+          messages.push(committed);
+          this.event("session.message", { ...scope, message: committed });
+          this.respond(id, { runId: params.idempotencyKey, status: "started" });
+          this.event("chat", { ...scope, runId: params.idempotencyKey, state: "final",
+            message: { id: "reply-follow-up", role: "assistant", content: "Follow-up complete", timestamp: 20 } });
+        }
+        changed();
+      } else if (method === "chat.abort") {
+        stops.push(request);
+        pendingStop = () => {
+          activeRuns.add("peer-successor");
+          if (params.sessionKey !== scope.sessionKey || Object.keys(params).length !== 2 ||
+            !activeRuns.delete(params.runId) || params.runId !== active) {
+            throw Error("Stop did not target the admitted run");
+          }
+          terminal = active;
+          active = "";
+          this.event("chat", { ...scope, runId: terminal, state: "aborted" });
+          this.respond(id, { ok: true, aborted: true, runIds: [terminal] });
+          changed();
+        };
+        changed();
+      } else {
+        this.respond(id, {});
+      }
+    }
+  }
+
+  Object.assign(globalThis, { WebSocket: ScriptedSocket });
+  return {
+    dropWithoutAdmission: () => { acceptFirst = false; },
+    finishStop: () => { pendingStop?.(); pendingStop = undefined; },
+    lateFrames: () => {
+      const current = sockets.at(-1);
+      if (terminal) current?.event("chat", { ...scope, runId: terminal, state: "delta", text: "Late token" });
+      const initial = messages[0];
+      if (initial) current?.event("session.message", { ...scope, message: { ...initial, content: prompt } });
+      if (terminal) sockets[0]?.event("chat", { ...scope, runId: terminal, state: "error", errorMessage: "Stale connection" });
+      if (activeRuns.delete("peer-successor")) current?.event("chat", { ...scope, runId: "peer-successor", state: "final" });
+    },
+    metrics: () => `Sockets ${sockets.length} · Sends ${sends.length} · Admissions ${admissions} · Stops ${stops.length}`,
+    successor: () => activeRuns.has("peer-successor"),
+  };
+}

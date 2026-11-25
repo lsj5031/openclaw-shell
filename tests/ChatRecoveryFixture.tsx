@@ -1,0 +1,24 @@
+import { Button } from "../components/ui/button";
+import { Text, View, mount, signal } from "nsh";
+import { activeKey, loadHistory, startScriptedChat } from "../lib/state";
+import { ChatWindow } from "../windows/ChatWindow";
+import { fixtureProfile } from "./fixture-profile";
+import { installRecoveryPeer, scope } from "./chat-recovery-peer";
+
+const revision = signal(0);
+const peer = installRecoveryPeer(() => revision.update((value) => value + 1));
+activeKey.set(scope.sessionKey);
+startScriptedChat({ ...fixtureProfile, gatewayUrl: "ws://127.0.0.1:1" }, () => "fixture");
+
+mount(() => (
+  <View style={{ flex: 1 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <Button size="sm" onPress={peer.dropWithoutAdmission}>Drop without admission</Button>
+      <Button size="sm" onPress={peer.finishStop}>Confirm Stop</Button>
+      <Button size="sm" onPress={() => { peer.lateFrames(); void loadHistory(false); }}>Release stale evidence</Button>
+      <Text>{(revision(), peer.metrics())}</Text>
+      <Text>{(revision(), peer.successor() ? "Successor untouched" : "")}</Text>
+    </View>
+    <ChatWindow />
+  </View>
+));
