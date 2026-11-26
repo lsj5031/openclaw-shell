@@ -24,7 +24,7 @@ test("native PNG send recovers before ACK or tokens, stops exactly once, and fol
   expect(app.texts()).toContain("Starting");
   expect(app.texts().filter((text) => text === prompt).length).toBe(1);
   expect(app.texts().filter((text) => text === imageName).length).toBe(1);
-  expect(app.count(`label:Image ${imageName}`)).toBe(1);
+  expect(app.count(`label:Open artifact ${imageName}`)).toBe(1);
   await app.press("label:Stop");
   expect(app.texts()).toContain("Stopping");
   await expect(app.press("label:Stop")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
@@ -36,7 +36,7 @@ test("native PNG send recovers before ACK or tokens, stops exactly once, and fol
   expect(app.texts()).not.toContain("Late token");
   expect(app.texts()).not.toContain("Stale connection");
   expect(app.texts().filter((text) => text === prompt).length).toBe(1);
-  expect(app.count(`label:Image ${imageName}`)).toBe(1);
+  expect(app.count(`label:Open artifact ${imageName}`)).toBe(1);
   await app.type(editor, "Follow up");
   await app.submit(editor);
   expect(app.texts()).toContain("Follow-up complete");
@@ -73,18 +73,17 @@ test("the current terminal beats stale activity during lost-ACK PNG recovery", a
   expect(app.texts()).not.toContain("Stale recovery text");
   expect(app.texts()).not.toContain("Stopped");
   expect(app.count("label:Stop")).toBe(0);
-  expect(app.count(`label:Image ${imageName}`)).toBe(1);
+  expect(app.count(`label:Open artifact ${imageName}`)).toBe(1);
   await app.type(editor, "Follow up");
   await app.submit(editor);
   expect(app.texts()).toContain("Follow-up complete");
 });
 
-test("managed PNG previews and invalid-preview fallbacks keep Open and Download", async () => {
+test("managed PNGs keep Open and Download while previews are unavailable", async () => {
   const app = await openFixture();
   await app.press("text:Show PNG artifacts");
-  expect(app.count(`label:Image ${managedPng.name}`)).toBe(1);
-  expect(app.count(`label:Image ${invalidPng.name}`)).toBe(0);
   for (const png of [managedPng, invalidPng]) {
+    expect(app.count(`label:Enlarge ${png.name}`)).toBe(0);
     await app.press(`label:Open artifact ${png.name}`);
     await app.press(`label:Download ${png.name}`);
   }
@@ -96,28 +95,26 @@ test("Telegram PNG history references preview through a scoped media ticket", as
   await app.press("text:Show Telegram photos");
   await app.wait(100);
   expect(app.texts()).toContain("From Telegram");
-  expect(app.count(`label:Image ${inboundPhoto}`)).toBe(1);
   expect(app.count(`label:Open artifact ${inboundPhoto}`)).toBe(1);
-  expect(app.count("label:Image corrupt.png")).toBe(0);
+  expect(app.count("label:Enlarge corrupt.png")).toBe(0);
   expect(app.count("label:Open artifact corrupt.png")).toBe(1);
   expect(app.texts()).toContain("Media requests 4");
 });
 
-test("Telegram JPEG previews on opening and refreshing stored history", async () => {
+test("Telegram JPEGs keep file cards while preview decoding is unavailable", async () => {
   const app = await openFixture();
   await app.press("text:Leave and release ticket");
   await app.press("text:Open Telegram history");
   await app.wait(100);
   expect(app.texts()).toContain("JPEG from Telegram");
   expect(app.count(`label:Open artifact ${inboundJpeg}`)).toBe(1);
-  expect(app.count(`label:Image ${inboundJpeg}`)).toBe(1);
+  expect(app.count(`label:Enlarge ${inboundJpeg}`)).toBe(0);
   await app.press("text:Refresh transcript");
   await app.wait(100);
-  expect(app.count(`label:Image ${inboundJpeg}`)).toBe(1);
   expect(app.count(`label:Download ${inboundJpeg}`)).toBe(1);
-  expect(app.count(`label:Image ${inboundJpegDocument}`)).toBe(1);
+  expect(app.count(`label:Open artifact ${inboundJpegDocument}`)).toBe(1);
   for (const name of ["corrupt.jpg", "missing.jpg"]) {
-    expect(app.count(`label:Image ${name}`)).toBe(0);
+    expect(app.count(`label:Enlarge ${name}`)).toBe(0);
     expect(app.count(`label:Open artifact ${name}`)).toBe(1);
     expect(app.count(`label:Download ${name}`)).toBe(1);
   }
