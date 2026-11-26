@@ -56,7 +56,7 @@ registerHooks({
   },
 });
 const state = await import("../lib/state.ts");
-const { commitMessage, historyMessages, textOf } = await import("../lib/model/timeline.ts");
+const { applyChatEvent, commitMessage, historyMessages, textOf } = await import("../lib/model/timeline.ts");
 const turns = () => state.timeline().map(textOf);
 const page = (text, rest = {}) => ({ messages: [{ id: text, role: "assistant", content: text }], ...rest });
 const basicHello = {
@@ -478,6 +478,55 @@ for (const order of ["refresh", "pagination", "commit first"]) {
     assert.ok(state.timeline().every(({ streaming, transient }) => !streaming && !transient));
   });
 }
+
+const keyedFinal = (key, seq, content = "Same answer", id) => ({
+  runId: "shared-run", seq, state: "final",
+  message: { role: "assistant", content, timestamp: 100, __openclaw: { id, idempotencyKey: key } },
+});
+
+test("a repeated keyed final reuses the provisional reply before durable arrival", () => {
+  const opts = { showThinking: false };
+  const final = keyedFinal("entry", 42);
+  const live = applyChatEvent([], final, opts);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].transient, true);
+  assert.equal(applyChatEvent(live, final, opts), live);
+  const updated = applyChatEvent(live, keyedFinal("entry", 43, "Updated live answer"), opts);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].id, live[0].id);
+  assert.equal(textOf(updated[0]), "Updated live answer");
+  assert.equal(updated[0].seq, 43);
+});
+
+test("a repeated keyed final leaves the durable reply authoritative at any live sequence", () => {
+  const opts = { showThinking: false };
+  const final = keyedFinal("entry", 42);
+  const live = applyChatEvent([], final, opts);
+  const durable = commitMessage(live, {
+    message: { role: "assistant", content: "Canonical answer", timestamp: 110,
+      __openclaw: { id: "answer", idempotencyKey: "entry", seq: 7 } },
+  }, opts);
+  assert.deepEqual(durable.map(message => [message.id, message.canonicalId, textOf(message)]),
+    [[live[0].id, "answer", "Canonical answer"]]);
+  assert.equal(applyChatEvent(durable, final, opts), durable);
+  assert.equal(applyChatEvent(durable, keyedFinal("entry", 43, "Stale live answer"), opts), durable);
+  assert.equal(applyChatEvent(durable, keyedFinal("entry", 44, "Stale live answer", "answer"), opts), durable);
+});
+
+test("keyed finals preserve same-run same-text replies with distinct identities", () => {
+  const opts = { showThinking: false };
+  const settled = applyChatEvent([], {
+    runId: "shared-run", seq: 50, state: "final", message: { role: "assistant", content: "Same answer" },
+  }, opts);
+  const first = applyChatEvent(settled, keyedFinal("first", 42), opts);
+  const second = applyChatEvent(first, keyedFinal("second", 43, "Same answer", "second-id"), opts);
+  assert.deepEqual(second.map(message => [message.assistantTranscriptKey, textOf(message)]),
+    [[undefined, "Same answer"], ["first", "Same answer"], ["second", "Same answer"]]);
+  assert.equal(second[0], settled[0]);
+  assert.equal(second[1], first[1]);
+  assert.equal(new Set(second.map(message => message.id)).size, 3);
+  assert.equal(applyChatEvent(second, keyedFinal("first", 42), opts), second);
+});
 
 test("PNG composer keeps its draft when a proven release rejects the request locally", async (context) => {
   setupFixture(context);
