@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { expect, open, test } from "nsh/test";
-import { fixturePng, imageName, inboundPhoto, invalidPng, managedPng, progressText, prompt, secondPng, tailText } from "./tests/chat-recovery-peer";
+import { fixturePng, imageName, inboundJpeg, inboundJpegDocument, inboundPhoto, invalidPng, managedPng, progressText, prompt, secondPng, tailText } from "./tests/chat-recovery-peer";
 
 const editor = "label:Message OpenClaw";
 
@@ -101,6 +101,26 @@ test("Telegram PNG history references preview through a scoped media ticket", as
   expect(app.count("label:Image corrupt.png")).toBe(0);
   expect(app.count("label:Open artifact corrupt.png")).toBe(1);
   expect(app.texts()).toContain("Media requests 4");
+});
+
+test("Telegram JPEG previews on opening and refreshing stored history", async () => {
+  const app = await openFixture();
+  await app.press("text:Leave and release ticket");
+  await app.press("text:Open Telegram history");
+  await app.wait(100);
+  expect(app.texts()).toContain("JPEG from Telegram");
+  expect(app.count(`label:Open artifact ${inboundJpeg}`)).toBe(1);
+  expect(app.count(`label:Image ${inboundJpeg}`)).toBe(1);
+  await app.press("text:Refresh transcript");
+  await app.wait(100);
+  expect(app.count(`label:Image ${inboundJpeg}`)).toBe(1);
+  expect(app.count(`label:Download ${inboundJpeg}`)).toBe(1);
+  expect(app.count(`label:Image ${inboundJpegDocument}`)).toBe(1);
+  for (const name of ["corrupt.jpg", "missing.jpg"]) {
+    expect(app.count(`label:Image ${name}`)).toBe(0);
+    expect(app.count(`label:Open artifact ${name}`)).toBe(1);
+    expect(app.count(`label:Download ${name}`)).toBe(1);
+  }
 });
 
 test("a delayed Telegram ticket cannot fetch bytes after leaving its session", async () => {

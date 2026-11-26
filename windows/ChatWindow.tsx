@@ -41,6 +41,7 @@ import { useCopied } from "../lib/ui/copied";
 import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
+import { isHistoryImageMime } from "../lib/model/history-image";
 import { type Block, type Message as ChatMessage, isInboundMediaReference, textOf } from "../lib/model/timeline";
 import {
   acceptPlaintext,
@@ -63,7 +64,7 @@ import {
   forgetGateway,
   hasOlderHistory,
   loadHistory,
-  loadInboundPng,
+  loadInboundImage,
   loadMoreSessions,
   moreSessions,
   newSession,
@@ -524,29 +525,37 @@ function DayDivider(props: { label: string }) {
   );
 }
 
-function InlinePng(props: { file: () => CardFile }) {
+function previewMime(file: CardFile) {
+  return isHistoryImageMime(file.mimeType) &&
+    (isInboundMediaReference(file.path) || (file.mimeType === "image/png" && !!file.data))
+    ? file.mimeType : null;
+}
+
+function InlineImage(props: { file: () => CardFile }) {
   const source = signal("");
   effect(() => {
     const file = props.file();
     source.set("");
+    const mimeType = previewMime(file);
+    if (!mimeType) return;
     const controller = new AbortController();
     let url = "";
     const show = (bytes: Uint8Array | null) => {
       if (!bytes || controller.signal.aborted) return;
-      url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+      url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: mimeType }));
       source.set(url);
     };
     cleanup(() => {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     });
-    if (file.data) {
+    if (mimeType === "image/png" && file.data) {
       show(decodeChatPng(file.data));
       return;
     }
     const timer = setTimeout(() => controller.abort(), 15000);
     cleanup(() => clearTimeout(timer));
-    void loadInboundPng(file.path, controller.signal).then(show).catch(() => {}).finally(() => clearTimeout(timer));
+    void loadInboundImage(file.path, mimeType, controller.signal).then(show).catch(() => {}).finally(() => clearTimeout(timer));
   });
   return (
     <View style={{ gap: 4 }}>
@@ -582,10 +591,9 @@ function MessageBlocks(props: { message: ChatMessage }) {
             </View>
           ) : block().kind === "file" ? (
             <View style={{ marginTop: 4 }}>
-              <If when={(block() as CardFile).mimeType === "image/png" &&
-                (!!(block() as CardFile).data || isInboundMediaReference((block() as CardFile).path))}
+              <If when={!!previewMime(block() as CardFile)}
                 else={<ArtifactCard file={() => block() as CardFile} />}>
-                <InlinePng file={() => block() as CardFile} />
+                <InlineImage file={() => block() as CardFile} />
               </If>
             </View>
           ) : (
