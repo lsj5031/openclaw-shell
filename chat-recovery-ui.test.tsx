@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { expect, open, test } from "nsh/test";
-import { fixturePng, imageName, invalidPng, managedPng, prompt, secondPng } from "./tests/chat-recovery-peer";
+import { fixturePng, imageName, inboundPhoto, invalidPng, managedPng, prompt, secondPng } from "./tests/chat-recovery-peer";
 
 const editor = "label:Message OpenClaw";
 
@@ -89,6 +89,28 @@ test("managed PNG previews and invalid-preview fallbacks keep Open and Download"
     await app.press(`label:Download ${png.name}`);
   }
   expect(app.openedUrls()).toEqual([managedPng.url, managedPng.url, invalidPng.url, invalidPng.url]);
+});
+
+test("Telegram PNG history references preview through a scoped media ticket", async () => {
+  const app = await openFixture();
+  await app.press("text:Show Telegram photos");
+  await app.wait(100);
+  expect(app.texts()).toContain("From Telegram");
+  expect(app.count(`label:Image ${inboundPhoto}`)).toBe(1);
+  expect(app.count(`label:Open artifact ${inboundPhoto}`)).toBe(1);
+  expect(app.count("label:Image corrupt.png")).toBe(0);
+  expect(app.count("label:Open artifact corrupt.png")).toBe(1);
+  expect(app.texts()).toContain("Media requests 4");
+});
+
+test("a delayed Telegram ticket cannot fetch bytes after leaving its session", async () => {
+  const app = await openFixture();
+  await app.press("text:Show delayed photo");
+  expect(app.count("label:Open artifact delayed.png")).toBe(1);
+  expect(app.texts()).toContain("Media requests 1");
+  await app.press("text:Leave and release ticket");
+  expect(app.count("label:Open artifact delayed.png")).toBe(0);
+  expect(app.texts()).toContain("Media requests 1");
 });
 
 test("the composer submits once and preserves text and replacement image through a held ACK", async () => {

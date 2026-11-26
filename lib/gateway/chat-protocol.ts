@@ -3,7 +3,7 @@ import { PROTOCOL } from "./protocol";
 
 const releases = new Set(["2026.10.8", "2026.11.8"]);
 const requestLimit = 8 * 1024 * 1024;
-const imageLimit = 2 * 1024 * 1024;
+export const chatPngLimit = 2 * 1024 * 1024;
 const pngSignature = "89504e470d0a1a0a";
 const crcTable = Array.from({ length: 256 }, (_, index) => {
   let crc = index;
@@ -32,11 +32,16 @@ export function chatCapabilities(hello: any, scripted = false) {
   const fixture = fixtureOwner !== null && methods.includes("chat.history") && methods.includes("sessions.messages.subscribe");
   const send = methods.includes("chat.send") &&
     (fixture || (releases.has(hello?.server?.version) && (write || scopes.includes("operator.sessions.write"))));
+  const basePath = hello?.controlUiBasePath;
   return {
     text: send,
     images: send,
     recoveryOwner: fixture ? fixtureOwner : null,
     stop: fixture && methods.includes("chat.abort"),
+    mediaBasePath: valid && (read || write) && (fixture || releases.has(hello?.server?.version)) &&
+      (basePath === undefined || (typeof basePath === "string" &&
+        /^(?:\/[\w.-]+)+$/.test(basePath) && !basePath.split("/").some(part => part === "." || part === "..")))
+      ? basePath ?? "" : null,
     maxPayload: Number.isSafeInteger(hello?.policy?.maxPayload) && hello.policy.maxPayload > 0
       ? Math.min(requestLimit, hello.policy.maxPayload) : requestLimit,
   };
@@ -46,8 +51,8 @@ function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isPng(bytes: Buffer): boolean {
-  if (bytes.length < 57 || bytes.subarray(0, 8).toString("hex") !== pngSignature) return false;
+export function isChatPng(bytes: Buffer): boolean {
+  if (bytes.length < 57 || bytes.length > chatPngLimit || bytes.subarray(0, 8).toString("hex") !== pngSignature) return false;
   let offset = 8;
   let hasData = false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -75,10 +80,10 @@ function isPng(bytes: Buffer): boolean {
 }
 
 export function decodeChatPng(content: string): Buffer | null {
-  if (content.length > Math.ceil(imageLimit / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) return null;
+  if (content.length > Math.ceil(chatPngLimit / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) return null;
   const bytes = Buffer.from(content, "base64");
   const canonical = bytes.toString("base64");
-  return bytes.length <= imageLimit && canonical.replace(/=+$/, "") === content.replace(/=+$/, "") && isPng(bytes)
+  return canonical.replace(/=+$/, "") === content.replace(/=+$/, "") && isChatPng(bytes)
     ? bytes : null;
 }
 

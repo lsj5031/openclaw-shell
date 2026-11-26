@@ -90,6 +90,11 @@ export class GatewaySocket {
     return this.phase === "ready" ? this.generation : null;
   }
 
+  get operatorHttpToken(): string | undefined {
+    return this.role === "operator" && this.phase === "ready"
+      ? this.credentials[this.credIndex]?.value : undefined;
+  }
+
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;

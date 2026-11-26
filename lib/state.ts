@@ -14,9 +14,9 @@ import {
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
-import { activeSnapshot, chatCapabilities, confirmedAbort, consumedUser, isAbortNoOp, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
+import { activeSnapshot, chatCapabilities, chatPngLimit, confirmedAbort, consumedUser, isAbortNoOp, isChatPng, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
-import { applyChatEvent, chatMessageId, commitMessage, historyMessages, prependHistoryPage, type Message } from "./model/timeline";
+import { applyChatEvent, chatMessageId, commitMessage, historyMessages, isInboundMediaReference, prependHistoryPage, type Message } from "./model/timeline";
 
 export interface SessionSummary {
   key: string;
@@ -1249,7 +1249,10 @@ function artifactHttpUrl(url: string, gateway?: string | null): string | null {
  * inbound media reference. The returned URL is safe to hand to the browser:
  * the Gateway token stays in this request and never reaches the URL.
  */
-async function resolveMediaTicketUrl(source: string, key: string, p: GatewayProfile | null): Promise<ArtifactLink | null> {
+async function resolveMediaTicketUrl(
+  source: string, key: string, p: GatewayProfile | null,
+  preview?: { basePath: string; signal: AbortSignal; token: string },
+): Promise<ArtifactLink | null> {
   if (!source || /^https?:/i.test(source)) return null;
   if (!p?.gatewayUrl || !key) return null;
   let gateway: URL;
@@ -1258,20 +1261,78 @@ async function resolveMediaTicketUrl(source: string, key: string, p: GatewayProf
   } catch {
     return null;
   }
-  const route = `${gateway.origin}${gateway.pathname.replace(/\/+$/, "")}/__openclaw__/assistant-media`;
+  const route = `${gateway.origin}${preview?.basePath || gateway.pathname.replace(/\/+$/, "")}/__openclaw__/assistant-media`;
   const meta = new URLSearchParams({ meta: "1", source, sessionKey: key });
-  const token = p.sharedGatewayToken ?? p.operatorToken;
+  const token = preview?.token ?? p.sharedGatewayToken ?? p.operatorToken;
   if (!token) return null;
   const headers = { Authorization: `Bearer ${token}` };
   try {
-    const response = await fetch(`${route}?${meta}`, { headers, redirect: "error", signal: AbortSignal.timeout(15000) });
+    const response = await fetch(`${route}?${meta}`, {
+      headers, redirect: "error", credentials: "omit", signal: preview?.signal ?? AbortSignal.timeout(15000),
+    });
     if (!response.ok) return null;
-    const result = await response.json() as { available?: unknown; mediaTicket?: unknown; mimeType?: unknown };
-    if (result.available !== true || typeof result.mediaTicket !== "string" || !result.mediaTicket) return null;
+    const result: {
+      available?: unknown; mediaTicket?: unknown; mimeType?: unknown;
+      sizeBytes?: unknown; mediaTicketExpiresAt?: unknown;
+    } | null = preview
+      ? JSON.parse((await readMediaBytes(response, 32 * 1024)).toString("utf8"))
+      : await response.json();
+    if (result?.available !== true || typeof result.mediaTicket !== "string" || !result.mediaTicket) return null;
+    if (preview && (result.mimeType !== "image/png" || typeof result.sizeBytes !== "number" ||
+      !Number.isSafeInteger(result.sizeBytes) ||
+      result.sizeBytes <= 0 || result.sizeBytes > chatPngLimit ||
+      typeof result.mediaTicketExpiresAt !== "string" ||
+      !(Date.parse(result.mediaTicketExpiresAt) > Date.now()))) return null;
     const ticket = new URLSearchParams({ source, sessionKey: key, mediaTicket: result.mediaTicket });
     return { url: `${route}?${ticket}`, mimeType: typeof result.mimeType === "string" ? result.mimeType : undefined };
-  } catch (error) {
-    log(`media ticket unavailable · ${String(error)}`);
+  } catch {
+    return null;
+  }
+}
+
+async function readMediaBytes(response: Response, limit: number): Promise<Buffer> {
+  const reader = response.body?.getReader();
+  if (!reader) throw Error("Missing media body");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (Number(response.headers.get("content-length")) > limit) throw Error("Media exceeds limit");
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return Buffer.concat(chunks, size);
+      size += value.byteLength;
+      if (size > limit) throw Error("Media exceeds limit");
+      chunks.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+export async function loadInboundPng(source: string, signal: AbortSignal): Promise<Buffer | null> {
+  const key = activeKey();
+  const gateway = profile();
+  const socket = operator;
+  const epoch = socket?.epoch;
+  const token = socket?.operatorHttpToken;
+  const basePath = chatPolicy().mediaBasePath;
+  const ready = operatorState() === "ready";
+  const viewIsCurrent = captureComposerView();
+  const current = () => !signal.aborted && viewIsCurrent() && operator === socket && socket?.epoch === epoch;
+  if (!ready || epoch == null || !token || basePath === null || !isInboundMediaReference(source) || !current()) return null;
+  try {
+    const ticket = await resolveMediaTicketUrl(source, key, gateway, { basePath, signal, token });
+    if (!ticket || !current()) return null;
+    const response = await fetch(ticket.url, {
+      headers: { Accept: "image/png" }, signal, redirect: "error", credentials: "omit", cache: "no-store",
+    });
+    if (!current() || response.status !== 200 || response.headers.get("content-type")?.split(";")[0]?.trim() !== "image/png") {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const bytes = await readMediaBytes(response, chatPngLimit);
+    return current() && isChatPng(bytes) ? bytes : null;
+  } catch {
     return null;
   }
 }
