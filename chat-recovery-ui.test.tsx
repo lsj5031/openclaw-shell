@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { expect, open, test } from "nsh/test";
-import { fixturePng, imageName, inboundPhoto, invalidPng, managedPng, prompt, secondPng } from "./tests/chat-recovery-peer";
+import { fixturePng, imageName, inboundPhoto, invalidPng, managedPng, progressText, prompt, secondPng, tailText } from "./tests/chat-recovery-peer";
 
 const editor = "label:Message OpenClaw";
 
@@ -111,6 +111,24 @@ test("a delayed Telegram ticket cannot fetch bytes after leaving its session", a
   await app.press("text:Leave and release ticket");
   expect(app.count("label:Open artifact delayed.png")).toBe(0);
   expect(app.texts()).toContain("Media requests 1");
+});
+
+test("retired progress appears once through commit, terminal replay and history", async () => {
+  const app = await openFixture();
+  await app.press("text:Publish retired progress");
+  expect(app.texts().filter(text => text === progressText).length).toBe(1);
+  await app.press("text:Refresh transcript");
+  expect(app.texts().filter(text => text === progressText).length).toBe(1);
+});
+
+test("terminal display keeps its tail and distinct same-run same-text transcript replies", async () => {
+  const app = await openFixture();
+  await app.press("text:Publish progress and tail");
+  expect(app.texts().filter(text => text === progressText).length).toBe(1);
+  expect(app.texts().filter(text => text === tailText).length).toBe(1);
+  await app.press("text:Refresh transcript");
+  expect(app.texts().filter(text => text === progressText).length).toBe(2);
+  expect(app.texts().filter(text => text === tailText).length).toBe(1);
 });
 
 test("the composer submits once and preserves text and replacement image through a held ACK", async () => {

@@ -34,6 +34,11 @@ mount(() => (
       <Button size="sm" onPress={() => { peer.showDelayedPhoto(); void loadHistory(false); }}>Show delayed photo</Button>
       <Button size="sm" onPress={() => { void openSession(""); peer.finishMedia(); }}>Leave and release ticket</Button>
     </View>
+    <View style={{ flexDirection: "row", gap: 6 }}>
+      <Button size="sm" onPress={() => peer.publishProgress(false)}>Publish retired progress</Button>
+      <Button size="sm" onPress={() => peer.publishProgress(true)}>Publish progress and tail</Button>
+      <Button size="sm" onPress={() => { peer.advanceHistory(); void loadHistory(false); }}>Refresh transcript</Button>
+    </View>
     <ChatWindow />
   </View>
 ));

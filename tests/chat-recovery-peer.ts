@@ -8,6 +8,8 @@ export const scope = { sessionKey: "fixture-chat", sessionId: "fixture-instance"
 export const managedPng = { name: "Managed.png", url: "https://example.invalid/managed.png" };
 export const invalidPng = { name: "Invalid.png", url: "https://example.invalid/invalid.png" };
 export const inboundPhoto = "photo---11111111-2222-3333-4444-555555555555.png";
+export const progressText = "Checking the release";
+export const tailText = "Release checked";
 
 type Request = { id: string; method: string; params: Record<string, any> };
 
@@ -27,6 +29,7 @@ export function installRecoveryPeer(changed: () => void) {
   const sends: Request[] = [];
   const stops: Request[] = [];
   const messages: Record<string, unknown>[] = [];
+  const nextHistory: Record<string, unknown>[] = [];
   const image = { type: "image", fileName: imageName, mimeType: "image/png", content: fixturePng };
   const user = (id: string, body: string, withImage = false) => ({
     id, role: "user", timestamp: 10 + messages.length,
@@ -164,6 +167,36 @@ export function installRecoveryPeer(changed: () => void) {
   };
   Object.assign(globalThis, { WebSocket: ScriptedSocket, fetch: fixtureFetch });
   return {
+    publishProgress: (withTail: boolean) => {
+      const socket = sockets.at(-1);
+      const run = { ...scope, runId: "progress-run" };
+      const text = (value: string) => ({ type: "text", text: value });
+      const progress = { role: "assistant", timestamp: 40, content: [text(progressText)] };
+      socket?.event("chat", {
+        ...run, seq: 40, state: "delta", deltaText: progressText, message: progress,
+      });
+      const stored = { ...progress, __openclaw: { id: "progress", seq: 4, runId: "source-progress-run", idempotencyKey: "progress-item" } };
+      messages.push(stored);
+      socket?.event("session.message", { ...scope, messageId: "progress", messageSeq: 4, message: stored });
+      if (withTail) {
+        nextHistory.push({ ...progress, timestamp: 41, __openclaw: {
+          id: "other-progress", seq: 5, runId: run.runId, idempotencyKey: "independent-item",
+        } });
+        nextHistory.push({ ...progress, timestamp: 42, content: [text(tailText)], __openclaw: {
+          id: "tail", seq: 6, runId: run.runId, idempotencyKey: "terminal-answer",
+        } });
+      }
+      const final = {
+        ...run, seq: 42, state: "final", message: {
+          ...progress, timestamp: 42, content: [text(withTail ? `${progressText}\n${tailText}` : progressText)],
+          openclawDisplayContent: withTail ? [text(tailText)] : [],
+          ...(withTail ? { __openclaw: { runId: run.runId, idempotencyKey: "terminal-answer" } } : {}),
+        },
+      };
+      socket?.event("chat", final);
+      socket?.event("chat", final);
+    },
+    advanceHistory: () => messages.push(...nextHistory.splice(0)),
     mediaRequests: () => mediaRequests,
     showDelayedPhoto: () => {
       messages.push({
