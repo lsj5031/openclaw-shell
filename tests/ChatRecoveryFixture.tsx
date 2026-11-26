@@ -1,5 +1,6 @@
 import { Button } from "../components/ui/button";
 import { Text, View, mount, signal } from "nsh";
+import { Window } from "nsh/desktop";
 import { activeKey, loadHistory, openSession, startScriptedChat } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
@@ -39,6 +40,14 @@ mount(() => (
       <Button size="sm" onPress={() => peer.publishProgress(false)}>Publish retired progress</Button>
       <Button size="sm" onPress={() => peer.publishProgress(true)}>Publish progress and tail</Button>
       <Button size="sm" onPress={() => { peer.advanceHistory(); void loadHistory(false); }}>Refresh transcript</Button>
+      <Button size="sm" onPress={() => setTimeout(() => { void openSession(""); }, 2400)}>Switch chat shortly</Button>
+      <Button size="sm" onPress={() => {
+        const window = Window.get("main");
+        setTimeout(() => {
+          window?.hide();
+          setTimeout(() => window?.show(), 450);
+        }, 900);
+      }}>Hide window briefly</Button>
     </View>
     <ChatWindow />
   </View>

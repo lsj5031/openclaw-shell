@@ -20,8 +20,10 @@ panel mark, the notification-area icon (`assets/claw.svg`), and the app icon
 (`assets/icon.png`).
 
 Replies are rendered by NSH's native `TextView`: headings, emphasis, lists,
-tables, links, and fenced code all arrive as real text. Historical attachments,
-`MEDIA:` lines, and file paths reported by tools appear as file cards. Opening
+tables, links, and fenced code all arrive as real text. PNG and JPEG previews
+appear inline when available. Select an image to enlarge it, and press Escape
+to return to the preview. Other attachments, `MEDIA:` lines, and file paths
+reported by tools appear as file cards. Opening
 a gateway-hosted PDF downloads it to `state/artifacts/` and opens it in your
 Windows PDF reader. Inline PDFs use the same reader. The card shows the saved
 path if Windows cannot open it.
@@ -96,6 +98,7 @@ npm test                        # Node: protocol, state, and logo geometry
 cargo test                      # native action and profile tests
 nsh test sidebar-ui.test.tsx    # headless window: grouped sessions and search
 nsh test timeline-ui.test.tsx   # headless window: Markdown and artifacts
+nsh test attachment-viewer-ui.test.tsx --target windows
 node tools/tier-b-check.mjs     # live Tier B round-trip (approved exe, shell running)
 node tools/tier-b-check.mjs --hostname  # prepare and run hostname with unrestricted access enabled
 ```
@@ -113,6 +116,8 @@ recovery of one user turn, Stop before the first token, and a follow-up with a
 fresh key. It also checks an indistinguishable drop with no admission. Neither
 case automatically resends. The fixture uses disposable storage and a simulated
 socket, with no Gateway installation required.
+The Windows attachment test uses the same synthetic histories and writes the
+inline and enlarged JPEG screenshots in order to `target/`.
 
 The composer keeps text and completed PNG chips in memory for each chat.
 Switching chats or reopening the window restores that draft. Entering Setup

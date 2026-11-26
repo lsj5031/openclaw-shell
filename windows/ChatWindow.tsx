@@ -17,10 +17,12 @@ import {
   openUrl,
   reduceMotion,
   signal,
+  windowSize,
 } from "nsh";
 import { decodeChatPng } from "../lib/gateway/chat-protocol";
-import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
-import type { Bounds, InputRef, ScrollEvent, ViewRef, ViewStyle } from "nsh";
+import { AlertDialog, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
+import { windowState } from "nsh/desktop";
+import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
 import { Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Server, Settings as SettingsIcon, Trash2, User, X } from "lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
@@ -38,6 +40,7 @@ import { Logo } from "../lib/ui/logo-mark";
 import { LOGO_CLAW, LOGO_INK, LOGO_REEF } from "../lib/ui/logo";
 import { Icon } from "../lib/ui/icons";
 import { useCopied } from "../lib/ui/copied";
+import { backdrop } from "../lib/ui/popup";
 import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
@@ -311,26 +314,27 @@ function splitArtifacts(text: string): RichPart[] {
 /** A file an agent produced: name, path, extension, and a copy/open action. */
 type CardFile = Omit<Extract<Block, { kind: "file" }>, "kind">;
 
-function ArtifactCard(props: { file: () => CardFile }) {
+function attachmentName(file: CardFile): string {
+  const source = file.name?.trim() || file.path;
+  const ticketPath = /\/(?:api\/(?:artifacts\/download|chat\/media)|__openclaw__\/assistant-media)(?:[/?#]|$)/i;
+  if (/^(?:data|blob):/i.test(source) || ticketPath.test(source)) return "Attachment";
+  const remote = /^(?:https?|media):\/\//i.test(source);
+  const path = remote ? source.split(/[?#]/, 1)[0] : source;
+  const raw = path?.split(/[\\/]/).pop();
+  if (!raw || (remote && !/\.\w{1,8}$/.test(raw))) return "Attachment";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function ArtifactCard(props: { file: () => CardFile; compact?: boolean }) {
   const copied = useCopied();
   const opening = signal(false);
   const savedPath = signal("");
   const sink = pressSink();
-  const name = () => {
-    const file = props.file();
-    const source = file.name?.trim() || file.path;
-    const ticketPath = /\/(?:api\/(?:artifacts\/download|chat\/media)|__openclaw__\/assistant-media)(?:[/?#]|$)/i;
-    if (/^(?:data|blob):/i.test(source) || ticketPath.test(source)) return "Attachment";
-    const remote = /^https?:\/\//i.test(source);
-    const path = remote ? source.split(/[?#]/, 1)[0] : source;
-    const raw = path?.split(/[\\/]/).pop();
-    if (!raw || (remote && !/\.\w{1,8}$/.test(raw))) return "Attachment";
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
-  };
+  const name = () => attachmentName(props.file());
   const extension = () => {
     const parts = name().split(".");
     if (parts.length > 1) return (parts.pop() || "file").toUpperCase();
@@ -368,40 +372,42 @@ function ArtifactCard(props: { file: () => CardFile }) {
   };
   return (
     <View
-      role="button"
-      accessibilityLabel={`Open artifact ${name()}`}
-      onPress={() => void press("open")}
-      focusable
+      role={props.compact ? undefined : "button"}
+      accessibilityLabel={props.compact ? undefined : `Open artifact ${name()}`}
+      onPress={props.compact ? undefined : () => void press("open")}
+      focusable={!props.compact}
       style={{
         width: "100%",
-        maxWidth: 540,
+        maxWidth: props.compact ? 360 : 540,
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingHorizontal: props.compact ? 0 : 10,
+        paddingVertical: props.compact ? 0 : 6,
         borderRadius: 10,
-        borderWidth: stroke.hairline,
+        borderWidth: props.compact ? 0 : stroke.hairline,
         borderColor: colors.line,
-        backgroundColor: colors.card,
+        backgroundColor: props.compact ? "transparent" : colors.card,
         ...pressTransition("background-color, opacity"),
       }}
-      hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-      activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
+      hoverStyle={props.compact ? undefined : { backgroundColor: colors.sidebarAccent }}
+      activeStyle={props.compact ? undefined : [sink.activeStyle, { opacity: 0.82 }]}
       focusVisibleStyle={focusRing()}
     >
-      <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.sidebarAccent }}>
-        <Icon icon={icon()} size={15} tint={colors.mutedForeground} />
-      </View>
+      <If when={!props.compact}>
+        <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.sidebarAccent }}>
+          <Icon icon={icon()} size={15} tint={colors.mutedForeground} />
+        </View>
+      </If>
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, numberOfLines: 1 }}>
+        <Text style={{ fontSize: props.compact ? 12 : 13, fontWeight: font.weight("label"), color: props.compact ? colors.mutedForeground : colors.foreground, numberOfLines: 1 }}>
           {name()}
         </Text>
         <If when={!!savedPath()}>
           <Text style={{ fontSize: 10, color: colors.mutedForeground, numberOfLines: 1 }}>{savedPath()}</Text>
         </If>
       </View>
-      <If when={opening() || (!name().includes(".") && extension() !== "FILE")}>
+      <If when={opening() || (!props.compact && !name().includes(".") && extension() !== "FILE")}>
         <Text style={{ fontSize: 10, color: colors.mutedForeground }}>{opening() ? "Working…" : extension()}</Text>
       </If>
       <IconButton
@@ -531,19 +537,53 @@ function previewMime(file: CardFile) {
     ? file.mimeType : null;
 }
 
+type ImagePreview =
+  | { stage: "decoding"; url: string }
+  | { stage: "ready"; url: string; size: PixelSize; viewing: boolean };
+
 function InlineImage(props: { file: () => CardFile }) {
-  const source = signal("");
+  const preview = signal<ImagePreview | null>(null);
+  const sources = computed(() => {
+    const url = preview()?.url;
+    return url ? [url] : [];
+  });
+  const ready = () => {
+    const image = preview();
+    return image?.stage === "ready" ? image : null;
+  };
+  const windowVisible = computed(() => {
+    const window = windowState();
+    return !window || (window.visible && !window.minimized);
+  });
+  let trigger: ViewRef | undefined;
+  let closeButton: ViewRef | undefined;
+  const name = () => attachmentName(props.file());
+  const artifact = () => ({ ...props.file(), data: undefined });
+  const ratio = () => {
+    const size = ready()?.size;
+    return size ? size.width / size.height : 1;
+  };
+  const fitWidth = () => Math.max(1, Math.min(windowSize().width - 48, (windowSize().height - 100) * ratio()));
+  const viewImage = (viewing: boolean) => {
+    const image = ready();
+    if (image && image.viewing !== viewing) preview.set({ ...image, viewing });
+  };
+  const dismiss = () => viewImage(false);
+  effect(() => {
+    if (!windowVisible()) dismiss();
+  });
   effect(() => {
     const file = props.file();
-    source.set("");
+    const current = captureComposerView();
+    preview.set(null);
     const mimeType = previewMime(file);
     if (!mimeType) return;
     const controller = new AbortController();
     let url = "";
     const show = (bytes: Uint8Array | null) => {
-      if (!bytes || controller.signal.aborted) return;
+      if (!bytes || controller.signal.aborted || !current()) return;
       url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: mimeType }));
-      source.set(url);
+      preview.set({ stage: "decoding", url });
     };
     cleanup(() => {
       controller.abort();
@@ -557,20 +597,68 @@ function InlineImage(props: { file: () => CardFile }) {
     cleanup(() => clearTimeout(timer));
     void loadInboundImage(file.path, mimeType, controller.signal).then(show).catch(() => {}).finally(() => clearTimeout(timer));
   });
+  const fail = (url: string) => {
+    if (preview()?.url !== url) return;
+    preview.set(null);
+    URL.revokeObjectURL(url);
+  };
   return (
-    <View style={{ gap: 4 }}>
-      <Each of={source() ? [source()] : []} key={(url) => url}>
+    <View style={{ gap: 4, minWidth: 0 }}>
+      <Each of={sources()} key={(url) => url}>
         {(image) => {
           const url = image();
-          return <Image src={url} fadeDuration={0}
-            onError={() => { if (source() === url) source.set(""); }}
-            accessibilityLabel={`Image ${props.file().name ?? props.file().path.split("/").at(-1)}`}
-            style={{ width: 96, height: 96, objectFit: "contain" }} />;
+          return (
+            <View
+              ref={(node) => { trigger = node; }}
+              role="button"
+              focusable={!!ready()}
+              accessible={!!ready()}
+              accessibilityLabel={ready() ? `Enlarge ${name()}` : undefined}
+              onPress={ready() ? () => {
+                trigger?.focus();
+                viewImage(true);
+              } : undefined}
+              focusVisibleStyle={focusRing()}
+              style={ready() ? {
+                width: Math.min(360, 240 * ratio()), maxWidth: "100%", aspectRatio: ratio(),
+                borderRadius: 8, overflow: "hidden", cursor: "zoom-in",
+                borderWidth: stroke.hairline, borderColor: colors.line,
+              } : { position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
+            >
+              <Image src={url} fadeDuration={0}
+                onLoad={({ size }) => {
+                  const image = preview();
+                  if (image?.stage === "decoding" && image.url === url) {
+                    preview.set({ stage: "ready", url, size, viewing: false });
+                  }
+                }}
+                onError={() => fail(url)}
+                style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", objectFit: "contain" }} />
+            </View>
+          );
         }}
       </Each>
-      <If when={!!source() && !!props.file().data && !props.file().artifactId}
-        else={<ArtifactCard file={() => ({ ...props.file(), data: undefined })} />}>
-        <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.file().name ?? props.file().path}</Text>
+      <ArtifactCard file={artifact} compact={!!ready()} />
+      <If when={!!ready()}>
+        <Dialog
+          open={ready()?.viewing ?? false}
+          animation="none"
+          accessibilityLabel={`Image ${name()}`}
+          onOpenChange={dismiss}
+          onOpen={() => closeButton?.focus()}
+          onClose={() => { if (windowVisible()) trigger?.focus(); }}
+          backdropStyle={backdrop()}
+          style={{ alignItems: "center", gap: 8, padding: 12, borderRadius: 10, backgroundColor: colors.card }}
+        >
+          <View style={{ width: Math.max(176, fitWidth()), flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: colors.foreground, numberOfLines: 1 }}>{name()}</Text>
+            <IconButton ref={(node) => { closeButton = node; }} size="sm" variant="ghost" icon={X}
+              accessibilityLabel="Close image viewer" onPress={dismiss} />
+          </View>
+          <Image src={ready()?.url ?? ""} fadeDuration={0} accessibilityLabel={name()}
+            onError={() => { const image = ready(); if (image) fail(image.url); }}
+            style={{ width: fitWidth(), height: fitWidth() / ratio(), objectFit: "contain" }} />
+        </Dialog>
       </If>
     </View>
   );
