@@ -30,9 +30,11 @@ export function chatCapabilities(hello: any, scripted = false) {
     nonempty(hello.server.namespace) && nonempty(hello.auth.principal)
     ? JSON.stringify([hello.server.namespace, hello.auth.principal]) : null;
   const fixture = fixtureOwner !== null && methods.includes("chat.history") && methods.includes("sessions.messages.subscribe");
+  const send = methods.includes("chat.send") &&
+    (fixture || (releases.has(hello?.server?.version) && (write || scopes.includes("operator.sessions.write"))));
   return {
-    text: write && methods.includes("chat.send") && (fixture || releases.has(hello?.server?.version)),
-    images: fixture && methods.includes("chat.send"),
+    text: send,
+    images: send,
     recoveryOwner: fixture ? fixtureOwner : null,
     stop: fixture && methods.includes("chat.abort"),
     maxPayload: Number.isSafeInteger(hello?.policy?.maxPayload) && hello.policy.maxPayload > 0

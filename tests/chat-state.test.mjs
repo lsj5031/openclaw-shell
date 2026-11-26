@@ -429,6 +429,78 @@ test("basic re-entry keeps fresh run evidence and reloads canonical replies afte
   assert.equal(state.canSubmitChat("Follow up", 0), true);
 });
 
+for (const order of ["refresh", "pagination", "commit first"]) {
+  test(`assistant transcript identity reconciles a live final through ${order}`, async (context) => {
+    setupFixture(context);
+    const scope = { sessionKey: "A", sessionId: "A-instance" };
+    const runId = "wire-run";
+    const idempotencyKey = "assistant-transcript-entry";
+    const content = [{ type: "text", text: "Same answer" }];
+    const durable = (id, key, seq) => ({
+      role: "assistant", content, timestamp: 100 + seq, idempotencyKey: key,
+      __openclaw: { id, idempotencyKey: key, seq },
+    });
+    const answer = durable("answer", idempotencyKey, 7);
+    const peer = durable("peer", "independent-transcript-entry", 8);
+    let finalPublished = false;
+    const selectors = [];
+    globalThis.fixtureRequest = async (method, params) => {
+      if (method === "sessions.list") return { sessions: [{ key: "A", sessionId: scope.sessionId }] };
+      if (method !== "chat.history" || params.sessionKey !== "A" || params.limit) return {};
+      selectors.push(params);
+      const messages = params.cursor === "before-peer" || (finalPublished && order === "refresh") ? [answer, peer] : [peer];
+      return { ...scope, messages, ...(params.cursor ? {} : { olderCursor: "before-peer" }) };
+    };
+    const socket = globalThis.fixtureSocket;
+    const emit = (event, payload) => socket.hooks.onEvent(event, { sessionKey: scope.sessionKey, ...payload }, socket, { epoch: socket.epoch });
+    socket.hooks.onHello(basicHello);
+    await new Promise(setImmediate);
+
+    emit("chat", { runId, seq: 40, state: "delta", message: { role: "assistant", content: "Partial" } });
+    const liveId = state.timeline().find(({ streaming }) => streaming).id;
+    if (order === "commit first") {
+      emit("session.message", { session: { sessionId: scope.sessionId }, messageId: "answer", message: answer });
+    }
+    finalPublished = true;
+    emit("chat", { runId, seq: 42, state: "final", message: {
+      role: "assistant", content, timestamp: 150, __openclaw: { runId, idempotencyKey },
+    } });
+    await new Promise(setImmediate);
+    assert.equal(selectors.length, 2);
+    if (order === "pagination") {
+      assert.equal(state.timeline().find(({ id }) => id === liveId)?.canonicalId, undefined);
+      await state.loadHistory(true);
+      assert.deepEqual(selectors.at(-1), { sessionKey: "A", cursor: "before-peer" });
+    }
+    assert.deepEqual(state.timeline().map(({ canonicalId }) => canonicalId).sort(), ["answer", "peer"]);
+    assert.deepEqual(turns(), ["Same answer", "Same answer"]);
+    assert.equal(state.timeline().find(({ canonicalId }) => canonicalId === "answer")?.id, liveId);
+    assert.ok(state.timeline().every(({ streaming, transient }) => !streaming && !transient));
+  });
+}
+
+test("PNG composer keeps its draft when a proven release rejects the request locally", async (context) => {
+  setupFixture(context);
+  globalThis.fixtureRequest = async method => {
+    if (method === "sessions.list") return { sessions: [{ key: "A" }] };
+    if (method === "chat.history") return { sessionKey: "A", sessionId: "A-instance", messages: [] };
+    assert.notEqual(method, "chat.send");
+    return {};
+  };
+  const socket = globalThis.fixtureSocket;
+  socket.hooks.onHello({ ...basicHello, policy: { maxPayload: 160 } });
+  await new Promise(setImmediate);
+  state.editDraft("Keep this prompt");
+  const image = new File([Buffer.from(fixturePng, "base64")], "fixture.png", { type: "image/png" });
+  await state.readDraftImages([image], state.captureComposerView());
+  const draft = state.composerDraft();
+  assert.equal(state.canSubmitChat(draft.text, draft.images.length), true);
+  assert.equal(state.submitComposerDraft(), null);
+  assert.equal(state.composerDraft(), draft);
+  assert.equal(draft.images.length, 1);
+  assert.match(state.sendErrors().A, /size limit/);
+});
+
 test("an unlinked live final survives history without its reply and reconciles on a later run-linked commit", async (context) => {
   setupFixture(context);
   const scope = { sessionKey: "A", sessionId: "A-instance" };

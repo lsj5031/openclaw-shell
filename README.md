@@ -121,11 +121,11 @@ text. Picker and paste share PNG validation and keep valid files from mixed
 batches. Enter sends and Shift+Enter inserts a newline. A local submission
 clears the captured draft, so a delayed acknowledgment cannot clear later edits.
 
-For the two pinned Gateway releases, Shell enables basic text chat when the
-authenticated operator advertises `chat.send` with write authorization.
-Image delivery, cross-connection receipt adoption, and Stop remain disabled
-for those releases pending qualification. The composer keeps unsupported
-images editable. **Delivery unconfirmed** offers review while the original
+For the two pinned Gateway releases, Shell enables text and PNG submission
+when the authenticated operator advertises `chat.send` with write authorization.
+The Gateway still enforces upload and session policy. Cross-connection receipt
+adoption and targeted Stop remain fixture-only pending live qualification.
+The composer keeps unsupported images editable. **Delivery unconfirmed** offers review while the original
 input is retained in memory. A replacement is a separate send and can duplicate
 a turn that the Gateway already accepted. See the chat compatibility record in
 `DESIGN.md` for the pinned source evidence.
