@@ -411,35 +411,45 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const runId = payload.runId ?? payload.run_id ?? full?.runId ?? undefined;
   const canonicalId = chatMessageId(full);
   const transcriptKey = assistantTranscriptKey(full);
+  const terminal = ["final", "error", "aborted"].includes(payload.state) || payload.final === true || payload.done === true;
+  const displayContent = terminal && full?.role === "assistant" && Array.isArray(full.openclawDisplayContent)
+    ? full.openclawDisplayContent : undefined;
 
   const runRows = runId ? list.filter((message) => sameAssistantRun(message, runId, canonicalId)) : [];
+  const activeStream = runRows.find((message) => message.streaming && !message.assistantTranscriptKey && !message.canonicalId);
   const keyedRows = transcriptKey ? list.filter((message) => message.role === "assistant" &&
     message.assistantTranscriptKey === transcriptKey) : [];
   const keyedRow = keyedRows.length === 1 && (!canonicalId || !keyedRows[0].canonicalId ||
     keyedRows[0].canonicalId === canonicalId) ? keyedRows[0] : undefined;
   const durable = keyedRow?.canonicalId && !keyedRow.transient ? keyedRow : undefined;
   const previous = transcriptKey
-    ? (keyedRow?.transient ? keyedRow : runRows.find((message) =>
-      message.streaming && !message.assistantTranscriptKey && !message.canonicalId))
-    : runId
+    ? (keyedRow?.transient ? keyedRow : activeStream)
+    : displayContent && !canonicalId
+      ? activeStream
+      : runId
       ? runRows.find((message) => message.transient) ?? (runRows.length === 1 ? runRows[0] : undefined)
       : list.find((message) => message.role === "assistant" && !message.runId && message.streaming);
   const seq = typeof payload.seq === "number" ? payload.seq : undefined;
   if (seq !== undefined && previous?.seq !== undefined && seq <= previous.seq) return list;
-  const snapshot = historyMessages({ messages: [full] }, opts)[0];
+  const snapshot = historyMessages({
+    messages: [displayContent ? { ...full, content: displayContent, text: undefined } : full],
+  }, opts)[0];
+  if (displayContent && !snapshot && payload.state === "final") {
+    return activeStream ? list.filter((message) => message !== activeStream) : list;
+  }
   const committed = snapshot?.canonicalId && previous?.transient
     ? list.find((message) => message !== previous && message.role === snapshot.role &&
       message.canonicalId === snapshot.canonicalId)
     : undefined;
-  const text = payload.deltaText ?? (typeof payload.delta === "string" ? payload.delta : payload.delta?.text ?? payload.delta?.content) ?? payload.text;
-  const terminal = ["final", "error", "aborted"].includes(payload.state) || payload.final === true || payload.done === true;
+  const text = displayContent ? undefined :
+    payload.deltaText ?? (typeof payload.delta === "string" ? payload.delta : payload.delta?.text ?? payload.delta?.content) ?? payload.text;
   const streaming = !terminal && (payload.state === "delta" || typeof text === "string");
   if (durable && (!previous?.streaming || !terminal ||
     durable.id !== durable.canonicalId || durable.seq !== undefined)) return list;
   if (previous && !previous.streaming && streaming) return list;
   const notice = payload.state === "error" ? String(payload.errorMessage ?? "Reply failed") : payload.state === "aborted" ? "Stopped" : undefined;
   if (!snapshot && !text && !previous && payload.state !== "error") return list;
-  let blocks = snapshot?.blocks ?? previous?.blocks ?? [];
+  let blocks = snapshot?.blocks ?? (displayContent ? [] : previous?.blocks ?? []);
   if (!snapshot && typeof text === "string") {
     if (payload.replace === true) blocks = [{ kind: "text", text }, ...blocks.filter((block) => block.kind !== "text")];
     else {
@@ -462,7 +472,7 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
     id, canonicalId: settledId, assistantTranscriptKey: transcriptKey ?? previous?.assistantTranscriptKey,
     role: snapshot?.role ?? "assistant", blocks, ts: previous?.ts ?? snapshot?.ts ?? Date.now(),
     runId, seq: seq ?? previous?.seq, streaming, transient: !!(runId || transcriptKey) && !settledId, notice,
-  }, !transcriptKey);
+  }, !transcriptKey && !displayContent);
   return transcriptKey ? reconcileAssistantTranscript(next, transcriptKey) : next;
 }
 
