@@ -33,6 +33,7 @@ mount(() => (
     <View style={{ flexDirection: "row", gap: 6 }}>
       <Button size="sm" onPress={() => { peer.showDelayedPhoto(); void loadHistory(false); }}>Show delayed photo</Button>
       <Button size="sm" onPress={() => { void openSession(""); peer.finishMedia(); }}>Leave and release ticket</Button>
+      <Button size="sm" onPress={() => { peer.showInboundJpeg(); void openSession(scope.sessionKey); }}>Open Telegram history</Button>
     </View>
     <View style={{ flexDirection: "row", gap: 6 }}>
       <Button size="sm" onPress={() => peer.publishProgress(false)}>Publish retired progress</Button>

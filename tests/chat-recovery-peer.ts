@@ -8,6 +8,9 @@ export const scope = { sessionKey: "fixture-chat", sessionId: "fixture-instance"
 export const managedPng = { name: "Managed.png", url: "https://example.invalid/managed.png" };
 export const invalidPng = { name: "Invalid.png", url: "https://example.invalid/invalid.png" };
 export const inboundPhoto = "photo---11111111-2222-3333-4444-555555555555.png";
+export const inboundJpeg = "photo---22222222-3333-4444-5555-666666666666.jpg";
+export const inboundJpegDocument = "scan---33333333-4444-5555-6666-777777777777.jpeg";
+export const fixtureJpeg = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0quP8c/8ALh/20/8AZa7CuE+I/wDzDP8Atr/7JX5zwviPq2bUqtr25v8A0lo+geC+ur6vzcvN1tfbXy7HN0VkUV+vf6w/9O/x/wCAT/qZ/wBP/wDyX/7Y/9k=";
 export const progressText = "Checking the release";
 export const tailText = "Release checked";
 
@@ -150,19 +153,26 @@ export function installRecoveryPeer(changed: () => void) {
     if (url.origin !== "http://127.0.0.1:1" || url.pathname !== "/dashboard/__openclaw__/assistant-media" ||
       url.searchParams.get("sessionKey") !== scope.sessionKey) throw Error("Unexpected media route");
     const source = url.searchParams.get("source");
+    const jpeg = /\.jpe?g$/.test(source ?? "");
+    const mimeType = jpeg ? "image/jpeg" : "image/png";
+    const jpegBytes = jpeg ? Uint8Array.from(Buffer.from(fixtureJpeg, "base64")) : undefined;
     if (url.searchParams.get("meta") === "1") {
       if (new Headers(init?.headers).get("authorization") !== "Bearer scripted") throw Error("Missing fixture auth");
       if (source?.endsWith("/delayed.png")) await new Promise<void>(resolve => { releaseMedia = resolve; });
       return new Response(JSON.stringify({
-        available: true, mediaTicket: "fixture-ticket", mimeType: "image/png",
-        sizeBytes: 70,
+        available: true, mediaTicket: "fixture-ticket", mimeType,
+        sizeBytes: jpegBytes?.length ?? 70,
         mediaTicketExpiresAt: "2099-01-01T00:00:00.000Z",
       }));
     }
     if (url.searchParams.get("mediaTicket") !== "fixture-ticket" ||
-      new Headers(init?.headers).has("authorization")) throw Error("Invalid ticket request");
-    return new Response(source?.endsWith(inboundPhoto) ? Uint8Array.from(Buffer.from(fixturePng, "base64")) : "invalid PNG", {
-      headers: { "content-type": "image/png" },
+      new Headers(init?.headers).has("authorization") || new Headers(init?.headers).get("accept") !== mimeType ||
+      init?.redirect !== "error" || init.credentials !== "omit") throw Error("Invalid ticket request");
+    const body = source?.endsWith("/missing.jpg") ? null
+      : source?.endsWith("/corrupt.jpg") ? "invalid JPEG"
+      : jpegBytes ?? (source?.endsWith(inboundPhoto) ? Uint8Array.from(Buffer.from(fixturePng, "base64")) : "invalid PNG");
+    return new Response(body, {
+      headers: { "content-type": mimeType },
     });
   };
   Object.assign(globalThis, { WebSocket: ScriptedSocket, fetch: fixtureFetch });
@@ -207,6 +217,22 @@ export function installRecoveryPeer(changed: () => void) {
       });
     },
     finishMedia: () => releaseMedia?.(),
+    showInboundJpeg: () => {
+      messages.push({
+        role: "user", timestamp: 35, content: "JPEG from Telegram",
+        __openclaw: { id: "telegram-jpeg", seq: 1, media: [
+          { path: `media://inbound/${inboundJpeg}`, contentType: "image/jpeg", kind: "image" },
+        ] },
+      });
+      nextHistory.push({
+        role: "user", timestamp: 36, content: "Album and document from Telegram",
+        __openclaw: { id: "telegram-album", seq: 2, media: [
+          { path: "media://inbound/corrupt.jpg", contentType: "image/jpeg" },
+          { path: "media://inbound/missing.jpg", contentType: "image/jpeg" },
+          { url: `media://inbound/${inboundJpegDocument}`, contentType: "image/jpeg", kind: "image" },
+        ] },
+      });
+    },
     showInboundPhotos: () => {
       messages.push({
         role: "user", timestamp: 35, content: "From Telegram",

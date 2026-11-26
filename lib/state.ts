@@ -16,6 +16,7 @@ import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGateway
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
 import { activeSnapshot, chatCapabilities, chatPngLimit, confirmedAbort, consumedUser, isAbortNoOp, isChatPng, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
+import { hasBoundedJpegFrame, type HistoryImageMime } from "./model/history-image";
 import { applyChatEvent, chatMessageId, commitMessage, historyMessages, isInboundMediaReference, prependHistoryPage, type Message } from "./model/timeline";
 
 export interface SessionSummary {
@@ -1251,7 +1252,7 @@ function artifactHttpUrl(url: string, gateway?: string | null): string | null {
  */
 async function resolveMediaTicketUrl(
   source: string, key: string, p: GatewayProfile | null,
-  preview?: { basePath: string; signal: AbortSignal; token: string },
+  preview?: { basePath: string; signal: AbortSignal; token: string; mimeType: HistoryImageMime },
 ): Promise<ArtifactLink | null> {
   if (!source || /^https?:/i.test(source)) return null;
   if (!p?.gatewayUrl || !key) return null;
@@ -1278,7 +1279,7 @@ async function resolveMediaTicketUrl(
       ? JSON.parse((await readMediaBytes(response, 32 * 1024)).toString("utf8"))
       : await response.json();
     if (result?.available !== true || typeof result.mediaTicket !== "string" || !result.mediaTicket) return null;
-    if (preview && (result.mimeType !== "image/png" || typeof result.sizeBytes !== "number" ||
+    if (preview && (result.mimeType !== preview.mimeType || typeof result.sizeBytes !== "number" ||
       !Number.isSafeInteger(result.sizeBytes) ||
       result.sizeBytes <= 0 || result.sizeBytes > chatPngLimit ||
       typeof result.mediaTicketExpiresAt !== "string" ||
@@ -1309,7 +1310,7 @@ async function readMediaBytes(response: Response, limit: number): Promise<Buffer
   }
 }
 
-export async function loadInboundPng(source: string, signal: AbortSignal): Promise<Buffer | null> {
+export async function loadInboundImage(source: string, mimeType: HistoryImageMime, signal: AbortSignal): Promise<Buffer | null> {
   const key = activeKey();
   const gateway = profile();
   const socket = operator;
@@ -1321,17 +1322,17 @@ export async function loadInboundPng(source: string, signal: AbortSignal): Promi
   const current = () => !signal.aborted && viewIsCurrent() && operator === socket && socket?.epoch === epoch;
   if (!ready || epoch == null || !token || basePath === null || !isInboundMediaReference(source) || !current()) return null;
   try {
-    const ticket = await resolveMediaTicketUrl(source, key, gateway, { basePath, signal, token });
+    const ticket = await resolveMediaTicketUrl(source, key, gateway, { basePath, signal, token, mimeType });
     if (!ticket || !current()) return null;
     const response = await fetch(ticket.url, {
-      headers: { Accept: "image/png" }, signal, redirect: "error", credentials: "omit", cache: "no-store",
+      headers: { Accept: mimeType }, signal, redirect: "error", credentials: "omit", cache: "no-store",
     });
-    if (!current() || response.status !== 200 || response.headers.get("content-type")?.split(";")[0]?.trim() !== "image/png") {
+    if (!current() || response.status !== 200 || response.headers.get("content-type")?.split(";")[0]?.trim() !== mimeType) {
       void response.body?.cancel().catch(() => {});
       return null;
     }
     const bytes = await readMediaBytes(response, chatPngLimit);
-    return current() && isChatPng(bytes) ? bytes : null;
+    return current() && (mimeType === "image/png" ? isChatPng(bytes) : hasBoundedJpegFrame(bytes)) ? bytes : null;
   } catch {
     return null;
   }

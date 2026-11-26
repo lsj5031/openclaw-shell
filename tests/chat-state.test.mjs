@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { fixturePng } from "./chat-recovery-peer.ts";
+import { fixtureJpeg, fixturePng, inboundJpeg } from "./chat-recovery-peer.ts";
 
 const existingProfile = {
   gatewayUrl: "wss://fixture.invalid",
@@ -63,6 +63,79 @@ const basicHello = {
   protocol: 4, server: { version: "2026.10.8" },
   auth: { role: "operator", scopes: ["operator.admin"] }, features: { methods: ["chat.history", "chat.send"] },
 };
+
+test("inbound JPEG requires scoped ticket metadata, matching media bytes and bounded dimensions", async (context) => {
+  setupFixture(context);
+  globalThis.fixtureRequest = async method => method === "sessions.list"
+    ? { sessions: [{ key: "A", isMain: true }] }
+    : { messages: [] };
+  const socket = globalThis.fixtureSocket;
+  socket.operatorHttpToken = "fixture-operator";
+  socket.hooks.onHello({ ...basicHello, controlUiBasePath: "/dashboard" });
+  await state.openSession("A");
+
+  const source = `media://inbound/${inboundJpeg}`;
+  const mimeType = "image/jpeg";
+  const bytes = Buffer.from(fixtureJpeg, "base64");
+  const oversizedFrame = Buffer.from(bytes);
+  oversizedFrame.writeUInt16BE(4097, oversizedFrame.indexOf(Buffer.from([0xff, 0xc0])) + 7);
+  const metadata = {
+    available: true, mimeType, sizeBytes: bytes.length, mediaTicket: "fixture-ticket",
+    mediaTicketExpiresAt: "2099-01-01T00:00:00.000Z",
+  };
+  const byteLimit = 2 * 1024 * 1024;
+  const jpegAppSegment = Buffer.alloc(0x10001);
+  jpegAppSegment.writeUInt16BE(0xffef);
+  jpegAppSegment.writeUInt16BE(0xffff, 2);
+  const oversizedBody = Buffer.concat([bytes.subarray(0, 2), ...Array(32).fill(jpegAppSegment), bytes.subarray(2)]);
+  const reply = (body = bytes, type = mimeType, init = {}) =>
+    new Response(body, { headers: { "content-type": type }, ...init });
+  const cases = [
+    { name: "valid", expected: bytes },
+    { name: "metadata MIME mismatch", meta: { mimeType: "image/png" } },
+    { name: "unavailable", meta: { available: false } },
+    { name: "expired ticket", meta: { mediaTicketExpiresAt: "2000-01-01T00:00:00.000Z" } },
+    { name: "oversized metadata", meta: { sizeBytes: byteLimit + 1 } },
+    { name: "HTTP MIME mismatch", body: () => reply(bytes, "image/png") },
+    { name: "HTTP failure", body: () => reply(bytes, mimeType, { status: 404 }) },
+    { name: "wrong bytes", body: () => reply(Buffer.from(fixturePng, "base64")) },
+    { name: "truncated JPEG", body: () => reply(bytes.subarray(0, -2)) },
+    { name: "oversized frame", body: () => reply(oversizedFrame) },
+    { name: "oversized response stream", body: () => reply(oversizedBody) },
+    { name: "failed request", body: () => { throw Error("Fixture download failed"); } },
+  ];
+  const realFetch = globalThis.fetch;
+  context.after(() => { globalThis.fetch = realFetch; });
+  for (const entry of cases) {
+    const requests = [];
+    globalThis.fetch = async (url, init) => {
+      requests.push({ url: new URL(url), init });
+      return requests.length === 1 ? Response.json({ ...metadata, ...entry.meta }) : (entry.body ?? reply)();
+    };
+    const signal = new AbortController().signal;
+    const received = await state.loadInboundImage(source, mimeType, signal);
+    if (entry.expected) assert.ok(received?.equals(entry.expected), entry.name);
+    else assert.ok(received === null, entry.name);
+    assert.equal(requests.length, entry.meta ? 1 : 2, entry.name);
+    for (const { url, init } of requests) {
+      assert.equal(url.origin, "https://fixture.invalid");
+      assert.equal(url.pathname, "/dashboard/__openclaw__/assistant-media");
+      assert.equal(url.searchParams.get("sessionKey"), "A");
+      assert.equal(url.searchParams.get("source"), source);
+      assert.equal(url.searchParams.has("token"), false);
+      assert.equal(init.signal, signal);
+      assert.equal(init.redirect, "error");
+      assert.equal(init.credentials, "omit");
+    }
+    assert.equal(requests[0].url.searchParams.get("meta"), "1");
+    assert.deepEqual(requests[0].init.headers, { Authorization: "Bearer fixture-operator" });
+    assert.equal(requests[0].url.searchParams.has("mediaTicket"), false);
+    if (requests[1]) {
+      assert.equal(requests[1].url.searchParams.get("mediaTicket"), "fixture-ticket");
+      assert.deepEqual(requests[1].init.headers, { Accept: mimeType });
+    }
+  }
+});
 
 function setupFixture(context, initialState = {}) {
   const bridge = globalThis.fixtureNative;
