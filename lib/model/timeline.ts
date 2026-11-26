@@ -399,12 +399,18 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const canonicalId = chatMessageId(full);
   const transcriptKey = assistantTranscriptKey(full);
 
-  const runRows = runId ? list.filter((message) => sameAssistantRun(message, runId, canonicalId) &&
-    (!transcriptKey || (message.transient && !message.assistantTranscriptKey) ||
-      (!!canonicalId && message.canonicalId === canonicalId))) : [];
-  const previous = runId
-    ? runRows.find((message) => message.transient) ?? (runRows.length === 1 ? runRows[0] : undefined)
-    : list.find((message) => message.role === "assistant" && !message.runId && message.streaming);
+  const runRows = runId ? list.filter((message) => sameAssistantRun(message, runId, canonicalId)) : [];
+  const keyedRows = transcriptKey ? list.filter((message) => message.role === "assistant" &&
+    message.assistantTranscriptKey === transcriptKey) : [];
+  const keyedRow = keyedRows.length === 1 && (!canonicalId || !keyedRows[0].canonicalId ||
+    keyedRows[0].canonicalId === canonicalId) ? keyedRows[0] : undefined;
+  const durable = keyedRow?.canonicalId && !keyedRow.transient ? keyedRow : undefined;
+  const previous = transcriptKey
+    ? (keyedRow?.transient ? keyedRow : runRows.find((message) =>
+      message.streaming && !message.assistantTranscriptKey && !message.canonicalId))
+    : runId
+      ? runRows.find((message) => message.transient) ?? (runRows.length === 1 ? runRows[0] : undefined)
+      : list.find((message) => message.role === "assistant" && !message.runId && message.streaming);
   const seq = typeof payload.seq === "number" ? payload.seq : undefined;
   if (seq !== undefined && previous?.seq !== undefined && seq <= previous.seq) return list;
   const snapshot = historyMessages({ messages: [full] }, opts)[0];
@@ -415,6 +421,8 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const text = payload.deltaText ?? (typeof payload.delta === "string" ? payload.delta : payload.delta?.text ?? payload.delta?.content) ?? payload.text;
   const terminal = ["final", "error", "aborted"].includes(payload.state) || payload.final === true || payload.done === true;
   const streaming = !terminal && (payload.state === "delta" || typeof text === "string");
+  if (durable && (!previous?.streaming || !terminal ||
+    durable.id !== durable.canonicalId || durable.seq !== undefined)) return list;
   if (previous && !previous.streaming && streaming) return list;
   const notice = payload.state === "error" ? String(payload.errorMessage ?? "Reply failed") : payload.state === "aborted" ? "Stopped" : undefined;
   if (!snapshot && !text && !previous && payload.state !== "error") return list;
@@ -428,15 +436,20 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
       else blocks.push({ kind: "text", text });
     }
   }
+  if (durable && previous && transcriptKey) {
+    return reconcileAssistantTranscript(list.map((message) => message === previous ? {
+      ...previous, blocks, assistantTranscriptKey: transcriptKey, seq: seq ?? previous.seq, streaming: false,
+    } : message), transcriptKey);
+  }
   const settledId = snapshot?.canonicalId ?? previous?.canonicalId;
   const liveId = runId ? `live-${runId}` : snapshot?.id;
   const id = committed?.id ?? previous?.id ?? settledId ??
-    (runId && list.some((message) => message.id === liveId) ? undefined : liveId) ?? `live-${crypto.randomUUID()}`;
+    (list.some((message) => message.id === liveId) ? undefined : liveId) ?? `live-${crypto.randomUUID()}`;
   const next = upsert(committed ? list.filter((message) => message !== previous) : list, {
     id, canonicalId: settledId, assistantTranscriptKey: transcriptKey ?? previous?.assistantTranscriptKey,
     role: snapshot?.role ?? "assistant", blocks, ts: previous?.ts ?? snapshot?.ts ?? Date.now(),
-    runId, seq: seq ?? previous?.seq, streaming, transient: !!runId && !settledId, notice,
-  });
+    runId, seq: seq ?? previous?.seq, streaming, transient: !!(runId || transcriptKey) && !settledId, notice,
+  }, !transcriptKey);
   return transcriptKey ? reconcileAssistantTranscript(next, transcriptKey) : next;
 }
 
