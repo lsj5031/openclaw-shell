@@ -186,6 +186,18 @@ function blockOf(part: any, results: Map<string, { text: string; isError: boolea
 }
 
 type PdfScope = { session: string; run: string; seq: number };
+
+export function isInboundMediaReference(source: string): boolean {
+  const match = /^media:\/\/inbound\/([^/?#]+)$/i.exec(source);
+  if (!match) return false;
+  try {
+    const id = decodeURIComponent(match[1]);
+    return id !== "." && id !== ".." && !/[\/\\\x00-\x1f\x7f]/.test(id);
+  } catch {
+    return false;
+  }
+}
+
 type PdfListing = PdfScope & { paths: string[] };
 type PdfReference = PdfScope & { original: string; matches: Set<string> };
 const pdfListings = new WeakMap<Message[], PdfListing[]>();
@@ -337,7 +349,8 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
     if (Array.isArray(inbound)) {
       for (const item of inbound) {
         if (!item || typeof item !== "object") continue;
-        const url = typeof item.url === "string" ? item.url.trim() : "";
+        const url = typeof item.url === "string" && item.url.trim() ? item.url.trim() :
+          typeof item.path === "string" && isInboundMediaReference(item.path.trim()) ? item.path.trim() : "";
         if (!url) continue;
         const kind = typeof item.kind === "string" ? item.kind : "";
         const mimeType = typeof item.contentType === "string" ? item.contentType : undefined;

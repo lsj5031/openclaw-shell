@@ -41,7 +41,7 @@ import { useCopied } from "../lib/ui/copied";
 import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
-import { type Block, type Message as ChatMessage, textOf } from "../lib/model/timeline";
+import { type Block, type Message as ChatMessage, isInboundMediaReference, textOf } from "../lib/model/timeline";
 import {
   acceptPlaintext,
   activeKey,
@@ -63,6 +63,7 @@ import {
   forgetGateway,
   hasOlderHistory,
   loadHistory,
+  loadInboundPng,
   loadMoreSessions,
   moreSessions,
   newSession,
@@ -526,24 +527,39 @@ function DayDivider(props: { label: string }) {
 function InlinePng(props: { file: () => CardFile }) {
   const source = signal("");
   effect(() => {
-    const data = props.file().data;
-    const bytes = data && decodeChatPng(data);
-    if (!bytes) {
-      source.set("");
+    const file = props.file();
+    source.set("");
+    const controller = new AbortController();
+    let url = "";
+    const show = (bytes: Uint8Array | null) => {
+      if (!bytes || controller.signal.aborted) return;
+      url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+      source.set(url);
+    };
+    cleanup(() => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    });
+    if (file.data) {
+      show(decodeChatPng(file.data));
       return;
     }
-    const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
-    source.set(url);
-    cleanup(() => URL.revokeObjectURL(url));
+    const timer = setTimeout(() => controller.abort(), 15000);
+    cleanup(() => clearTimeout(timer));
+    void loadInboundPng(file.path, controller.signal).then(show).catch(() => {}).finally(() => clearTimeout(timer));
   });
   return (
     <View style={{ gap: 4 }}>
-      <If when={!!source()}>
-        <Image src={source()} fadeDuration={0}
-          accessibilityLabel={`Image ${props.file().name ?? props.file().path}`}
-          style={{ width: 96, height: 96, objectFit: "contain" }} />
-      </If>
-      <If when={!!source() && !props.file().artifactId}
+      <Each of={source() ? [source()] : []} key={(url) => url}>
+        {(image) => {
+          const url = image();
+          return <Image src={url} fadeDuration={0}
+            onError={() => { if (source() === url) source.set(""); }}
+            accessibilityLabel={`Image ${props.file().name ?? props.file().path.split("/").at(-1)}`}
+            style={{ width: 96, height: 96, objectFit: "contain" }} />;
+        }}
+      </Each>
+      <If when={!!source() && !!props.file().data && !props.file().artifactId}
         else={<ArtifactCard file={() => ({ ...props.file(), data: undefined })} />}>
         <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{props.file().name ?? props.file().path}</Text>
       </If>
@@ -566,7 +582,8 @@ function MessageBlocks(props: { message: ChatMessage }) {
             </View>
           ) : block().kind === "file" ? (
             <View style={{ marginTop: 4 }}>
-              <If when={(block() as CardFile).mimeType === "image/png" && !!(block() as CardFile).data}
+              <If when={(block() as CardFile).mimeType === "image/png" &&
+                (!!(block() as CardFile).data || isInboundMediaReference((block() as CardFile).path))}
                 else={<ArtifactCard file={() => block() as CardFile} />}>
                 <InlinePng file={() => block() as CardFile} />
               </If>

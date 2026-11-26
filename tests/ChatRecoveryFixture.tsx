@@ -1,6 +1,6 @@
 import { Button } from "../components/ui/button";
 import { Text, View, mount, signal } from "nsh";
-import { activeKey, loadHistory, startScriptedChat } from "../lib/state";
+import { activeKey, loadHistory, openSession, startScriptedChat } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
 import { installRecoveryPeer, scope } from "./chat-recovery-peer";
@@ -27,6 +27,12 @@ mount(() => (
     <View style={{ flexDirection: "row", gap: 6 }}>
       <Button size="sm" onPress={peer.completeBeforeHistory}>Finish before recovery history</Button>
       <Button size="sm" onPress={peer.showArtifactExamples}>Show PNG artifacts</Button>
+      <Button size="sm" onPress={() => { peer.showInboundPhotos(); void loadHistory(false); }}>Show Telegram photos</Button>
+      <Text>{(revision(), `Media requests ${peer.mediaRequests()}`)}</Text>
+    </View>
+    <View style={{ flexDirection: "row", gap: 6 }}>
+      <Button size="sm" onPress={() => { peer.showDelayedPhoto(); void loadHistory(false); }}>Show delayed photo</Button>
+      <Button size="sm" onPress={() => { void openSession(""); peer.finishMedia(); }}>Leave and release ticket</Button>
     </View>
     <ChatWindow />
   </View>

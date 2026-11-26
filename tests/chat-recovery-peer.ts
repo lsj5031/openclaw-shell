@@ -1,3 +1,5 @@
+import { Buffer } from "buffer";
+
 export const fixturePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQSFjwHwADpAIQs3+0EAAAAABJRU5ErkJggg==";
 export const secondPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN4sEDhPwAGpAKgyYVqegAAAABJRU5ErkJggg==";
 export const prompt = "Recover this PNG";
@@ -5,6 +7,7 @@ export const imageName = "recovery.png";
 export const scope = { sessionKey: "fixture-chat", sessionId: "fixture-instance" };
 export const managedPng = { name: "Managed.png", url: "https://example.invalid/managed.png" };
 export const invalidPng = { name: "Invalid.png", url: "https://example.invalid/invalid.png" };
+export const inboundPhoto = "photo---11111111-2222-3333-4444-555555555555.png";
 
 type Request = { id: string; method: string; params: Record<string, any> };
 
@@ -15,6 +18,8 @@ export function installRecoveryPeer(changed: () => void) {
   let active = "";
   let completeBeforeHistory = false;
   let holdAck = false;
+  let mediaRequests = 0;
+  let releaseMedia: (() => void) | undefined;
   let pendingAck: (() => void) | undefined;
   let pendingStop: (() => void) | undefined;
   const activeRuns = new Set<string>();
@@ -55,6 +60,7 @@ export function installRecoveryPeer(changed: () => void) {
       if (method === "connect") {
         this.respond(id, {
           type: "hello-ok", protocol: 4, server: { version: "shell-scripted", namespace: "fixture-boot" },
+          controlUiBasePath: "/dashboard",
           auth: { role: "operator", scopes: ["operator.admin"], principal: "fixture-operator" },
           features: { methods: ["chat.history", "chat.send", "chat.abort", "sessions.messages.subscribe"] },
         });
@@ -134,8 +140,49 @@ export function installRecoveryPeer(changed: () => void) {
     }
   }
 
-  Object.assign(globalThis, { WebSocket: ScriptedSocket });
+  const fixtureFetch = async (input: string, init?: RequestInit) => {
+    mediaRequests++;
+    changed();
+    const url = new URL(input);
+    if (url.origin !== "http://127.0.0.1:1" || url.pathname !== "/dashboard/__openclaw__/assistant-media" ||
+      url.searchParams.get("sessionKey") !== scope.sessionKey) throw Error("Unexpected media route");
+    const source = url.searchParams.get("source");
+    if (url.searchParams.get("meta") === "1") {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer scripted") throw Error("Missing fixture auth");
+      if (source?.endsWith("/delayed.png")) await new Promise<void>(resolve => { releaseMedia = resolve; });
+      return new Response(JSON.stringify({
+        available: true, mediaTicket: "fixture-ticket", mimeType: "image/png",
+        sizeBytes: 70,
+        mediaTicketExpiresAt: "2099-01-01T00:00:00.000Z",
+      }));
+    }
+    if (url.searchParams.get("mediaTicket") !== "fixture-ticket" ||
+      new Headers(init?.headers).has("authorization")) throw Error("Invalid ticket request");
+    return new Response(source?.endsWith(inboundPhoto) ? Uint8Array.from(Buffer.from(fixturePng, "base64")) : "invalid PNG", {
+      headers: { "content-type": "image/png" },
+    });
+  };
+  Object.assign(globalThis, { WebSocket: ScriptedSocket, fetch: fixtureFetch });
   return {
+    mediaRequests: () => mediaRequests,
+    showDelayedPhoto: () => {
+      messages.push({
+        role: "user", timestamp: 35, content: "Delayed from Telegram",
+        __openclaw: { id: "delayed-input", seq: 2, media: [
+          { path: "media://inbound/delayed.png", contentType: "image/png" },
+        ] },
+      });
+    },
+    finishMedia: () => releaseMedia?.(),
+    showInboundPhotos: () => {
+      messages.push({
+        role: "user", timestamp: 35, content: "From Telegram",
+        __openclaw: { id: "telegram-input", seq: 1, media: [
+          { path: `media://inbound/${inboundPhoto}`, contentType: "image/png" },
+          { url: "media://inbound/corrupt.png", contentType: "image/png" },
+        ] },
+      });
+    },
     completeBeforeHistory: () => { completeBeforeHistory = true; },
     showArtifactExamples: () => sockets.at(-1)?.event("session.message", { ...scope, messageId: "png-examples", message: {
       role: "assistant", timestamp: 30, content: [
