@@ -252,7 +252,15 @@ function recoverPdfBlocks(message: Message, listings: PdfListing[]): Message {
 
 export function prependHistoryPage(earlier: Message[], existing: Message[]): Message[] {
   const listings = pdfListings.get(earlier) ?? [];
-  return existing.reduce((list, message) => upsert(list, recoverPdfBlocks(message, listings)), earlier);
+  return existing.reduce((list, message) => {
+    const runId = message.runId;
+    const candidates = message.transient && !message.canonicalId && runId &&
+      !existing.some(other => other !== message && sameAssistantRun(other, runId))
+      ? earlier.filter(other => sameAssistantRun(other, runId))
+      : [];
+    const allowRunMatch = candidates.length === 1 && !!candidates[0].canonicalId;
+    return upsert(list, recoverPdfBlocks(message, listings), allowRunMatch);
+  }, earlier);
 }
 
 export function chatMessageId(raw: any): string | undefined {
@@ -416,12 +424,12 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   });
 }
 
-export function upsert(list: Message[], message: Message): Message[] {
+export function upsert(list: Message[], message: Message, allowRunMatch = true): Message[] {
   let index = list.findIndex((existing) => existing.role === message.role && (
     message.canonicalId && existing.canonicalId ? message.canonicalId === existing.canonicalId : existing.id === message.id
   ));
   const runId = message.runId;
-  if (index < 0 && runId && message.role === "assistant") {
+  if (index < 0 && allowRunMatch && runId && message.role === "assistant") {
     const matches = list.filter((existing) => sameAssistantRun(existing, runId, message.canonicalId));
     if (matches.length === 1 && (matches[0].transient || message.transient)) index = list.indexOf(matches[0]);
   }

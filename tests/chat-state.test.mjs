@@ -466,6 +466,47 @@ test("an unlinked live final survives history without its reply and reconciles o
   assert.ok(!linked.streaming && !linked.transient);
 });
 
+for (const overlap of [false, true]) {
+  test(`history refresh with ${overlap ? "one canonical overlap" : "no rows"} preserves ambiguous same-run replies`, async (context) => {
+    setupFixture(context);
+    const scope = { sessionKey: "A", sessionId: "A-instance" };
+    const runId = "shared-run";
+    const reply = { role: "assistant", content: "Same answer" };
+    const answer = { ...reply, id: "answer", runId, timestamp: 100 };
+    const peer = { ...reply, id: "peer", runId, timestamp: 300 };
+    const refresh = Promise.withResolvers();
+    let historyReads = 0;
+    globalThis.fixtureRequest = async (method) => {
+      if (method === "sessions.list") return { sessions: [{ key: "A", sessionId: scope.sessionId }] };
+      if (method === "chat.history") return ++historyReads === 1
+        ? { ...scope, messages: [answer, peer] }
+        : refresh.promise;
+      return {};
+    };
+    const socket = globalThis.fixtureSocket;
+    socket.hooks.onHello(basicHello);
+    await new Promise(setImmediate);
+    socket.hooks.onEvent("chat", {
+      ...scope, runId, state: "final", message: { ...reply, timestamp: 200 },
+    }, socket, { epoch: socket.epoch });
+    assert.equal(historyReads, 2);
+    assert.equal(state.loadingHistory(), true);
+
+    const rows = () => state.timeline().map(({ id, canonicalId, ts, streaming }) => [id, canonicalId, ts, !!streaming]);
+    const expected = [
+      ["answer", "answer", 100, false],
+      ["live-shared-run", undefined, 200, false],
+      ["peer", "peer", 300, false],
+    ];
+    assert.deepEqual(rows(), expected);
+    refresh.resolve({ ...scope, messages: overlap ? [answer] : [] });
+    await new Promise(setImmediate);
+    assert.equal(state.loadingHistory(), false);
+    assert.deepEqual(rows(), expected);
+    assert.deepEqual(turns(), ["Same answer", "Same answer", "Same answer"]);
+  });
+}
+
 test("first-chat creation migrates the current empty-view draft and fences a stale create", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQSFjwHwADpAIQs3+0EAAAAABJRU5ErkJggg==", "base64");
   const image = new File([png], "first.png", { type: "image/png" });
