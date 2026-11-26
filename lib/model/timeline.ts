@@ -23,6 +23,7 @@ export interface Message {
   streaming?: boolean;
   runId?: string;
   seq?: number;
+  assistantTranscriptKey?: string;
   transient?: boolean;
   notice?: string;
 }
@@ -252,20 +253,29 @@ function recoverPdfBlocks(message: Message, listings: PdfListing[]): Message {
 
 export function prependHistoryPage(earlier: Message[], existing: Message[]): Message[] {
   const listings = pdfListings.get(earlier) ?? [];
-  return existing.reduce((list, message) => {
+  const transcriptKeys = new Set<string>();
+  const merged = existing.reduce((list, message) => {
+    if (message.transient && message.assistantTranscriptKey) transcriptKeys.add(message.assistantTranscriptKey);
     const runId = message.runId;
-    const candidates = message.transient && !message.canonicalId && runId &&
+    const candidates = message.transient && !message.canonicalId && !message.assistantTranscriptKey && runId &&
       !existing.some(other => other !== message && sameAssistantRun(other, runId))
       ? earlier.filter(other => sameAssistantRun(other, runId))
       : [];
     const allowRunMatch = candidates.length === 1 && !!candidates[0].canonicalId;
     return upsert(list, recoverPdfBlocks(message, listings), allowRunMatch);
   }, earlier);
+  return [...transcriptKeys].reduce(reconcileAssistantTranscript, merged);
 }
 
 export function chatMessageId(raw: any): string | undefined {
   const id = raw?.__openclaw?.id ?? raw?.id;
   return typeof id === "string" && id ? id : undefined;
+}
+
+function assistantTranscriptKey(raw: any): string | undefined {
+  if (raw?.role !== "assistant") return undefined;
+  const key = raw.__openclaw?.idempotencyKey ?? raw.idempotencyKey;
+  return typeof key === "string" && key.trim() ? key : undefined;
 }
 
 export function historyMessages(payload: unknown, opts: ReduceOptions): Message[] {
@@ -351,6 +361,7 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
     const message: Message = {
       id: String(canonicalId ?? raw?.responseId ?? `h-${raw?.timestamp ?? 0}-${raw?.__openclaw?.seq ?? index}`),
       canonicalId,
+      assistantTranscriptKey: assistantTranscriptKey(raw),
       runId: raw?.runId ?? raw?.__openclaw?.runId,
       role,
       blocks,
@@ -365,6 +376,7 @@ export function historyMessages(payload: unknown, opts: ReduceOptions): Message[
     } else {
       const existing = out[existingIndex];
       message.blocks = preserveFiles(message.blocks, existing.blocks);
+      message.assistantTranscriptKey ??= existing.assistantTranscriptKey;
       out[existingIndex] = message;
     }
   });
@@ -385,8 +397,11 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const full = payload.message ?? payload;
   const runId = payload.runId ?? payload.run_id ?? full?.runId ?? undefined;
   const canonicalId = chatMessageId(full);
+  const transcriptKey = assistantTranscriptKey(full);
 
-  const runRows = runId ? list.filter((message) => sameAssistantRun(message, runId, canonicalId)) : [];
+  const runRows = runId ? list.filter((message) => sameAssistantRun(message, runId, canonicalId) &&
+    (!transcriptKey || (message.transient && !message.assistantTranscriptKey) ||
+      (!!canonicalId && message.canonicalId === canonicalId))) : [];
   const previous = runId
     ? runRows.find((message) => message.transient) ?? (runRows.length === 1 ? runRows[0] : undefined)
     : list.find((message) => message.role === "assistant" && !message.runId && message.streaming);
@@ -417,11 +432,24 @@ export function applyChatEvent(list: Message[], payload: any, opts: ReduceOption
   const liveId = runId ? `live-${runId}` : snapshot?.id;
   const id = committed?.id ?? previous?.id ?? settledId ??
     (runId && list.some((message) => message.id === liveId) ? undefined : liveId) ?? `live-${crypto.randomUUID()}`;
-  return upsert(committed ? list.filter((message) => message !== previous) : list, {
-    id, canonicalId: settledId,
+  const next = upsert(committed ? list.filter((message) => message !== previous) : list, {
+    id, canonicalId: settledId, assistantTranscriptKey: transcriptKey ?? previous?.assistantTranscriptKey,
     role: snapshot?.role ?? "assistant", blocks, ts: previous?.ts ?? snapshot?.ts ?? Date.now(),
     runId, seq: seq ?? previous?.seq, streaming, transient: !!runId && !settledId, notice,
   });
+  return transcriptKey ? reconcileAssistantTranscript(next, transcriptKey) : next;
+}
+
+function reconcileAssistantTranscript(list: Message[], key: string): Message[] {
+  const matching = list.filter((message) => message.role === "assistant" && message.assistantTranscriptKey === key);
+  if (matching.length !== 2) return list;
+  const live = matching.find((message) => message.transient && !message.canonicalId && !message.streaming);
+  const durable = matching.find((message) => !!message.canonicalId && !message.transient);
+  if (!live || !durable) return list;
+  return list.filter((message) => message !== live).map((message) => message === durable ? {
+    ...durable, id: live.id, runId: live.runId ?? durable.runId, seq: live.seq ?? durable.seq,
+    blocks: preserveFiles(durable.blocks, live.blocks),
+  } : message);
 }
 
 export function upsert(list: Message[], message: Message, allowRunMatch = true): Message[] {
@@ -430,7 +458,8 @@ export function upsert(list: Message[], message: Message, allowRunMatch = true):
   ));
   const runId = message.runId;
   if (index < 0 && allowRunMatch && runId && message.role === "assistant") {
-    const matches = list.filter((existing) => sameAssistantRun(existing, runId, message.canonicalId));
+    const matches = list.filter((existing) => sameAssistantRun(existing, runId, message.canonicalId) &&
+      !(existing.transient && existing.assistantTranscriptKey) && !(message.transient && message.assistantTranscriptKey));
     if (matches.length === 1 && (matches[0].transient || message.transient)) index = list.indexOf(matches[0]);
   }
   if (index < 0) return [...list, message];
@@ -440,6 +469,7 @@ export function upsert(list: Message[], message: Message, allowRunMatch = true):
   const blocks = preserveFiles(message.blocks, previous.blocks);
   const canonicalId = message.canonicalId ?? previous.canonicalId;
   const nextMessage = { ...message, id: previous.id, canonicalId, transient: message.transient && !canonicalId,
+    assistantTranscriptKey: message.assistantTranscriptKey ?? previous.assistantTranscriptKey,
     blocks, runId: message.runId ?? previous.runId, seq: message.seq ?? previous.seq,
     streaming: message.streaming ?? false };
   if (JSON.stringify(nextMessage) === JSON.stringify({ ...previous, streaming: previous.streaming ?? false })) return list;
@@ -498,7 +528,9 @@ export function commitMessage(list: Message[], payload: any, opts: ReduceOptions
     return next;
   }
   const message = historyMessages({ messages: [{ ...raw, id: payload.messageId ?? raw.id, runId: raw.runId ?? payload.runId }] }, opts)[0];
-  return message ? upsert(list, message) : list;
+  if (!message) return list;
+  const next = upsert(list, message);
+  return message.assistantTranscriptKey ? reconcileAssistantTranscript(next, message.assistantTranscriptKey) : next;
 }
 
 export function textOf(message: Message): string {
