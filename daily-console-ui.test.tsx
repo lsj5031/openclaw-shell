@@ -4,6 +4,7 @@ const editor = "label:Message OpenClaw";
 const attach = "label:Attach images";
 const search = "label:Search sessions";
 const copy = "id:chat-turn-fixture-prompt >> label:Copy message";
+const copyGlyph = "id:chat-turn-fixture-prompt >> id:copy-glyph";
 const lastReply = "Try a PNG from the picker and from the clipboard. Open it from the transcript, then press Escape to return.";
 
 function openConsole(width = 1040, height = 720) {
@@ -74,6 +75,98 @@ test("attention reasons and counts follow filtering, expansion and resolution", 
   expect(app.texts()).toContain("RECENT");
 });
 
+test("one-shot approval survives reconnect and authoritative resolution removes it", async () => {
+  const app = await openConsole();
+  await app.host.send("connect");
+  await app.press("label:Open Release checklist, Approval needed");
+  await app.waitFor("text:Gateway execution approval");
+  expect(app.enabled("label:Allow once")).toBe(true);
+  await app.host.send("drop");
+  await app.waitFor("text:Disconnected");
+  expect(app.shows("label:Open Release checklist, Approval disconnected")).toBe(true);
+  expect(app.enabled("label:Allow once")).toBe(false);
+  await app.wait(1500);
+  await app.host.send("connect");
+  await app.waitFor("text:action needed");
+  expect(app.enabled("label:Allow once")).toBe(true);
+  await app.host.send("drop");
+  await app.host.send("approval-resolved-offline");
+  await app.wait(1500);
+  await app.host.send("connect");
+  await app.waitFor("text:Connected");
+  expect(app.shows("text:Gateway execution approval")).toBe(false);
+  expect(app.shows("text:Approval needed")).toBe(false);
+});
+
+test("approval expiry continues offline and an unverified reconnect cannot enable a decision", async () => {
+  const app = await openConsole();
+  await app.host.send("approval-short-expiry");
+  await app.host.send("connect");
+  await app.press("label:Open Release checklist, Approval needed");
+  await app.host.send("drop");
+  await app.waitFor("text:Disconnected");
+  await app.wait(2100);
+  expect(app.shows("text:Gateway execution approval")).toBe(false);
+
+  const retained = await openConsole();
+  await retained.host.send("connect");
+  await retained.press("label:Open Release checklist, Approval needed");
+  await retained.host.send("drop");
+  await retained.wait(1500);
+  await retained.host.send("no-approval-list");
+  await retained.waitFor("text:Status unverified");
+  expect(retained.enabled("label:Allow once")).toBe(false);
+  expect(retained.shows("label:Open Release checklist, Approval unverified")).toBe(true);
+});
+
+for (const nodeReady of [false, true]) {
+  test(`operator actions stay visible with the node ${nodeReady ? "ready" : "off"}`, async () => {
+    const pairing = await openConsole();
+    if (nodeReady) await pairing.host.send("node-ready");
+    await pairing.host.send("pairing");
+    await pairing.waitFor("text:Approval required");
+    expect(pairing.shows("text:Approve this device in the gateway, then it connects on its own.")).toBe(true);
+    const rejected = await openConsole();
+    if (nodeReady) await rejected.host.send("node-ready");
+    await rejected.host.send("reject");
+    await rejected.waitFor("text:Connection failed");
+    expect(rejected.shows("text:device and shared tokens were both rejected")).toBe(true);
+  });
+}
+
+test("read acknowledgement keeps the selected chat available after moving to Recent", async () => {
+  const app = await openConsole(1040, 860);
+  await app.host.send("connect");
+  await app.press("label:Show more Needs attention sessions");
+  await app.type(search, " ");
+  await app.keyboard.press("backspace");
+  for (let step = 0; step < 8; step++) await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:Open Release archive");
+  expect(app.shows(`text:${lastReply}`)).toBe(true);
+  await app.type(search, "Invalid unread");
+  expect(app.shows("label:Open Invalid unread")).toBe(true);
+  expect(app.shows("label:Open Release archive")).toBe(false);
+  expect(app.shows(`text:${lastReply}`)).toBe(true);
+});
+
+test("a stale picker result leaves staged chips and returns keyboard focus to the composer", async () => {
+  const app = await openConsole();
+  await app.host.send("connect");
+  await app.waitFor(`text:${lastReply}`);
+  await app.paste(editor, { files: ["assets/icon.png"] });
+  await app.waitFor("label:Remove icon.png");
+  await app.host.send("hold-picker");
+  await app.keyboard.press("shift+tab");
+  await app.keyboard.press("enter");
+  await app.host.send("drop");
+  await app.host.send("finish-picker");
+  await app.keyboard.press("x");
+  expect(app.value(editor)).toBe("x");
+  expect(app.shows("label:Remove icon.png")).toBe(true);
+  expect(app.shows("label:Remove stale.png")).toBe(false);
+});
+
 test("recent search and sort use all loaded rows without replacing the current chat", async () => {
   const app = await openConsole(1040, 1000);
   await app.host.send("connect");
@@ -98,11 +191,11 @@ test("copy appears on hover and keyboard focus without moving the transcript", a
   await app.host.send("connect");
   await app.waitFor(`text:${lastReply}`);
   await app.press("label:Collapse sidebar");
-  expect(app.viewStyle(copy)?.opacity).toBe(0);
+  expect(app.viewStyle(copyGlyph)?.opacity).toBe(0);
   await app.hover("text:What should we verify in the desktop trial?");
-  expect(app.viewStyle(copy)?.opacity).toBe(1);
+  expect(app.viewStyle(copyGlyph)?.opacity).toBe(1);
   await app.hover("text:Connected");
-  expect(app.viewStyle(copy)?.opacity).toBe(0);
+  expect(app.viewStyle(copyGlyph)?.opacity).toBe(0);
   await app.type(editor, "draft");
   await app.keyboard.press("shift+tab");
   await app.keyboard.press("shift+tab");
@@ -111,13 +204,22 @@ test("copy appears on hover and keyboard focus without moving the transcript", a
   expect(app.value(editor)).toBe("draft");
 });
 
+test("semantic message copy can activate without visual reveal", async () => {
+  const app = await openConsole();
+  await app.host.send("connect");
+  await app.waitFor(`text:${lastReply}`);
+  expect(app.viewStyle(copyGlyph)?.opacity).toBe(0);
+  await app.press(copy);
+  expect(app.clipboard()).toBe("What should we verify in the desktop trial?");
+});
+
 test("a coarse pointer reveals and activates the same copy action", async () => {
   const app = await openConsole();
   await app.host.send("connect");
   await app.waitFor(`text:${lastReply}`);
-  expect(app.viewStyle(copy)?.opacity).toBe(0);
+  expect(app.viewStyle(copyGlyph)?.opacity).toBe(0);
   await app.dragAndHold("text:What should we verify in the desktop trial?", { x: 0, y: 0 });
-  expect(app.viewStyle(copy)?.opacity).toBe(1);
+  expect(app.viewStyle(copyGlyph)?.opacity).toBe(1);
   await app.drop();
   await app.press(copy);
   expect(app.clipboard()).toBe("What should we verify in the desktop trial?");

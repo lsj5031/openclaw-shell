@@ -378,6 +378,7 @@ function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): v
   }
   lastRecoveryOwner = next.recoveryOwner;
   chatPolicy.set(next);
+  if (next.approvalList) void reconcileChatApprovals(socket);
   log(`operator hello-ok · server=${(hello as any)?.server?.version ?? "?"} · protocol=${hello.protocol ?? "?"}`);
   void socket.request("sessions.subscribe", {}).catch((error) => log(String(error)));
   if (activeKey()) void subscribeToChat(socket, activeKey(), viewGeneration);
@@ -401,7 +402,6 @@ function createOperator(
         if (operator !== socket) return stage?.onState(state, detail);
         if (state !== "ready") {
           chatPolicy.set(chatCapabilities(null));
-          clearChatApprovals();
           ++historyVersion;
           ++listVersion;
           pendingChatView = undefined;
@@ -522,13 +522,53 @@ interface ChatApproval {
   details: string;
   expiresAt: number;
   allowOnce: boolean;
+  epoch: number | null;
 }
 export const chatApprovals = signal<ChatApproval[]>([]);
-const approvalTimers = new Set<ReturnType<typeof setTimeout>>();
+const approvalTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function clearChatApprovals(): void {
-  for (const timer of approvalTimers) clearTimeout(timer);
+  for (const timer of approvalTimers.values()) clearTimeout(timer);
   approvalTimers.clear();
   chatApprovals.set([]);
+}
+
+export function isChatApprovalVerified(item: ChatApproval): boolean {
+  return operatorState() === "ready" && item.epoch !== null && item.epoch === operator?.epoch;
+}
+
+function removeChatApproval(id: string): void {
+  const timer = approvalTimers.get(id);
+  if (timer !== undefined) clearTimeout(timer);
+  approvalTimers.delete(id);
+  chatApprovals.update((items) => items.filter((item) => item.id !== id));
+}
+
+async function reconcileChatApprovals(socket: GatewaySocket): Promise<void> {
+  const epoch = socket.epoch;
+  const retained = new Set(chatApprovals());
+  if (epoch === null || !retained.size) return;
+  try {
+    const pending = await socket.request("exec.approval.list", {});
+    if (operator !== socket || socket.epoch !== epoch || operatorState() !== "ready") return;
+    if (!Array.isArray(pending) || !pending.every((row) =>
+      typeof row?.id === "string" && Number.isSafeInteger(row.expiresAtMs) &&
+      row.request && typeof row.request === "object")) return;
+    const byId = new Map(pending.map((row) => [row.id, row]));
+    const current = chatApprovals();
+    chatApprovals.set(current.flatMap((item) => {
+      if (!retained.has(item) || item.epoch === epoch) return [item];
+      const row = byId.get(item.id);
+      if (row?.request.sessionKey === item.key && row.expiresAtMs === item.expiresAt && item.expiresAt > Date.now()) {
+        return [{ ...item, epoch }];
+      }
+      const timer = approvalTimers.get(item.id);
+      if (timer !== undefined) clearTimeout(timer);
+      approvalTimers.delete(item.id);
+      return [];
+    }));
+  } catch (error) {
+    if (operator === socket && socket.epoch === epoch) log(`exec.approval.list failed · ${String(error)}`);
+  }
 }
 let scriptedOperator: GatewaySocket | null = null;
 let lastRecoveryOwner: string | null = null;
@@ -576,6 +616,9 @@ function retireChatSession(key: string): void {
   const session = chatSessions.get(key);
   if (session?.timer !== undefined) clearTimeout(session.timer);
   chatSessions.delete(key);
+  for (const item of chatApprovals()) {
+    if (item.key === key) removeChatApproval(item.id);
+  }
   composerDrafts.update((values) => {
     if (!Object.hasOwn(values, key)) return values;
     const next = { ...values };
@@ -779,28 +822,27 @@ function storeRun(session: ChatSession, fact: RunFact): boolean {
 function onOperatorEvent(event: string, payload: any, context?: EventContext): void {
   const key = payload?.sessionKey ?? payload?.key ?? payload?.session?.key ?? payload?.id;
   if (event === "exec.approval.resolved") {
-    chatApprovals.update((items) => items.filter((item) => item.id !== payload?.id));
+    if (typeof payload?.id === "string") removeChatApproval(payload.id);
     return;
   }
   if (event === "exec.approval.requested") {
     const request = payload?.request;
-    if (!request?.sessionKey || typeof request.command !== "string" || typeof payload.id !== "string") return;
-    const expiresAt = Number(payload.expiresAtMs);
-    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+    if (operatorState() !== "ready" || typeof request?.sessionKey !== "string" || !request.sessionKey ||
+      typeof request.command !== "string" || typeof payload.id !== "string" || !payload.id) return;
+    const expiresAt = payload.expiresAtMs;
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return;
     const args = request.systemRunPlan?.argv ?? request.commandArgv;
     const approval: ChatApproval = {
-      id: payload.id, key: request.sessionKey, expiresAt,
+      id: payload.id, key: request.sessionKey, expiresAt, epoch: context?.epoch ?? operator?.epoch ?? null,
       details: [request.command, args && JSON.stringify(args), request.cwd, request.host, request.nodeId,
         request.warningText, request.scope && JSON.stringify(request.scope)].filter(Boolean).join("\n"),
       allowOnce: !request.unavailableDecisions?.includes("allow-once") &&
         (!request.allowedDecisions || request.allowedDecisions.includes("allow-once")),
     };
     chatApprovals.update((items) => [...items.filter((item) => item.id !== approval.id), approval]);
-    const timeout = setTimeout(() => {
-      approvalTimers.delete(timeout);
-      chatApprovals.update((items) => items.filter((item) => item !== approval));
-    }, expiresAt - Date.now());
-    approvalTimers.add(timeout);
+    const previous = approvalTimers.get(approval.id);
+    if (previous !== undefined) clearTimeout(previous);
+    approvalTimers.set(approval.id, setTimeout(() => removeChatApproval(approval.id), expiresAt - Date.now()));
     return;
   }
   if (event === "chat" || event === "session.message") {
@@ -859,13 +901,13 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
 export async function decideChatApproval(id: string, decision: "allow-once" | "deny"): Promise<void> {
   const socket = operator;
   const item = chatApprovals().find((approval) => approval.id === id && approval.key === activeKey());
-  if (!socket || operatorState() !== "ready" || !item || item.expiresAt <= Date.now()) return;
+  if (!socket || !item || !isChatApprovalVerified(item) || item.expiresAt <= Date.now()) return;
   if (decision === "allow-once" && !item.allowOnce) return;
   try {
     await socket.request("exec.approval.resolve", { id, decision });
-    if (operator === socket) chatApprovals.update((items) => items.filter((approval) => approval !== item));
+    if (operator === socket && chatApprovals().includes(item)) removeChatApproval(id);
   } catch (error) {
-    if (operator === socket) banner.set(String(error));
+    if (operator === socket && isChatApprovalVerified(item)) banner.set(String(error));
   }
 }
 
@@ -886,7 +928,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
       .map((row: any) => {
         const key = String(row.key ?? "");
         const updatedAt = Number(row.updatedAt ?? row.lastActivityAt ?? 0);
-        const unread = Number(row.unread);
+        const unread = row.unread;
         const before = previous.get(key);
         const current = before?.updatedAt === updatedAt ? before : undefined;
         const knownId = chatSessions.get(key)?.physicalId;
@@ -912,7 +954,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
           updatedAt,
           isMain: row.isMain === true,
           hasActiveRun: row.hasActiveRun === true || (Array.isArray(row.activeRunIds) && row.activeRunIds.length > 0),
-          unread: Number.isFinite(unread) ? Math.max(0, Math.trunc(unread)) : 0,
+          unread: typeof unread === "number" && Number.isSafeInteger(unread) && unread > 0 ? unread : 0,
           pinned: row.pinned === true,
           archived: row.archived === true,
           status: typeof row.status === "string" ? row.status : undefined,

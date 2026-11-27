@@ -46,7 +46,7 @@ import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, 
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
 import { isHistoryImageMime } from "../lib/model/history-image";
-import { attentionReason, filterSessions, groupSessions, type SessionGroup } from "../lib/model/session-list";
+import { attentionReason, filterSessions, groupSessions, type ApprovalReason, type SessionGroup } from "../lib/model/session-list";
 import { type Block, type Message as ChatMessage, isInboundMediaReference, textOf } from "../lib/model/timeline";
 import {
   acceptPlaintext,
@@ -68,6 +68,7 @@ import {
   editDraft,
   forgetGateway,
   hasOlderHistory,
+  isChatApprovalVerified,
   loadHistory,
   loadInboundImage,
   loadMoreSessions,
@@ -148,16 +149,44 @@ function dayLabel(ts: number): string {
 
 type SessionSummary = ReturnType<typeof sessions>[number];
 
-const approvalKeys = computed(() => new Set(chatApprovals().map((approval) => approval.key)));
-const groupedSessions = computed(() => groupSessions(sessions(), approvalKeys(), oldestFirst()));
+const sessionApprovals = computed(() => {
+  const disconnected = operatorState() !== "ready";
+  const reasons = new Map<string, ApprovalReason>();
+  for (const item of chatApprovals()) {
+    if (isChatApprovalVerified(item)) reasons.set(item.key, "Approval needed");
+    else if (!reasons.has(item.key)) reasons.set(item.key, disconnected ? "Approval disconnected" : "Approval unverified");
+  }
+  return reasons;
+});
+const groupedSessions = computed(() => groupSessions(sessions(), sessionApprovals(), oldestFirst()));
 const filteredGroups = computed(() => filterSessions(groupedSessions(), sessionQuery()));
 
 /** The rows a group shows: attention/recent start at five; a search shows every match. */
-function visibleCount(group: { key: string; rows: readonly unknown[] }): number {
-  if (group.key !== "attention" && group.key !== "recent") return group.rows.length;
-  if (sessionQuery().trim()) return group.rows.length;
-  return Math.min(group.rows.length, PREVIEW_ROWS + (expandedGroups()[group.key] ?? 0));
+function visibleRows(group: SessionGroup): SessionSummary[] {
+  if (group.key !== "attention" && group.key !== "recent") return group.rows;
+  if (sessionQuery().trim()) return group.rows;
+  const limit = PREVIEW_ROWS + (expandedGroups()[group.key] ?? 0);
+  const shown = group.rows.slice(0, limit);
+  const selected = group.rows.find((session) => session.key === activeKey());
+  if (selected && !shown.includes(selected)) shown.push(selected);
+  return shown;
 }
+
+type SidebarEntry = { key: string } & (
+  | { kind: "heading"; group: SessionGroup; shown: number }
+  | { kind: "session"; session: SessionSummary; mode: "title" | "first" | "last" }
+  | { kind: "more"; group: SessionGroup; hidden: number }
+);
+
+const sidebarEntries = computed(() => filteredGroups().flatMap((group): SidebarEntry[] => {
+  const rows = visibleRows(group);
+  const hidden = group.rows.length - rows.length;
+  const mode = group.key === "attention" ? "last" : group.key === "recent" ? "first" : "title";
+  const entries: SidebarEntry[] = [{ kind: "heading", key: `heading:${group.key}`, group, shown: rows.length }];
+  for (const session of rows) entries.push({ kind: "session", key: `session:${session.key}`, session, mode });
+  if (hidden > 0) entries.push({ kind: "more", key: `more:${group.key}`, group, hidden });
+  return entries;
+}));
 
 /** The rows whose previews need fetching; the state batches them after the list paints. */
 const previewCandidates = computed(() => {
@@ -165,14 +194,14 @@ const previewCandidates = computed(() => {
   const groups = sessionQuery().trim() ? groupedSessions() : filteredGroups();
   return groups
     .filter((group) => group.key === "attention" || group.key === "recent")
-    .flatMap((group) => group.rows.slice(0, visibleCount(group)).map((session) => session.key));
+    .flatMap((group) => visibleRows(group).map((session) => session.key));
 });
 
 /** Recent rows start from the first message; fetch those titles only for visible rows. */
 const firstCandidates = computed(() => {
   const groups = sessionQuery().trim() ? groupedSessions() : filteredGroups();
   const recent = groups.find((group) => group.key === "recent");
-  return recent ? recent.rows.slice(0, visibleCount(recent)).map((session) => session.key) : [];
+  return recent ? visibleRows(recent).map((session) => session.key) : [];
 });
 
 /** A session's time: the clock today, the date before that. */
@@ -231,8 +260,9 @@ function connectionLabel() {
   switch (operatorState()) {
     case "ready": return "Connected";
     case "connecting":
-    case "reconnecting":
-    case "waiting-approval": return "Connecting";
+    case "reconnecting": return "Connecting";
+    case "waiting-approval": return "Approval required";
+    case "error": return "Connection failed";
     default: return "Offline";
   }
 }
@@ -696,7 +726,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
         })
       : null;
   const copy = () => {
-    if (!copyVisible() || !body()) return;
+    if (!body()) return;
     void Clipboard.writeText(body()).then(copied.mark, () => {});
   };
   return (
@@ -751,12 +781,14 @@ function Turn(props: { message: ChatMessage; day?: string }) {
                 onBlur={() => focused.set(false)}
                 style={{
                   width: 24, height: 24, flexShrink: 0, alignItems: "center", justifyContent: "center",
-                  borderRadius: 6, opacity: copyVisible() ? 1 : 0,
+                  borderRadius: 6,
                 }}
                 hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-                focusVisibleStyle={[focusRing(), { opacity: 1 }]}
+                focusVisibleStyle={focusRing()}
               >
-                <Icon icon={copied.copied() ? Check : Copy} size={13} tint={colors.mutedForeground} />
+                <View testID="copy-glyph" style={{ opacity: copyVisible() ? 1 : 0 }}>
+                  <Icon icon={copied.copied() ? Check : Copy} size={13} tint={colors.mutedForeground} />
+                </View>
               </View>
             </If>
           </View>
@@ -800,8 +832,11 @@ function sessionLine(text: string): string {
 
 function SessionButton(props: { session: SessionSummary; mode: "title" | "first" | "last" }) {
   const selected = () => activeKey() === props.session.key;
-  const reason = () => attentionReason(props.session, approvalKeys());
+  const reason = () => attentionReason(props.session, sessionApprovals());
   const sink = pressSink();
+  let row: ViewRef | undefined;
+  let focused = false;
+  const reveal = () => row?.reveal({ vertical: "nearest", animated: false });
   const initial = () => props.session.name.trim().slice(0, 1).toUpperCase() || "?";
   // Needs attention is the latest line; Recent starts at the first message.
   const line = () => props.mode === "last"
@@ -816,6 +851,10 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
       accessibilityState={{ selected: selected() }}
       onPress={() => void openSession(props.session.key)}
       focusable
+      ref={(ref) => { row = ref; }}
+      onFocus={() => { focused = true; reveal(); }}
+      onBlur={() => { focused = false; }}
+      onLayout={() => { if (focused) reveal(); }}
       tooltip={
         <TooltipContent
           rich
@@ -1005,26 +1044,29 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
   );
 }
 
-/** A group's rows: five shown, then an animated reveal of five more per press. */
-function SessionGroupView(props: { group: () => SessionGroup }) {
-  const rows = () => props.group().rows;
-  // Rows changing places glide; a row moving between groups fades through the
-  // native create/delete phases instead of jumping.
-  animateLayoutOn(() => rows().map((session) => session.key).join("|"), 160);
-  const shown = () => visibleCount(props.group());
-  const hidden = () => rows().length - shown();
-  const mode = () => props.group().key === "attention" ? "last" as const
-    : props.group().key === "recent" ? "first" as const
-      : "title" as const;
+function SidebarEntryView(props: { entry: () => SidebarEntry }) {
+  const heading = () => {
+    const entry = props.entry();
+    return entry.kind === "heading" ? entry : undefined;
+  };
+  const session = () => {
+    const entry = props.entry();
+    return entry.kind === "session" ? entry : undefined;
+  };
+  const more = () => {
+    const entry = props.entry();
+    return entry.kind === "more" ? entry : undefined;
+  };
   return (
-    <View style={{ flexDirection: "column", gap: 2, marginBottom: 6 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingTop: 9, paddingBottom: 4 }}>
+    <>
+      <If when={heading()}>
+        {(entry) => <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingTop: 12, paddingBottom: 4 }}>
         <Text style={{ fontSize: 10, fontWeight: font.weight("label"), letterSpacing: 0.4, color: colors.faint }}>
-          {props.group().label.toUpperCase()}
+          {entry().group.label.toUpperCase()}
         </Text>
-        <If when={props.group().key === "recent"} else={
+        <If when={entry().group.key === "recent"} else={
           <Text style={{ fontSize: 10, color: colors.faint }}>
-            {hidden() > 0 ? `${shown()} of ${rows().length}` : rows().length}
+            {entry().shown < entry().group.rows.length ? `${entry().shown} of ${entry().group.rows.length}` : entry().shown}
           </Text>
         }>
           <Button
@@ -1037,28 +1079,27 @@ function SessionGroupView(props: { group: () => SessionGroup }) {
             {oldestFirst() ? "Oldest first" : "Newest first"}
           </Button>
         </If>
-      </View>
-      <Each of={rows().slice(0, shown())} key={(session) => session.key}>
-        {(session) => (
-          <SessionRow session={session()} mode={mode()} />
-        )}
-      </Each>
-      <If when={hidden() > 0}>
-        <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
+        </View>}
+      </If>
+      <If when={session()}>
+        {(entry) => <SessionRow session={entry().session} mode={entry().mode} />}
+      </If>
+      <If when={more()}>
+        {(entry) => <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
           <Button
             size="sm"
             variant="ghost"
-            accessibilityLabel={`Show more ${props.group().label} sessions`}
+            accessibilityLabel={`Show more ${entry().group.label} sessions`}
             onPress={() => expandedGroups.update((values) => ({
               ...values,
-              [props.group().key]: (values[props.group().key] ?? 0) + PREVIEW_ROWS,
+              [entry().group.key]: (values[entry().group.key] ?? 0) + PREVIEW_ROWS,
             }))}
           >
-            {`Show ${Math.min(PREVIEW_ROWS, hidden())} more`}
+            {`Show ${Math.min(PREVIEW_ROWS, entry().hidden)} more`}
           </Button>
-        </View>
+        </View>}
       </If>
-    </View>
+    </>
   );
 }
 
@@ -1184,6 +1225,7 @@ export function ChatWindow(props: ChatWindowProps = {}) {
 
 function ChatContent(props: ChatWindowProps) {
   animateLayoutOn(() => sidebarOpen());
+  animateLayoutOn(() => sidebarEntries().map((entry) => entry.key).join("|"), 160);
   const rootEnter = enter("fadeIn");
   const endpoint = () => {
     const url = profile()?.gatewayUrl;
@@ -1197,6 +1239,8 @@ function ChatContent(props: ChatWindowProps) {
   const reviewing = signal(false);
   const composing = signal(false);
   const controls = computed(chatControls);
+  const connectionNotice = () =>
+    operatorState() === "waiting-approval" || operatorState() === "error" ? operatorDetail() : "";
   const canSend = () => !composing() && canSubmitChat(draft(), pendingImages().length);
   let mounted = true;
   let editor: InputRef | undefined;
@@ -1216,7 +1260,8 @@ function ChatContent(props: ChatWindowProps) {
     });
   });
   async function pickImages(): Promise<void> {
-    const isCurrent = captureDraftImageIntake(captureAttachmentScope());
+    const sameComposer = captureAttachmentScope();
+    const isCurrent = captureDraftImageIntake(sameComposer);
     if (!isCurrent()) return;
     try {
       const picked = await Picker.pickImages({ multiple: true, maxDimension: 2048 });
@@ -1224,7 +1269,7 @@ function ChatContent(props: ChatWindowProps) {
     } catch (error) {
       if (isCurrent()) setDraftImageError(error instanceof Error ? error.message : "Could not open the image picker.");
     } finally {
-      if (isCurrent()) attachButton?.focus();
+      if (sameComposer()) (isCurrent() ? attachButton : editor)?.focus();
     }
   }
   function removeImage(id: string): void {
@@ -1296,7 +1341,7 @@ function ChatContent(props: ChatWindowProps) {
       </TitleBar>
 
       <Collapsible
-        open={banner() !== null || operatorDetail().includes("plaintext")}
+        open={!!connectionNotice() || banner() !== null || operatorDetail().includes("plaintext")}
         reveal
         content={
           <View
@@ -1315,7 +1360,7 @@ function ChatContent(props: ChatWindowProps) {
             }}
           >
             <Text style={{ fontSize: 12, color: colors.foreground, flexShrink: 1 }}>
-              {banner() ?? operatorDetail()}
+              {connectionNotice() || banner() || operatorDetail()}
             </Text>
             <If when={operatorDetail().includes("plaintext") || (banner() ?? "").includes("plaintext")}>
               <Button
@@ -1388,7 +1433,7 @@ function ChatContent(props: ChatWindowProps) {
               onPress={createChat}
             >New chat</Button>
           </View>
-          <Scroll style={{ flex: 1, paddingHorizontal: 6 }}>
+          <Scroll testID="session-list" style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
               <If when={filteredGroups().length === 0 && (!!sessionQuery().trim() || (sessionsLoaded() && timeline().length > 0))}>
                 <View style={{ alignItems: "flex-start", paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
@@ -1400,8 +1445,8 @@ function ChatContent(props: ChatWindowProps) {
                   </If>
                 </View>
               </If>
-              <Each of={filteredGroups()} key={(group) => group.key}>
-                {(group) => <SessionGroupView group={group} />}
+              <Each of={sidebarEntries()} key={(entry) => entry.key}>
+                {(entry) => <SidebarEntryView entry={entry} />}
               </Each>
               <If when={moreSessions()}>
                 <View style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
@@ -1473,12 +1518,14 @@ function ChatContent(props: ChatWindowProps) {
               <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: tints.warn, borderWidth: stroke.hairline, borderColor: alpha(colors.warn, 0.32) }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
-                  <Badge tone="warn" variant="outline" size="sm">action needed</Badge>
+                  <Badge tone="warn" variant="outline" size="sm">
+                    {operatorState() !== "ready" ? "Disconnected" : isChatApprovalVerified(item()) ? "action needed" : "Status unverified"}
+                  </Badge>
                 </View>
                 <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button size="sm" variant="secondary" disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
-                  <Button size="sm" disabled={!item().allowOnce || operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
+                  <Button size="sm" variant="secondary" accessibilityLabel="Deny" disabled={!isChatApprovalVerified(item())} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
+                  <Button size="sm" accessibilityLabel="Allow once" disabled={!item().allowOnce || !isChatApprovalVerified(item())} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
                 </View>
               </View>
             )}

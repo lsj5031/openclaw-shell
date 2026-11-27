@@ -412,11 +412,13 @@ test("session routing, reconnect, paging, creation, deletion and ambiguous deliv
 
 test("opening an unread session acknowledges its gateway marker and refreshes the unread count", async () => {
   let unread = 1;
+  const invalidCounts = [true, "1", 1.5, -1, Infinity, Number.MAX_SAFE_INTEGER + 1];
   const acknowledgements = [];
   globalThis.fixtureRequest = async (method, args) => {
     if (method === "sessions.list") return { sessions: [
       { key: "read", updatedAt: 20 },
       { key: "unread", unread, updatedAt: 10, markedUnreadAt: 7 },
+      ...invalidCounts.map((count, index) => ({ key: `invalid-${index}`, unread: count })),
     ] };
     if (method === "sessions.patch") {
       acknowledgements.push(args);
@@ -430,6 +432,10 @@ test("opening an unread session acknowledges its gateway marker and refreshes th
     globalThis.fixtureHooks.onHello({});
     await new Promise(setImmediate);
     await new Promise(setImmediate);
+    for (const [index] of invalidCounts.entries()) {
+      assert.equal(state.sessions().find((row) => row.key === `invalid-${index}`).unread, 0);
+      await state.openSession(`invalid-${index}`);
+    }
     await state.openSession("unread");
     assert.deepEqual(acknowledgements, [{ key: "unread", unread: false, expectedMarkedUnreadAt: 7 }]);
     await state.refreshSessions();
@@ -438,6 +444,52 @@ test("opening an unread session acknowledges its gateway marker and refreshes th
   } finally {
     state.stop();
   }
+});
+
+test("a pending approval is retained across disconnect without replay and fenced to current authority", async (context) => {
+  setupFixture(context);
+  const approval = {
+    id: "once",
+    expiresAtMs: Date.now() + 60_000,
+    request: { sessionKey: "main", command: "fixture approval" },
+  };
+  const hello = { ...basicHello, features: { methods: ["exec.approval.list"] } };
+  const decisions = [];
+  let finishList;
+  globalThis.fixtureRequest = async (method, args) => {
+    if (method === "sessions.list") return { sessions: [{ key: "main" }] };
+    if (method === "exec.approval.list") return new Promise((resolve) => { finishList = resolve; });
+    if (method === "exec.approval.resolve") decisions.push(args);
+    return {};
+  };
+  const socket = globalThis.fixtureSocket;
+  socket.hooks.onHello(hello);
+  await state.openSession("main");
+  socket.hooks.onEvent("exec.approval.requested", approval, socket, { epoch: socket.epoch });
+  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), true);
+  socket.epoch = null;
+  socket.hooks.onState("reconnecting");
+  assert.equal(state.chatApprovals()[0].expiresAt, approval.expiresAtMs);
+  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), false);
+  await state.decideChatApproval(approval.id, "deny");
+  assert.deepEqual(decisions, []);
+
+  socket.epoch = 2;
+  socket.hooks.onState("ready");
+  socket.hooks.onHello(hello);
+  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), false);
+  finishList([approval]);
+  await new Promise(setImmediate);
+  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), true);
+
+  socket.hooks.onState("reconnecting");
+  socket.epoch = 3;
+  socket.hooks.onState("ready");
+  socket.hooks.onHello(hello);
+  socket.hooks.onEvent("exec.approval.resolved", { id: approval.id }, socket, { epoch: socket.epoch });
+  finishList([approval]);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals(), []);
 });
 
 test("a basic list replacement retires an off-view draft and fences a delayed file read", async (context) => {

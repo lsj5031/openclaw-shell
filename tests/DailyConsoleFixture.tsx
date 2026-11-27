@@ -1,5 +1,5 @@
-import { host, mount } from "nsh";
-import { activeKey, startScriptedChat, stop } from "../lib/state";
+import { Picker, host, mount } from "nsh";
+import { activeKey, nodeState, startScriptedChat, stop } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
 
@@ -9,7 +9,7 @@ const attention = Array.from({ length: 7 }, (_, index) => ({
   key: `review-${index}`,
   displayName: ["Release checklist", "Build handoff", "API notes", "QA sign-off", "Copy review", "Asset review", "Release archive"][index],
   unread: index === 0 ? 0 : 1,
-  updatedAt: now - (index + 1) * 60_000,
+  updatedAt: now - (index === 0 ? 30 : index === 6 ? 35 : index) * 60_000,
 }));
 const recent = Array.from({ length: 7 }, (_, index) => ({
   key: `recent-${index}`,
@@ -25,7 +25,12 @@ const history = [
 ];
 let socket: FixtureSocket;
 let support = true;
-let pendingApproval = true;
+let listApprovals = true;
+let rejection = "";
+let approvalTtl = 120_000;
+let approval: { id: string; expiresAtMs: number; request: { sessionKey: string; command: string } } | undefined;
+let emittedApproval = false;
+let finishPicker: (() => void) | undefined;
 
 class FixtureSocket {
   readyState = 1;
@@ -54,21 +59,37 @@ class FixtureSocket {
     const { id, method, params } = JSON.parse(serialized);
     const respond = (payload: unknown) => this.frame({ type: "res", id, ok: true, payload });
     if (method === "connect") {
+      if (rejection) {
+        this.frame({ type: "res", id, ok: false, error: { code: rejection, message: rejection } });
+        return;
+      }
       respond({
         type: "hello-ok", protocol: 4, server: { version: "2026.11.8" },
         auth: { role: "operator", scopes: ["operator.admin"] },
-        features: { methods: support ? ["chat.send", "chat.history"] : ["chat.history"] },
+        features: { methods: ["chat.history", ...(support ? ["chat.send"] : []), ...(listApprovals ? ["exec.approval.list"] : [])] },
       });
     } else if (method === "sessions.list") {
-      if (pendingApproval) {
-        this.frame({ type: "event", event: "exec.approval.requested", payload: {
-          id: "fixture-approval", expiresAtMs: Date.now() + 120_000,
+      if (!emittedApproval) {
+        emittedApproval = true;
+        approval = {
+          id: "fixture-approval", expiresAtMs: Date.now() + approvalTtl,
           request: { sessionKey: "review-0", command: "fixture approval" },
-        } });
+        };
+        this.frame({ type: "event", event: "exec.approval.requested", payload: approval });
       }
-      respond({ sessions: [...attention, running, ...recent], hasMore: false });
+      respond({ sessions: [...attention, running, ...recent, {
+        key: "invalid-unread", displayName: "Invalid unread", updatedAt: now - 90_000, unread: true,
+      }], hasMore: false });
+    } else if (method === "exec.approval.list") {
+      if (!listApprovals) throw Error("Unadvertised approval list");
+      respond(approval && approval.expiresAtMs > Date.now() ? [approval] : []);
+    } else if (method === "sessions.patch") {
+      const row = attention.find((item) => item.key === params.key);
+      if (!row || !row.unread) throw Error("Read acknowledgement requires a validated unread count");
+      row.unread = 0;
+      respond({});
     } else if (method === "chat.history") {
-      respond({ sessionKey: params.sessionKey, messages: params.sessionKey === "recent-0" ? history : [] });
+      respond({ sessionKey: params.sessionKey, messages: ["recent-0", "review-6"].includes(params.sessionKey) ? history : [] });
     } else {
       respond({});
     }
@@ -80,11 +101,26 @@ activeKey.set("recent-0");
 startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "fixture");
 host.on("connect", () => socket.challenge());
 host.on("approval-resolved", () => {
-  pendingApproval = false;
+  approval = undefined;
   socket.frame({ type: "event", event: "exec.approval.resolved", payload: { id: "fixture-approval" } });
 });
+host.on("approval-resolved-offline", () => { approval = undefined; });
+host.on("approval-short-expiry", () => { approvalTtl = 2_000; });
 host.on("drop", () => socket.close());
+host.on("no-approval-list", () => { listApprovals = false; socket.challenge(); });
 host.on("unsupported", () => { support = false; socket.challenge(); });
+host.on("node-ready", () => nodeState.set("ready"));
+host.on("pairing", () => { rejection = "PAIRING_REQUIRED"; socket.challenge(); });
+host.on("reject", () => { rejection = "AUTH_TOKEN_MISMATCH"; socket.challenge(); });
+host.on("hold-picker", () => {
+  Picker.pickImages = () => new Promise((resolve) => {
+    finishPicker = () => resolve([{
+      file: new File([new Uint8Array([0])], "stale.png", { type: "image/png" }),
+      size: { width: 1, height: 1 },
+    }]);
+  });
+});
+host.on("finish-picker", () => finishPicker?.());
 host.on("offline", stop);
 
 mount(ChatWindow);
