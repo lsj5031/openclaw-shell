@@ -3,6 +3,7 @@ export type ChatApprovalDecision = "allow-once" | "deny";
 export type ChatApprovalRequest = Readonly<{
   id: string;
   key: string;
+  sessionId?: string;
   details: string;
   expiresAt: number;
   decisions: readonly ChatApprovalDecision[];
@@ -53,7 +54,7 @@ export function parseChatApproval(value: unknown): { id: string; approval?: Chat
     text(request.cwd), text(request.host), text(request.nodeId), text(request.warningText),
     record(request.scope) ? JSON.stringify(request.scope) : undefined,
   ].filter(Boolean).join("\n");
-  return { id, approval: { id, key, details, expiresAt, decisions } };
+  return { id, approval: { id, key, sessionId: text(request.sessionId), details, expiresAt, decisions } };
 }
 
 export function parseChatApprovalSnapshot(value: unknown): ChatApprovalRequest[] | undefined {

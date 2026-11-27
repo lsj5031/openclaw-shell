@@ -134,6 +134,41 @@ test("reconnect renders the snapshot command and disables a withdrawn Allow once
   expect(app.enabled("label:Deny")).toBe(true);
 });
 
+for (const first of ["session", "approval"]) {
+  test(`same-key replacement shows only its current approval with ${first} list first`, async () => {
+    const app = await openConsole();
+    await app.host.send("connect");
+    await app.press("label:Open Release checklist, Approval needed");
+    await app.waitFor("text:fixture approval");
+    await app.host.send("drop");
+    await app.waitFor("text:Disconnected");
+    await app.host.send("replace-review-session");
+    await app.wait(1500);
+    await app.host.send("connect");
+
+    if (first === "session") {
+      await app.host.send("finish-session-list");
+      await app.waitFor("text:Replacement chat history");
+      expect(app.shows("text:Gateway execution approval")).toBe(false);
+      await app.host.send("finish-approval-list");
+    } else {
+      await app.host.send("finish-approval-list");
+      await app.waitFor("text:Original approval from snapshot");
+      expect(app.shows("text:Replacement approval")).toBe(false);
+      await app.host.send("finish-session-list");
+    }
+
+    await app.waitFor("text:Replacement chat history");
+    await app.waitFor("text:Replacement approval");
+    expect(app.shows("label:Open Release checklist, Approval needed")).toBe(true);
+    expect(app.count("text:Gateway execution approval")).toBe(1);
+    expect(app.shows("text:Original approval from snapshot")).toBe(false);
+    expect(app.shows("text:Approval without a session ID")).toBe(false);
+    expect(app.enabled("label:Allow once")).toBe(true);
+    expect(app.enabled("label:Deny")).toBe(true);
+  });
+}
+
 test("approval expiry continues offline and an unverified reconnect cannot enable a decision", async () => {
   const app = await openConsole();
   await app.host.send("approval-short-expiry");
