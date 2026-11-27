@@ -1,6 +1,8 @@
 import { Picker, host, mount } from "nsh";
+import { Buffer } from "buffer";
 import { activeKey, nodeState, startScriptedChat, stop } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
+import { fixturePng } from "./chat-recovery-peer";
 import { fixtureProfile } from "./fixture-profile";
 
 const endpoint = "ws://127.0.0.1:1";
@@ -28,9 +30,17 @@ let support = true;
 let listApprovals = true;
 let rejection = "";
 let approvalTtl = 120_000;
-let approval: { id: string; expiresAtMs: number; request: { sessionKey: string; command: string } } | undefined;
+let approval: ReturnType<typeof createApproval> | undefined;
 let emittedApproval = false;
 let finishPicker: (() => void) | undefined;
+
+function createApproval() {
+  const createdAtMs = Date.now();
+  return {
+    approvalKind: "exec", id: "fixture-approval", createdAtMs, expiresAtMs: createdAtMs + approvalTtl,
+    request: { sessionKey: "review-0", command: "fixture approval", allowedDecisions: ["allow-once", "deny"] },
+  };
+}
 
 class FixtureSocket {
   readyState = 1;
@@ -71,10 +81,7 @@ class FixtureSocket {
     } else if (method === "sessions.list") {
       if (!emittedApproval) {
         emittedApproval = true;
-        approval = {
-          id: "fixture-approval", expiresAtMs: Date.now() + approvalTtl,
-          request: { sessionKey: "review-0", command: "fixture approval" },
-        };
+        approval = createApproval();
         this.frame({ type: "event", event: "exec.approval.requested", payload: approval });
       }
       respond({ sessions: [...attention, running, ...recent, {
@@ -100,6 +107,13 @@ Object.assign(globalThis, { WebSocket: FixtureSocket });
 activeKey.set("recent-0");
 startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "fixture");
 host.on("connect", () => socket.challenge());
+host.on("approval-snapshot-only", () => {
+  emittedApproval = true;
+  approval = createApproval();
+});
+host.on("approval-deny-only", () => {
+  if (approval) approval.request = { ...approval.request, command: "updated fixture approval", allowedDecisions: ["deny"] };
+});
 host.on("approval-resolved", () => {
   approval = undefined;
   socket.frame({ type: "event", event: "exec.approval.resolved", payload: { id: "fixture-approval" } });
@@ -115,7 +129,7 @@ host.on("reject", () => { rejection = "AUTH_TOKEN_MISMATCH"; socket.challenge();
 host.on("hold-picker", () => {
   Picker.pickImages = () => new Promise((resolve) => {
     finishPicker = () => resolve([{
-      file: new File([new Uint8Array([0])], "stale.png", { type: "image/png" }),
+      file: new File([Uint8Array.from(Buffer.from(fixturePng, "base64"))], "stale.png", { type: "image/png" }),
       size: { width: 1, height: 1 },
     }]);
   });

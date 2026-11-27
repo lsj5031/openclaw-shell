@@ -98,6 +98,42 @@ test("one-shot approval survives reconnect and authoritative resolution removes 
   expect(app.shows("text:Approval needed")).toBe(false);
 });
 
+test("a snapshot-only approval stays above unread in the collapsed list while disabled", async () => {
+  const app = await openConsole(1040, 860);
+  await app.host.send("approval-snapshot-only");
+  await app.host.send("connect");
+  await app.waitFor("label:Open Release checklist, Approval needed");
+  expect(app.shows("text:5 of 7")).toBe(true);
+  expect(app.shows(`text:${lastReply}`)).toBe(true);
+
+  await app.host.send("drop");
+  await app.waitFor("label:Open Release checklist, Approval disconnected");
+  expect(app.shows("text:5 of 7")).toBe(true);
+  await app.wait(1500);
+  await app.host.send("no-approval-list");
+  await app.waitFor("label:Open Release checklist, Approval unverified");
+  expect(app.shows("text:5 of 7")).toBe(true);
+  await app.press("label:Open Release checklist, Approval unverified");
+  expect(app.enabled("label:Allow once")).toBe(false);
+  expect(app.enabled("label:Deny")).toBe(false);
+});
+
+test("reconnect renders the snapshot command and disables a withdrawn Allow once", async () => {
+  const app = await openConsole();
+  await app.host.send("connect");
+  await app.press("label:Open Release checklist, Approval needed");
+  expect(app.shows("text:fixture approval")).toBe(true);
+  expect(app.enabled("label:Allow once")).toBe(true);
+  await app.host.send("drop");
+  await app.host.send("approval-deny-only");
+  await app.wait(1500);
+  await app.host.send("connect");
+  await app.waitFor("text:updated fixture approval");
+  expect(app.shows("text:fixture approval")).toBe(false);
+  expect(app.enabled("label:Allow once")).toBe(false);
+  expect(app.enabled("label:Deny")).toBe(true);
+});
+
 test("approval expiry continues offline and an unverified reconnect cannot enable a decision", async () => {
   const app = await openConsole();
   await app.host.send("approval-short-expiry");

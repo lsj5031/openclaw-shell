@@ -61,6 +61,7 @@ import {
   captureDraftImageIntake,
   chatControls,
   composerDraft,
+  canDecideChatApproval,
   decideChatApproval,
   creatingSession,
   deleteSession,
@@ -1524,8 +1525,8 @@ function ChatContent(props: ChatWindowProps) {
                 </View>
                 <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button size="sm" variant="secondary" accessibilityLabel="Deny" disabled={!isChatApprovalVerified(item())} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
-                  <Button size="sm" accessibilityLabel="Allow once" disabled={!item().allowOnce || !isChatApprovalVerified(item())} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
+                  <Button size="sm" variant="secondary" accessibilityLabel="Deny" disabled={!canDecideChatApproval(item(), "deny")} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
+                  <Button size="sm" accessibilityLabel="Allow once" disabled={!canDecideChatApproval(item(), "allow-once")} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
                 </View>
               </View>
             )}
