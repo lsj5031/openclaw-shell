@@ -1,9 +1,10 @@
-import { mount, signal, Text, View } from "nsh";
+import { effect, mount, signal, Text, View } from "nsh";
 import type { Bounds, ScrollEvent } from "nsh";
 import type { Message } from "../lib/model/timeline";
-import { profile, timeline } from "../lib/state";
+import { draftImageAvailability, startScriptedChat, timeline } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
+import { installRecoveryPeer } from "./chat-recovery-peer";
 
 const midnight = new Date();
 midnight.setHours(0, 0, 0, 0);
@@ -26,8 +27,8 @@ const reply: Message = {
   blocks: [{ kind: "text", text: "Live reply" }],
 };
 let sequence = 0;
-profile.set(fixtureProfile);
-timeline.set([...history, reply]);
+installRecoveryPeer(() => {}, { listSession: false });
+startScriptedChat({ ...fixtureProfile, gatewayUrl: "ws://127.0.0.1:1" }, () => "fixture");
 
 function advance() {
   if (sequence === 0) reads = 0;
@@ -60,7 +61,11 @@ function growReply() {
   ]);
 }
 
-mount(() => (
+mount(() => {
+  effect(() => {
+    if (draftImageAvailability() === "available") timeline.set([...history, reply]);
+  });
+  return (
   <View style={{ flex: 1 }}>
     <View role="button" accessibilityLabel="Advance stream" onPress={advance}><Text>Advance stream</Text></View>
     <View role="button" accessibilityLabel="Sample history" onPress={() => settledReads.set(reads)}>
@@ -72,4 +77,5 @@ mount(() => (
     <Text>{`Layout ${layout().timeline.height} · ${layout().timeline.y + layout().timeline.height} · ${layout().composer.y}`}</Text>
     <ChatWindow onTimelineScroll={recordGeometry} onChatLayout={recordLayout} />
   </View>
-));
+  );
+});

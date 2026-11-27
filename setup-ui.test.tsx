@@ -19,7 +19,8 @@ function openFixture() {
     modules: { "openclaw-shell/native": {
       "Profile.previewGateway": JSON.stringify({ ...fixtureProfile, gatewayId: "candidate" }),
       "Profile.signShell": "fixture-signature",
-      "Profile.load": JSON.stringify(fixtureProfile),
+      "Profile.sign": "fixture-signature",
+      "Profile.load": JSON.stringify({ ...fixtureProfile, gatewayUrl: "ws://127.0.0.1:1", sharedGatewayToken: "fixture-token" }),
       "Profile.readState": JSON.stringify({ nodeEnabled: false, allowPlaintext: [storedHost] }),
       "Profile.log": null,
       "Profile.releaseNodeLock": null,

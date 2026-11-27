@@ -15,6 +15,7 @@ import {
   createMotion,
   effect,
   openUrl,
+  platform,
   reduceMotion,
   signal,
   windowSize,
@@ -23,7 +24,7 @@ import { decodeChatPng } from "../lib/gateway/chat-protocol";
 import { AlertDialog, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
-import { Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Server, Settings as SettingsIcon, Trash2, User, X } from "lucide";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, Trash2, X } from "lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";
@@ -45,24 +46,25 @@ import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, 
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
 import { isHistoryImageMime } from "../lib/model/history-image";
+import { attentionReason, filterSessions, groupSessions, type SessionGroup } from "../lib/model/session-list";
 import { type Block, type Message as ChatMessage, isInboundMediaReference, textOf } from "../lib/model/timeline";
 import {
   acceptPlaintext,
   activeKey,
   abort,
   allowChatReplacement,
-  attentionKeep,
-  attentionRank,
   banner,
   config,
   chatApprovals,
   canSubmitChat,
   captureComposerView,
+  captureDraftImageIntake,
   chatControls,
   composerDraft,
   decideChatApproval,
   creatingSession,
   deleteSession,
+  draftImageAvailability,
   editDraft,
   forgetGateway,
   hasOlderHistory,
@@ -107,6 +109,7 @@ function emptyTitle(): string {
 }
 const showSettings = signal(false);
 const sessionQuery = signal("");
+const oldestFirst = signal(false);
 const sidebarOpen = signal(true);
 /** The two quiet groups start at five rows; each press adds five more. */
 const PREVIEW_ROWS = 5;
@@ -145,48 +148,9 @@ function dayLabel(ts: number): string {
 
 type SessionSummary = ReturnType<typeof sessions>[number];
 
-/** The sessions in the order they ask for attention: pinned, unread, running, then the rest. */
-const groupedSessions = computed(() => {
-  const groups: Array<{ key: string; label: string; rows: SessionSummary[] }> = [
-    { key: "pinned", label: "Pinned", rows: [] },
-    { key: "attention", label: "Needs attention", rows: [] },
-    { key: "running", label: "Running", rows: [] },
-    { key: "recent", label: "Recent", rows: [] },
-  ];
-  const keepAttention = attentionKeep();
-  const attentionRanks = attentionRank();
-  for (const session of sessions()) {
-    const group = session.pinned
-      ? groups[0]
-      : session.unread > 0 || keepAttention.has(session.key)
-        ? groups[1]
-        : session.hasActiveRun
-          ? groups[2]
-          : groups[3];
-    group?.rows.push(session);
-  }
-  groups[1]?.rows.sort((a, b) => (attentionRanks[b.key] ?? b.updatedAt) - (attentionRanks[a.key] ?? a.updatedAt));
-  return groups.filter((group) => group.rows.length > 0);
-});
-
-/** The sessions the search keeps, in the same groups. */
-const filteredGroups = computed(() => {
-  const query = sessionQuery().trim().toLowerCase();
-  if (!query) return groupedSessions();
-  return groupedSessions()
-    .map((group) => ({
-      ...group,
-      rows: group.rows.filter((session) => {
-        // Search what the row shows: the two quiet groups show the message,
-        // the pinned and running rows show the title.
-        const text = group.key === "attention" || group.key === "recent"
-          ? `${session.name} ${session.firstMessage ?? ""} ${session.preview ?? ""}`
-          : session.name;
-        return text.toLowerCase().includes(query);
-      }),
-    }))
-    .filter((group) => group.rows.length > 0);
-});
+const approvalKeys = computed(() => new Set(chatApprovals().map((approval) => approval.key)));
+const groupedSessions = computed(() => groupSessions(sessions(), approvalKeys(), oldestFirst()));
+const filteredGroups = computed(() => filterSessions(groupedSessions(), sessionQuery()));
 
 /** The rows a group shows: attention/recent start at five; a search shows every match. */
 function visibleCount(group: { key: string; rows: readonly unknown[] }): number {
@@ -261,6 +225,16 @@ function tone(state: string) {
   if (state === "connecting" || state === "reconnecting" || state === "waiting-approval")
     return "warn" as const;
   return "destructive" as const;
+}
+
+function connectionLabel() {
+  switch (operatorState()) {
+    case "ready": return "Connected";
+    case "connecting":
+    case "reconnecting":
+    case "waiting-approval": return "Connecting";
+    default: return "Offline";
+  }
 }
 
 function hostOf(url?: string | null): string {
@@ -702,7 +676,10 @@ function MessageBlocks(props: { message: ChatMessage }) {
 function Turn(props: { message: ChatMessage; day?: string }) {
   const mine = () => props.message.role === "user";
   const over = signal(false);
+  const focused = signal(false);
+  const touched = signal(false);
   const copied = useCopied();
+  const copyVisible = () => !platform.desktop || touched() || over() || focused() || copied.copied();
   const body = () => textOf(props.message);
   // Sending is a frequent, keyboard-first action: the user's own turn lands at once.
   // Incoming assistant turns get one restrained entrance.
@@ -719,14 +696,17 @@ function Turn(props: { message: ChatMessage; day?: string }) {
         })
       : null;
   const copy = () => {
-    if (!body()) return;
+    if (!copyVisible() || !body()) return;
     void Clipboard.writeText(body()).then(copied.mark, () => {});
   };
   return (
     <View
+      testID={`chat-turn-${props.message.id}`}
       style={[entrance?.style ?? null, { width: "100%", maxWidth: 860, alignSelf: "center", flexDirection: "column" }]}
       onMouseEnter={() => over.set(true)}
+      onMouseMove={(event) => { if (event.pointerType === "mouse") touched.set(false); }}
       onMouseLeave={() => over.set(false)}
+      onTouchStartCapture={() => touched.set(true)}
     >
       <If when={!!props.day}>
         <DayDivider label={props.day ?? ""} />
@@ -740,7 +720,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
             <Logo size={28} tint={LOGO_CLAW} />
           </MessageAvatar>
         </If>
-        <MessageContent style={{ gap: 4 }}>
+        <MessageContent style={{ gap: 6 }}>
           <View
             style={{
               width: "100%",
@@ -762,14 +742,22 @@ function Turn(props: { message: ChatMessage; day?: string }) {
               </If>
             </View>
             <If when={!!body()}>
-              <IconButton
-                size="xs"
-                variant="ghost"
+              <View
+                role="button"
+                focusable
                 accessibilityLabel={copied.copied() ? "Copied" : "Copy message"}
-                icon={copied.copied() ? Check : Copy}
                 onPress={copy}
-                style={{ opacity: over() || copied.copied() ? 1 : 0.45, transitionProperty: "opacity", transitionDuration: 150 }}
-              />
+                onFocus={() => focused.set(true)}
+                onBlur={() => focused.set(false)}
+                style={{
+                  width: 24, height: 24, flexShrink: 0, alignItems: "center", justifyContent: "center",
+                  borderRadius: 6, opacity: copyVisible() ? 1 : 0,
+                }}
+                hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+                focusVisibleStyle={[focusRing(), { opacity: 1 }]}
+              >
+                <Icon icon={copied.copied() ? Check : Copy} size={13} tint={colors.mutedForeground} />
+              </View>
             </If>
           </View>
           <Bubble align={mine() ? "end" : "start"} variant={mine() ? "secondary" : "ghost"}>
@@ -812,6 +800,7 @@ function sessionLine(text: string): string {
 
 function SessionButton(props: { session: SessionSummary; mode: "title" | "first" | "last" }) {
   const selected = () => activeKey() === props.session.key;
+  const reason = () => attentionReason(props.session, approvalKeys());
   const sink = pressSink();
   const initial = () => props.session.name.trim().slice(0, 1).toUpperCase() || "?";
   // Needs attention is the latest line; Recent starts at the first message.
@@ -823,7 +812,8 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
   return (
     <View
       role="button"
-      accessibilityLabel={`Open ${props.session.name}${props.mode !== "title" ? `: ${line()}` : ""}`}
+      accessibilityLabel={`Open ${props.session.name}${reason() ? `, ${reason()}` : ""}`}
+      accessibilityState={{ selected: selected() }}
       onPress={() => void openSession(props.session.key)}
       focusable
       tooltip={
@@ -889,7 +879,12 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text style={{ fontSize: 10, color: colors.faint }}>{sessionTime(props.session.updatedAt)}</Text>
-          <If when={props.session.hasActiveRun}>
+          <If when={!!reason()}>
+            <Text style={{ fontSize: 10, color: colors.warn, fontWeight: font.weight("label"), numberOfLines: 1 }}>
+              {reason()}
+            </Text>
+          </If>
+          <If when={props.session.hasActiveRun && !reason()}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: LOGO_REEF }} />
               <Text style={{ fontSize: 10, color: colors.mutedForeground }}>Running</Text>
@@ -897,23 +892,6 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
           </If>
         </View>
       </View>
-      <If when={props.session.unread > 0}>
-        <View
-          style={{
-            minWidth: 18,
-            height: 18,
-            paddingHorizontal: 5,
-            borderRadius: 9,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: LOGO_CLAW,
-          }}
-        >
-          <Text style={{ fontSize: 10, fontWeight: font.weight("label"), color: LOGO_INK }}>
-            {props.session.unread > 99 ? "99+" : props.session.unread}
-          </Text>
-        </View>
-      </If>
     </View>
   );
 }
@@ -1028,24 +1006,12 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
 }
 
 /** A group's rows: five shown, then an animated reveal of five more per press. */
-function SessionGroupView(props: { group: () => { key: string; label: string; rows: SessionSummary[] } }) {
+function SessionGroupView(props: { group: () => SessionGroup }) {
   const rows = () => props.group().rows;
   // Rows changing places glide; a row moving between groups fades through the
   // native create/delete phases instead of jumping.
   animateLayoutOn(() => rows().map((session) => session.key).join("|"), 160);
-  const base = () => sessionQuery().trim() ? rows().length : Math.min(rows().length, PREVIEW_ROWS);
   const shown = () => visibleCount(props.group());
-  const head = () => rows().slice(0, base());
-  // Each press reveals one more five-row chunk, so every batch gets its own
-  // native height spring instead of the open panel jumping to a new height.
-  const extraChunks = () => {
-    const out: SessionSummary[][] = [];
-    for (let start = base(); start < shown(); start += PREVIEW_ROWS) {
-      out.push(rows().slice(start, Math.min(start + PREVIEW_ROWS, shown())));
-    }
-    return out;
-  };
-  const openChunks = () => Math.ceil(Math.max(0, shown() - base()) / PREVIEW_ROWS);
   const hidden = () => rows().length - shown();
   const mode = () => props.group().key === "attention" ? "last" as const
     : props.group().key === "recent" ? "first" as const
@@ -1056,28 +1022,25 @@ function SessionGroupView(props: { group: () => { key: string; label: string; ro
         <Text style={{ fontSize: 10, fontWeight: font.weight("label"), letterSpacing: 0.4, color: colors.faint }}>
           {props.group().label.toUpperCase()}
         </Text>
-        <Text style={{ fontSize: 10, color: colors.faint }}>{rows().length}</Text>
+        <If when={props.group().key === "recent"} else={
+          <Text style={{ fontSize: 10, color: colors.faint }}>
+            {hidden() > 0 ? `${shown()} of ${rows().length}` : rows().length}
+          </Text>
+        }>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={oldestFirst() ? ArrowUp : ArrowDown}
+            accessibilityLabel={`Sort recent chats, ${oldestFirst() ? "oldest first" : "newest first"}`}
+            onPress={() => oldestFirst.update((value) => !value)}
+          >
+            {oldestFirst() ? "Oldest first" : "Newest first"}
+          </Button>
+        </If>
       </View>
-      <Each of={head()} key={(session) => session.key}>
+      <Each of={rows().slice(0, shown())} key={(session) => session.key}>
         {(session) => (
           <SessionRow session={session()} mode={mode()} />
-        )}
-      </Each>
-      <Each of={extraChunks()} key={(chunk) => chunk[0]?.key ?? "chunk"}>
-        {(chunk, index) => (
-          <Collapsible
-            open={index() < openChunks()}
-            reveal
-            content={
-              <View style={{ flexDirection: "column", gap: 2, paddingTop: 2 }}>
-                <Each of={chunk()} key={(session) => session.key}>
-                  {(session) => (
-                    <SessionRow session={session()} mode={mode()} />
-                  )}
-                </Each>
-              </View>
-            }
-          />
         )}
       </Each>
       <If when={hidden() > 0}>
@@ -1222,7 +1185,12 @@ export function ChatWindow(props: ChatWindowProps = {}) {
 function ChatContent(props: ChatWindowProps) {
   animateLayoutOn(() => sidebarOpen());
   const rootEnter = enter("fadeIn");
-  const gatewayName = () => profile()?.friendlyName?.trim() || hostOf(profile()?.gatewayUrl);
+  const endpoint = () => {
+    const url = profile()?.gatewayUrl;
+    if (!url) return "";
+    try { return new URL(url).host; } catch { return ""; }
+  };
+  const compact = () => windowSize().width < 850;
   const draft = () => composerDraft().text;
   const pendingImages = () => composerDraft().images;
   const attachmentError = () => composerDraft().error;
@@ -1248,7 +1216,8 @@ function ChatContent(props: ChatWindowProps) {
     });
   });
   async function pickImages(): Promise<void> {
-    const isCurrent = captureAttachmentScope();
+    const isCurrent = captureDraftImageIntake(captureAttachmentScope());
+    if (!isCurrent()) return;
     try {
       const picked = await Picker.pickImages({ multiple: true, maxDimension: 2048 });
       if (isCurrent()) await readDraftImages(picked.map((image) => image.file), isCurrent);
@@ -1263,7 +1232,8 @@ function ChatContent(props: ChatWindowProps) {
     const index = images.findIndex((image) => image.id === id);
     if (index < 0) return;
     const neighbor = images[index + 1] ?? images[index - 1];
-    ((neighbor && chipButtons.get(neighbor.id)) ?? attachButton)?.focus();
+    ((neighbor && chipButtons.get(neighbor.id)) ||
+      (draftImageAvailability() === "available" ? attachButton : editor))?.focus();
     removeDraftImage(id);
   }
   function createChat(): void {
@@ -1288,39 +1258,40 @@ function ChatContent(props: ChatWindowProps) {
   });
   return (
     <View style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont }]}>
-      <TitleBar>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <IconButton
+      <TitleBar style={{ gap: 10, paddingEnd: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+          <Button
             size="sm"
             variant="ghost"
             icon={sidebarOpen() ? PanelLeftClose : PanelLeftOpen}
             accessibilityLabel={sidebarOpen() ? "Collapse sidebar" : "Expand sidebar"}
             onPress={() => sidebarOpen.set(!sidebarOpen())}
-          />
+            style={{ flexShrink: 0 }}
+          >Chats</Button>
           <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
             <Logo size={18} tint={LOGO_CLAW} />
           </View>
-          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground }}>
-            OpenClaw
+          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground, flexShrink: 0 }}>
+            OpenClaw Shell
           </Text>
-          <If when={!!gatewayName() && gatewayName() !== "OpenClaw"}>
-            <Text style={{ maxWidth: 190, fontSize: 11, color: colors.mutedForeground, numberOfLines: 1 }}>
-              {gatewayName()}
-            </Text>
-          </If>
+          <View style={{ flexShrink: 0 }}>
+            <Status label={connectionLabel()} tone={tone(operatorState())} />
+          </View>
+          <View style={{ flexShrink: 1, minWidth: 0, maxWidth: 280 }} tooltip={<TooltipContent>{endpoint()}</TooltipContent>}>
+            <Text style={{ fontSize: 11, color: colors.mutedForeground, numberOfLines: 1 }}>{endpoint()}</Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 24 }} />
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Status label={`Operator ${operatorState()}`} tone={tone(operatorState())} icon={User} />
-          <Status label={`Node ${nodeState()}`} tone={tone(nodeState())} icon={Server} />
-          <IconButton
+        <View style={{ flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: 10, flexShrink: 0 }}>
+          <Button
             variant="ghost"
             size="sm"
             icon={SettingsIcon}
             accessibilityLabel="Settings"
             selected={showSettings()}
             onPress={() => showSettings.set(!showSettings())}
-          />
-          <WindowControls variant="caption" />
+          >Settings</Button>
+          <WindowControls variant="caption" style={{ borderLeftWidth: stroke.hairline, borderLeftColor: colors.line }} />
         </View>
       </TitleBar>
 
@@ -1367,7 +1338,8 @@ function ChatContent(props: ChatWindowProps) {
         <If when={sidebarOpen()}>
         <View
           style={{
-            width: 268,
+            width: compact() ? 224 : 268,
+            flexShrink: 0,
             flexDirection: "column",
             backgroundColor: colors.sidebar,
             borderRightWidth: stroke.hairline,
@@ -1407,23 +1379,26 @@ function ChatContent(props: ChatWindowProps) {
                 <IconButton size="xs" variant="ghost" icon={X} accessibilityLabel="Clear search" onPress={() => sessionQuery.set("")} />
               </If>
             </View>
-            <IconButton
+            <Button
               size="sm"
               variant="secondary"
               icon={Plus}
               accessibilityLabel="New chat"
               disabled={operatorState() !== "ready" || creatingSession()}
               onPress={createChat}
-            />
+            >New chat</Button>
           </View>
           <Scroll style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
               <If when={filteredGroups().length === 0 && (!!sessionQuery().trim() || (sessionsLoaded() && timeline().length > 0))}>
-                <Text style={{ paddingHorizontal: 10, paddingVertical: 8, fontSize: 12, color: colors.mutedForeground }}>
-                  {sessionQuery().trim()
-                    ? "No matching chats"
-                    : "No chats yet"}
-                </Text>
+                <View style={{ alignItems: "flex-start", paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
+                  <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+                    {sessionQuery().trim() ? "No matching chats" : "No chats yet"}
+                  </Text>
+                  <If when={!!sessionQuery().trim()}>
+                    <Button size="sm" variant="ghost" onPress={() => sessionQuery.set("")}>Reset filter</Button>
+                  </If>
+                </View>
               </If>
               <Each of={filteredGroups()} key={(group) => group.key}>
                 {(group) => <SessionGroupView group={group} />}
@@ -1481,7 +1456,7 @@ function ChatContent(props: ChatWindowProps) {
                 each={timelineRows()}
                 keyExtractor={(row) => row.key}
                 onScroll={props.onTimelineScroll}
-                contentStyle={{ padding: 16, gap: 20 }}
+                contentStyle={{ padding: 16, gap: 28 }}
                 onLoadMoreAtStart={() => {
                   if (hasOlderHistory() && !loadingHistory()) void loadHistory(true);
                 }}
@@ -1616,14 +1591,20 @@ function ChatContent(props: ChatWindowProps) {
             </View>
           </If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <IconButton
+            <Button
               size="sm"
               variant="ghost"
               icon={Paperclip}
               accessibilityLabel="Attach images"
+              disabled={draftImageAvailability() !== "available"}
+              tooltip={<TooltipContent>{
+                draftImageAvailability() === "available" ? "Attach up to four PNG images"
+                  : draftImageAvailability() === "offline" ? "Connect to attach images"
+                  : "This gateway does not support PNG attachments"
+              }</TooltipContent>}
               ref={(ref) => { attachButton = ref; }}
               onPress={() => void pickImages()}
-            />
+            >Attach</Button>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Input
                 ref={(ref) => { editor = ref; }}

@@ -410,9 +410,18 @@ test("session routing, reconnect, paging, creation, deletion and ambiguous deliv
   }
 });
 
-test("an opened unread session stays in Needs attention without its badge", async () => {
-  globalThis.fixtureRequest = async (method) => {
-    if (method === "sessions.list") return { sessions: [{ key: "unread", unread: 1, updatedAt: 10 }] };
+test("opening an unread session acknowledges its gateway marker and refreshes the unread count", async () => {
+  let unread = 1;
+  const acknowledgements = [];
+  globalThis.fixtureRequest = async (method, args) => {
+    if (method === "sessions.list") return { sessions: [
+      { key: "read", updatedAt: 20 },
+      { key: "unread", unread, updatedAt: 10, markedUnreadAt: 7 },
+    ] };
+    if (method === "sessions.patch") {
+      acknowledgements.push(args);
+      unread = 0;
+    }
     if (method === "chat.history") return { messages: [] };
     return {};
   };
@@ -422,7 +431,10 @@ test("an opened unread session stays in Needs attention without its badge", asyn
     await new Promise(setImmediate);
     await new Promise(setImmediate);
     await state.openSession("unread");
-    assert.equal(state.attentionKeep().has("unread"), true);
+    assert.deepEqual(acknowledgements, [{ key: "unread", unread: false, expectedMarkedUnreadAt: 7 }]);
+    await state.refreshSessions();
+    assert.equal(state.sessions().find((row) => row.key === "unread").unread, 0);
+    assert.equal(state.activeKey(), "unread");
   } finally {
     state.stop();
   }
@@ -715,6 +727,8 @@ test("first-chat creation migrates the current empty-view draft and fences a sta
   };
   state.start();
   try {
+    globalThis.fixtureHooks.onHello(basicHello);
+    await new Promise(setImmediate);
     state.editDraft("Before create");
     const stalePick = state.captureComposerView();
     let finishRead;
@@ -920,7 +934,7 @@ test("gateway switching clears chat and tray state and invalidates work for equa
   await new Promise(setImmediate);
   assert.deepEqual(turns(), ["Old transcript"]);
   assert.equal(state.hasOlderHistory(), true);
-  assert.equal(state.attentionKeep().has("main"), true);
+  assert.equal(state.sessions().find((row) => row.key === "main").unread > 0, true);
   previous.hooks.onState("ready", "old operator detail");
   state.nodeState.set("ready");
   state.nodeDetail.set("old node detail");
@@ -945,8 +959,7 @@ test("gateway switching clears chat and tray state and invalidates work for equa
   assert.deepEqual([state.operatorState(), state.nodeState(), state.operatorDetail(), state.nodeDetail()], ["idle", "idle", "", ""]);
   assert.equal(state.activeKey(), "");
   assert.deepEqual([state.sessions(), state.timeline(), state.chatApprovals()], [[], [], []]);
-  assert.deepEqual([state.drafts(), state.sending(), state.sendErrors(), state.attentionRank()], [{}, {}, {}, {}]);
-  assert.equal(state.attentionKeep().size, 0);
+  assert.deepEqual([state.drafts(), state.sending(), state.sendErrors()], [{}, {}, {}]);
   assert.equal(state.hasOlderHistory(), false);
   assert.equal(state.loadingHistory(), false);
   assert.equal(state.creatingSession(), false);
