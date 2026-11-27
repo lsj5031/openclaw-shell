@@ -33,12 +33,16 @@ let approvalTtl = 120_000;
 let approval: ReturnType<typeof createApproval> | undefined;
 let emittedApproval = false;
 let finishPicker: (() => void) | undefined;
+let reviewSessionId = "review-original";
+let replacementSnapshot: ReturnType<typeof createApproval>[] | undefined;
+let finishSessionList: (() => void) | undefined;
+let finishApprovalList: (() => void) | undefined;
 
-function createApproval() {
+function createApproval(id = "fixture-approval", command = "fixture approval", sessionId: string | null = reviewSessionId) {
   const createdAtMs = Date.now();
   return {
-    approvalKind: "exec", id: "fixture-approval", createdAtMs, expiresAtMs: createdAtMs + approvalTtl,
-    request: { sessionKey: "review-0", command: "fixture approval", allowedDecisions: ["allow-once", "deny"] },
+    approvalKind: "exec", id, createdAtMs, expiresAtMs: createdAtMs + approvalTtl,
+    request: { sessionKey: "review-0", sessionId, command, allowedDecisions: ["allow-once", "deny"] },
   };
 }
 
@@ -84,19 +88,31 @@ class FixtureSocket {
         approval = createApproval();
         this.frame({ type: "event", event: "exec.approval.requested", payload: approval });
       }
-      respond({ sessions: [...attention, running, ...recent, {
-        key: "invalid-unread", displayName: "Invalid unread", updatedAt: now - 90_000, unread: true,
-      }], hasMore: false });
+      const list = () => respond({ sessions: [{ ...attention[0], sessionId: reviewSessionId }, ...attention.slice(1),
+        running, ...recent, { key: "invalid-unread", displayName: "Invalid unread", updatedAt: now - 90_000, unread: true }],
+        hasMore: false });
+      if (replacementSnapshot && reviewSessionId === "review-original") {
+        finishSessionList = () => {
+          reviewSessionId = "review-replacement";
+          list();
+        };
+      } else list();
     } else if (method === "exec.approval.list") {
       if (!listApprovals) throw Error("Unadvertised approval list");
-      respond(approval && approval.expiresAtMs > Date.now() ? [approval] : []);
+      if (replacementSnapshot) finishApprovalList = () => respond(replacementSnapshot);
+      else respond(approval && approval.expiresAtMs > Date.now() ? [approval] : []);
     } else if (method === "sessions.patch") {
       const row = attention.find((item) => item.key === params.key);
       if (!row || !row.unread) throw Error("Read acknowledgement requires a validated unread count");
       row.unread = 0;
       respond({});
     } else if (method === "chat.history") {
-      respond({ sessionKey: params.sessionKey, messages: ["recent-0", "review-6"].includes(params.sessionKey) ? history : [] });
+      if (params.sessionKey === "review-0") {
+        respond({ sessionKey: params.sessionKey, sessionId: reviewSessionId, messages: reviewSessionId === "review-replacement"
+          ? [{ id: "replacement-history", role: "assistant", content: "Replacement chat history" }] : [] });
+      } else {
+        respond({ sessionKey: params.sessionKey, messages: ["recent-0", "review-6"].includes(params.sessionKey) ? history : [] });
+      }
     } else {
       respond({});
     }
@@ -120,6 +136,21 @@ host.on("approval-resolved", () => {
 });
 host.on("approval-resolved-offline", () => { approval = undefined; });
 host.on("approval-short-expiry", () => { approvalTtl = 2_000; });
+host.on("replace-review-session", () => {
+  replacementSnapshot = [
+    createApproval("fixture-approval", "Original approval from snapshot"),
+    createApproval("ambiguous-approval", "Approval without a session ID", null),
+    createApproval("replacement-approval", "Replacement approval", "review-replacement"),
+  ];
+});
+host.on("finish-session-list", () => {
+  if (!finishSessionList) throw Error("Expected a pending session list");
+  finishSessionList();
+});
+host.on("finish-approval-list", () => {
+  if (!finishApprovalList) throw Error("Expected a pending approval list");
+  finishApprovalList();
+});
 host.on("drop", () => socket.close());
 host.on("no-approval-list", () => { listApprovals = false; socket.challenge(); });
 host.on("unsupported", () => { support = false; socket.challenge(); });

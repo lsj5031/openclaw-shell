@@ -452,12 +452,12 @@ const approvalRow = (id, request = {}, now = Date.now()) => ({
   request: { sessionKey: "main", command: `fixture ${id}`, allowedDecisions: ["allow-once", "deny"], ...request },
 });
 
-function approvalFixture(context) {
+function approvalFixture(context, sessionList = () => ({ sessions: [{ key: "main" }] })) {
   setupFixture(context);
   const lists = [];
   const decisions = [];
   globalThis.fixtureRequest = async (method, args) => {
-    if (method === "sessions.list") return { sessions: [{ key: "main" }] };
+    if (method === "sessions.list") return sessionList();
     if (method === "exec.approval.list") {
       const list = Promise.withResolvers();
       lists.push(list);
@@ -479,6 +479,86 @@ function approvalFixture(context) {
   const event = (event, payload, epoch = socket.epoch) => socket.hooks.onEvent(event, payload, socket, { epoch });
   return { lists, decisions, hello, drop, event };
 }
+
+for (const order of ["sessions first", "approvals first"]) {
+  test(`a same-key replacement keeps only its own approval with ${order}`, async (context) => {
+    const original = { sessions: [{ key: "main", sessionId: "main-original" }] };
+    const replacement = { sessions: [{ key: "main", sessionId: "main-replacement" }] };
+    const sessionList = Promise.withResolvers();
+    let currentList = original;
+    const { lists, decisions, hello, drop, event } = approvalFixture(context, () => currentList);
+    const old = approvalRow("old", { sessionId: "main-original" });
+    const ambiguous = approvalRow("ambiguous");
+    const current = approvalRow("current", { sessionId: "main-replacement" });
+    const unrelated = approvalRow("unrelated", { sessionId: "main-unrelated" });
+    const malformed = approvalRow("malformed-id", { sessionId: 42 });
+    const snapshot = [old, ambiguous, current, unrelated, malformed];
+
+    hello(1);
+    lists[0].resolve([old, ambiguous]);
+    await new Promise(setImmediate);
+    assert.equal(state.activeKey(), "main");
+    assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["old", "ambiguous"]);
+
+    drop();
+    currentList = sessionList.promise;
+    hello(2);
+    if (order === "sessions first") {
+      sessionList.resolve(replacement);
+      await new Promise(setImmediate);
+      assert.equal(state.sessions()[0].sessionId, "main-replacement");
+      assert.deepEqual(state.chatApprovals(), []);
+      lists[1].resolve(snapshot);
+    } else {
+      lists[1].resolve(snapshot);
+      await new Promise(setImmediate);
+      assert.equal(state.sessions()[0].sessionId, "main-original");
+      assert.ok(!state.chatApprovals().some(({ id }) => id === "current"));
+      sessionList.resolve(replacement);
+    }
+    await new Promise(setImmediate);
+    assert.equal(state.sessions()[0].sessionId, "main-replacement");
+    assert.deepEqual(state.chatApprovals().map(({ id, details }) => [id, details]), [["current", "fixture current"]]);
+
+    for (const row of [old, ambiguous, unrelated, malformed]) {
+      event("exec.approval.requested", row);
+      await state.decideChatApproval(row.id, "deny");
+    }
+    assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["current"]);
+    assert.deepEqual(decisions, []);
+
+    drop();
+    hello(3);
+    lists[2].resolve(snapshot);
+    await new Promise(setImmediate);
+    assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["current"]);
+    await state.decideChatApproval("current", "deny");
+    assert.deepEqual(decisions, [{ id: "current", decision: "deny" }]);
+    assert.deepEqual(state.chatApprovals(), []);
+  });
+}
+
+test("a reset rejects approvals for the retired ID even while the list still reports it", async (context) => {
+  let sessionId = "main-original";
+  const { lists, decisions, hello, event } = approvalFixture(context, () => ({ sessions: [{ key: "main", sessionId }] }));
+  hello(1);
+  await new Promise(setImmediate);
+  event("sessions.changed", { key: "main", reason: "reset" });
+  await state.refreshSessions();
+
+  const old = approvalRow("old", { sessionId: "main-original" });
+  const ambiguous = approvalRow("ambiguous");
+  const current = approvalRow("current", { sessionId: "main-replacement" });
+  lists[0].resolve([old, ambiguous, current]);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals(), []);
+  await state.decideChatApproval("old", "deny");
+  assert.deepEqual(decisions, []);
+
+  sessionId = "main-replacement";
+  await state.refreshSessions();
+  assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["current"]);
+});
 
 test("eligible hellos discover snapshot-only approvals with an empty or populated cache", async (context) => {
   const { lists, hello, drop } = approvalFixture(context);

@@ -377,6 +377,7 @@ function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): v
     }
     timeline.set([]);
   }
+  if (next.recoveryOwner !== lastRecoveryOwner) notifyChat();
   lastRecoveryOwner = next.recoveryOwner;
   chatPolicy.set(next);
   if (next.approvalList) void reconcileChatApprovals(socket);
@@ -520,19 +521,30 @@ export const drafts = () => Object.fromEntries(Object.entries(composerDrafts()).
 export const sending = signal<Record<string, boolean>>({});
 export const sendErrors = signal<Record<string, string>>({});
 type ChatApproval = ChatApprovalRequest & { readonly epoch: number };
-export const chatApprovals = signal<ChatApproval[]>([]);
+const pendingChatApprovals = signal<ChatApproval[]>([]);
+const retiredApprovalSessions = new Map<string, Set<string>>();
 let approvalExpiryTimer: ReturnType<typeof setTimeout> | undefined;
-let approvalLookup: { changedIds: Set<string>; retiredKeys: Set<string> } | undefined;
+let approvalLookup: { changedIds: Set<string> } | undefined;
+
+export function chatApprovals(): ChatApproval[] {
+  const pending = pendingChatApprovals();
+  chatChanged();
+  return pending.filter((item) => item.sessionId === undefined ||
+    item.sessionId === chatSessions.get(item.key)?.physicalId);
+}
 
 function setChatApprovals(items: ChatApproval[]): void {
   if (approvalExpiryTimer !== undefined) clearTimeout(approvalExpiryTimer);
   const now = Date.now();
-  const pending = items.filter((item) => item.expiresAt > now);
+  const pending = items.filter((item) => {
+    const retired = retiredApprovalSessions.get(item.key);
+    return item.expiresAt > now && (!retired || (item.sessionId !== undefined && !retired.has(item.sessionId)));
+  });
   const nextExpiry = pending.reduce((earliest, item) => Math.min(earliest, item.expiresAt), Infinity);
   approvalExpiryTimer = pending.length
-    ? setTimeout(() => setChatApprovals(chatApprovals()), Math.min(nextExpiry - now, 0x7fffffff))
+    ? setTimeout(() => setChatApprovals(pendingChatApprovals()), Math.min(nextExpiry - now, 0x7fffffff))
     : undefined;
-  chatApprovals.set(pending);
+  pendingChatApprovals.set(pending);
 }
 
 export function isChatApprovalVerified(item: ChatApproval): boolean {
@@ -545,14 +557,14 @@ export function canDecideChatApproval(item: ChatApproval, decision: ChatApproval
 
 function removeChatApproval(id: string): void {
   approvalLookup?.changedIds.add(id);
-  const current = chatApprovals();
+  const current = pendingChatApprovals();
   if (current.some((item) => item.id === id)) setChatApprovals(current.filter((item) => item.id !== id));
 }
 
 async function reconcileChatApprovals(socket: GatewaySocket): Promise<void> {
   const epoch = socket.epoch;
   if (epoch === null || setupOpen()) return;
-  const lookup = { changedIds: new Set<string>(), retiredKeys: new Set<string>() };
+  const lookup = { changedIds: new Set<string>() };
   approvalLookup = lookup;
   const isCurrent = () => approvalLookup === lookup && operator === socket &&
     socket.epoch === epoch && operatorState() === "ready" && !setupOpen();
@@ -562,8 +574,8 @@ async function reconcileChatApprovals(socket: GatewaySocket): Promise<void> {
     const pending = parseChatApprovalSnapshot(payload);
     if (!pending) return;
     setChatApprovals([
-      ...chatApprovals().filter((item) => lookup.changedIds.has(item.id)),
-      ...pending.filter((item) => !lookup.changedIds.has(item.id) && !lookup.retiredKeys.has(item.key))
+      ...pendingChatApprovals().filter((item) => lookup.changedIds.has(item.id)),
+      ...pending.filter((item) => !lookup.changedIds.has(item.id))
         .map((item) => ({ ...item, epoch })),
     ]);
   } catch (error) {
@@ -612,16 +624,23 @@ function sessionChat(key: string): ChatSession {
   return session;
 }
 
-function retireChatSession(key: string): void {
-  approvalLookup?.retiredKeys.add(key);
+function retireChatSession(key: string, replacementId?: string): void {
   if (key === activeKey()) ++viewGeneration;
   if (pendingChatView?.key === key) pendingChatView = undefined;
   const session = chatSessions.get(key);
   if (session?.timer !== undefined) clearTimeout(session.timer);
+  const retired = retiredApprovalSessions.get(key) ?? new Set<string>();
+  if (session?.physicalId) retired.add(session.physicalId);
+  retiredApprovalSessions.set(key, retired);
   chatSessions.delete(key);
-  for (const item of chatApprovals()) {
-    if (item.key === key) removeChatApproval(item.id);
-  }
+  if (replacementId) sessionChat(key).physicalId = replacementId;
+  const pending = pendingChatApprovals();
+  const remaining = pending.filter((item) => {
+    if (item.key !== key || (replacementId !== undefined && item.sessionId === replacementId)) return true;
+    approvalLookup?.changedIds.add(item.id);
+    return false;
+  });
+  if (remaining.length !== pending.length) setChatApprovals(remaining);
   composerDrafts.update((values) => {
     if (!Object.hasOwn(values, key)) return values;
     const next = { ...values };
@@ -684,6 +703,7 @@ function clearChat(keepDraftText: boolean): void {
   sending.set({});
   sendErrors.set({});
   approvalLookup = undefined;
+  retiredApprovalSessions.clear();
   setChatApprovals([]);
 }
 
@@ -831,7 +851,7 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
     const approval = event === "exec.approval.requested" ? parseChatApproval(payload)?.approval : undefined;
     if (approval) {
       approvalLookup?.changedIds.add(id);
-      setChatApprovals([...chatApprovals().filter((item) => item.id !== id), { ...approval, epoch }]);
+      setChatApprovals([...pendingChatApprovals().filter((item) => item.id !== id), { ...approval, epoch }]);
     } else {
       removeChatApproval(id);
     }
@@ -927,15 +947,17 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
         const listedId = typeof row.sessionId === "string" && row.sessionId
           ? row.sessionId
           : undefined;
-        if (key && listedId && knownId === previousIdentities.get(key)) {
-          if (knownId && knownId !== listedId) {
-            retireChatSession(key);
+        if (key && listedId && knownId !== listedId && knownId === previousIdentities.get(key)) {
+          if (knownId) {
+            retireChatSession(key, listedId);
             if (key === activeKey()) {
               reopen = true;
               timeline.set([]);
             }
+          } else {
+            sessionChat(key).physicalId = listedId;
+            notifyChat();
           }
-          sessionChat(key).physicalId = listedId;
         }
         const sessionId = chatSessions.get(key)?.physicalId ?? before?.sessionId;
         const sameIncarnation = !before?.sessionId || !sessionId || before.sessionId === sessionId;
@@ -1538,13 +1560,17 @@ export async function loadHistory(earlier: boolean): Promise<void> {
       pendingChatView.epoch === epoch ? pendingChatView : undefined;
     if (earlier && page.sessionId && session.physicalId && page.sessionId !== session.physicalId) return;
     if (!earlier && page.sessionKey === key && typeof page.sessionId === "string" && page.sessionId && epoch !== null) {
-      if (session.physicalId && session.physicalId !== page.sessionId) {
-        retireChatSession(key);
-        session = sessionChat(key);
-        timeline.set([]);
-        older.set(null);
+      if (session.physicalId !== page.sessionId) {
+        if (session.physicalId) {
+          retireChatSession(key, page.sessionId);
+          session = sessionChat(key);
+          timeline.set([]);
+          older.set(null);
+        } else {
+          session.physicalId = page.sessionId;
+          notifyChat();
+        }
       }
-      session.physicalId = page.sessionId;
       session.physicalEpoch = epoch;
       session.verifiedView = viewGeneration;
       if (sessions().some((row) => row.key === key && row.sessionId !== page.sessionId)) {
