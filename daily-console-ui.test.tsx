@@ -56,8 +56,9 @@ test("connection and attachment intake follow the current operator hello", async
 test("the narrow sidebar keeps icon-only New chat visible and gated by the connection", async () => {
   const app = await openConsole(760, 520);
   const newChat = "label:New chat";
+  const hint = "text:New chat";
   expect(app.shows(newChat)).toBe(true);
-  expect(app.shows("text:New chat")).toBe(false);
+  expect(app.shows(hint)).toBe(false);
   expect(app.enabled(newChat)).toBe(false);
 
   await app.host.send("connect");
@@ -66,7 +67,9 @@ test("the narrow sidebar keeps icon-only New chat visible and gated by the conne
   const rest = app.viewStyle(newChat)?.backgroundColor;
   await app.hover(newChat);
   expect(app.viewStyle(newChat)?.backgroundColor).not.toBe(rest);
+  await app.waitFor(hint);
   await app.hover("text:Connected");
+  await app.waitFor(hint, { state: "gone" });
   expect(app.viewStyle(newChat)?.backgroundColor).toBe(rest);
 
   await app.type(search, "missing");
@@ -78,13 +81,27 @@ test("the narrow sidebar keeps icon-only New chat visible and gated by the conne
 
   await app.type(search, "");
   await app.keyboard.press("tab");
-  await app.waitFor("text:New chat");
+  await app.waitFor(hint);
+  await app.keyboard.press("escape");
+  await app.waitFor(hint, { state: "gone" });
   await app.keyboard.press("enter");
   await app.waitFor("text:Send your first message");
 
   await app.host.send("offline");
   await app.waitFor("text:Offline");
   expect(app.enabled(newChat)).toBe(false);
+});
+
+test("New chat tooltip appears on hover at the default width and dismisses on click", async () => {
+  const app = await openConsole();
+  const newChat = "label:New chat";
+  await app.host.send("connect");
+  await app.waitFor("text:What about attachments?");
+  await app.hover(newChat);
+  await app.waitFor("text:New chat");
+  await app.press(newChat);
+  await app.waitFor("text:New chat", { state: "gone" });
+  await app.waitFor("text:Send your first message");
 });
 
 test("attention reasons and counts follow filtering, expansion and resolution", async () => {

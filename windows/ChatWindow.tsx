@@ -1439,7 +1439,7 @@ function ChatContent(props: ChatWindowProps) {
             </View>
             <BaseButton
               accessibilityLabel="New chat"
-              tooltip={<TooltipContent>New chat</TooltipContent>}
+              tooltip={<TooltipContent placement="bottom" align="end">New chat</TooltipContent>}
               disabled={operatorState() !== "ready" || creatingSession()}
               onPress={createChat}
               style={{ ...sidebarControlStyle(), width: sidebarControlHeight, flexShrink: 0, justifyContent: "center" }}
