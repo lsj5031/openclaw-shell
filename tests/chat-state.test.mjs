@@ -577,6 +577,90 @@ test("delete completion fences older lists without retiring an already observed 
   assert.equal(state.composerDraft().text, "Replacement draft");
 });
 
+test("archived rows cannot suppress the sole visible replacement", async (context) => {
+  setupFixture(context);
+  let physicalId = "main-original";
+  let rows = [{ key: "main", sessionId: physicalId }];
+  globalThis.fixtureRequest = async (method) => {
+    if (method === "sessions.list") return { sessions: rows };
+    if (method === "chat.history") return page(physicalId, { sessionKey: "main", sessionId: physicalId });
+    return {};
+  };
+  globalThis.fixtureHooks.onHello(basicHello);
+  await new Promise(setImmediate);
+  assert.deepEqual(turns(), ["main-original"]);
+
+  const archived = { key: "main", sessionId: "main-archived", archived: true };
+  for (const archivedFirst of [true, false]) {
+    state.editDraft("Previous draft");
+    physicalId = archivedFirst ? "main-next" : "main-final";
+    const visible = { key: "main", sessionId: physicalId };
+    rows = archivedFirst ? [archived, visible] : [visible, archived];
+    await state.refreshSessions();
+    assert.deepEqual(state.sessions().map(({ key, sessionId }) => [key, sessionId]), [["main", physicalId]]);
+    assert.equal(state.activeKey(), "main");
+    assert.equal(state.composerDraft().text, "");
+    assert.deepEqual(turns(), [physicalId]);
+  }
+});
+
+test("duplicate visible rows yield one sidebar row and no replacement identity", async (context) => {
+  setupFixture(context);
+  let physicalId = "main-original";
+  let rows = [{ key: "main", sessionId: physicalId }];
+  globalThis.fixtureRequest = async (method) => {
+    if (method === "sessions.list") return { sessions: rows, totalCount: rows.length };
+    if (method === "chat.history") return page(physicalId, { sessionKey: "main", sessionId: physicalId });
+    return {};
+  };
+  globalThis.fixtureHooks.onHello(basicHello);
+  await new Promise(setImmediate);
+  state.editDraft("Current draft");
+
+  const first = { key: "main", sessionId: "main-next", pinned: true };
+  for (const secondId of ["main-other", "main-next", undefined]) {
+    rows = [first, { key: "main", sessionId: secondId, unread: 2 }];
+    await state.refreshSessions();
+    assert.deepEqual(state.sessions().map(({ key, sessionId }) => [key, sessionId]), [["main", "main-original"]]);
+    assert.equal(state.moreSessions(), false);
+    assert.equal(state.activeKey(), "main");
+    assert.equal(state.composerDraft().text, "Current draft");
+    assert.deepEqual(turns(), ["main-original"]);
+  }
+
+  physicalId = first.sessionId;
+  rows = [first];
+  await state.refreshSessions();
+  assert.equal(state.sessions()[0].sessionId, physicalId);
+  assert.equal(state.composerDraft().text, "");
+  assert.deepEqual(turns(), [physicalId]);
+});
+
+test("blank history IDs preserve the current identity until valid history replaces it", async (context) => {
+  setupFixture(context);
+  let history = page("Current history", { sessionKey: "main", sessionId: "main-original" });
+  globalThis.fixtureRequest = async (method) => {
+    if (method === "sessions.list") return { sessions: [{ key: "main", sessionId: "main-original" }] };
+    if (method === "chat.history") return history;
+    return {};
+  };
+  globalThis.fixtureHooks.onHello(basicHello);
+  await new Promise(setImmediate);
+  state.editDraft("Current draft");
+
+  history = { messages: [], sessionKey: "main", sessionId: " \t\n" };
+  await state.loadHistory(false);
+  assert.equal(state.sessions()[0].sessionId, "main-original");
+  assert.equal(state.composerDraft().text, "Current draft");
+  assert.deepEqual(turns(), ["Current history"]);
+
+  history = page("Replacement history", { sessionKey: "main", sessionId: "main-next" });
+  await state.loadHistory(false);
+  assert.equal(state.sessions()[0].sessionId, "main-next");
+  assert.equal(state.composerDraft().text, "");
+  assert.deepEqual(turns(), ["Replacement history"]);
+});
+
 test("a basic list replacement retires an off-view draft and fences a delayed file read", async (context) => {
   setupFixture(context);
   let physicalId = "A-original";

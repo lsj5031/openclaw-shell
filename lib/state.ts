@@ -869,6 +869,26 @@ export async function decideChatApproval(id: string, decision: "allow-once" | "d
   }
 }
 
+function parsePhysicalSessionId(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function parseVisibleSessionRows(rawRows: unknown[]) {
+  const entries = new Map<string, { row: Record<string, unknown>; physicalId: string | undefined }>();
+  let visibleCount = 0;
+  for (const value of rawRows) {
+    if (!value || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    const key = row.key;
+    if (typeof key !== "string" || !key.trim() || row.archived === true) continue;
+    visibleCount++;
+    const previous = entries.get(key);
+    if (previous) previous.physicalId = undefined;
+    else entries.set(key, { row, physicalId: parsePhysicalSessionId(row.sessionId) });
+  }
+  return { entries, visibleCount };
+}
+
 export async function refreshSessions(keepSelection = false): Promise<void> {
   const socket = operator;
   const epoch = socket?.epoch;
@@ -886,24 +906,14 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
     if (!isCurrent()) return;
     const rawRows: unknown = page?.sessions ?? [];
     if (!Array.isArray(rawRows)) throw new Error("Gateway returned an invalid session list");
-    const listedRows = rawRows.flatMap((row) => {
-      const key: unknown = row?.key;
-      return typeof key === "string" && key.trim() ? [{ key, row }] : [];
-    });
-    const identities = new Map<string, string | undefined>();
-    for (const { key, row } of listedRows) {
-      const id: unknown = row.sessionId;
-      const valid = typeof id === "string" && id.trim();
-      identities.set(key, identities.has(key) || row.archived === true || !valid ? undefined : id);
-    }
-    const rows: SessionSummary[] = listedRows
-      .map(({ key, row }) => {
+    const { entries, visibleCount } = parseVisibleSessionRows(rawRows);
+    const rows: SessionSummary[] = [...entries]
+      .map(([key, { row, physicalId: listedId }]) => {
         const updatedAt = Number(row.updatedAt ?? row.lastActivityAt ?? 0);
         const unread = row.unread;
         const before = previous.get(key);
         const current = before?.updatedAt === updatedAt ? before : undefined;
         const knownId = chatSessions.get(key)?.physicalId;
-        const listedId = identities.get(key);
         if (listedId && knownId !== listedId && knownId === previousIdentities.get(key)) {
           if (knownId) {
             retireChatSession(key, listedId);
@@ -927,7 +937,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
           hasActiveRun: row.hasActiveRun === true || (Array.isArray(row.activeRunIds) && row.activeRunIds.length > 0),
           unread: typeof unread === "number" && Number.isSafeInteger(unread) && unread > 0 ? unread : 0,
           pinned: row.pinned === true,
-          archived: row.archived === true,
+          archived: false,
           status: typeof row.status === "string" ? row.status : undefined,
           markedUnreadAt: typeof row.markedUnreadAt === "number" ? row.markedUnreadAt : null,
           preview: typeof row.lastMessagePreview === "string" && row.lastMessagePreview.trim()
@@ -935,12 +945,11 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
             : sameIncarnation ? current?.preview : undefined,
           firstMessage: sameIncarnation ? before?.firstMessage : undefined,
         };
-      })
-      .filter((row: { archived?: boolean }) => !row.archived);
+      });
     sessions.set(rows);
     sessionsLoaded.set(true);
     const hasMore = page?.hasMore;
-    moreSessions.set(hasMore === true || (hasMore === undefined && rows.length < Number(page?.totalCount ?? rows.length)));
+    moreSessions.set(hasMore === true || (hasMore === undefined && visibleCount < Number(page?.totalCount ?? visibleCount)));
     log(`sessions.list · ${rows.length} sessions`);
     // Never navigate away from what the user is reading: choose once, then
     // only refresh the list.
@@ -1519,36 +1528,37 @@ export async function loadHistory(earlier: boolean): Promise<void> {
     if (!current() || !page || (page.sessionKey && page.sessionKey !== key)) return;
     const pending = pendingChatView?.key === key && pendingChatView.view === viewGeneration &&
       pendingChatView.epoch === epoch ? pendingChatView : undefined;
-    if (earlier && page.sessionId && session.physicalId && page.sessionId !== session.physicalId) return;
-    if (!earlier && page.sessionKey === key && typeof page.sessionId === "string" && page.sessionId && epoch !== null) {
-      if (session.physicalId !== page.sessionId) {
+    const physicalId = parsePhysicalSessionId(page.sessionId);
+    if (earlier && page.sessionId && session.physicalId && physicalId !== session.physicalId) return;
+    if (!earlier && page.sessionKey === key && physicalId && epoch !== null) {
+      if (session.physicalId !== physicalId) {
         if (session.physicalId) {
-          retireChatSession(key, page.sessionId);
+          retireChatSession(key, physicalId);
           session = sessionChat(key);
           timeline.set([]);
           older.set(null);
         } else {
-          session.physicalId = page.sessionId;
+          session.physicalId = physicalId;
           notifyChat();
         }
       }
       session.physicalEpoch = epoch;
       session.verifiedView = viewGeneration;
-      if (sessions().some((row) => row.key === key && row.sessionId !== page.sessionId)) {
+      if (sessions().some((row) => row.key === key && row.sessionId !== physicalId)) {
         sessions.update((rows) => rows.map((row) => row.key === key
-          ? { ...row, sessionId: page.sessionId, preview: undefined, firstMessage: undefined, hasActiveRun: false }
+          ? { ...row, sessionId: physicalId, preview: undefined, firstMessage: undefined, hasActiveRun: false }
           : row));
       }
       if (pending) {
         pendingChatView = undefined;
         if (pending.overflow) session.overflow = true;
         for (const frame of pending.frames) {
-          if (frame.physicalId === page.sessionId) onOperatorEvent(frame.event, frame.payload, frame.context);
+          if (frame.physicalId === physicalId) onOperatorEvent(frame.event, frame.payload, frame.context);
         }
       }
     }
     if (!earlier && policy.recoveryOwner && session.verifiedView === viewGeneration &&
-      page.sessionKey === key && page.sessionId === session.physicalId && epoch !== null) {
+      page.sessionKey === key && physicalId && physicalId === session.physicalId && epoch !== null) {
       if (receiptId && session.delivery?.id === receiptId && session.owner === policy.recoveryOwner) {
         const id = consumedUser(page, receiptId);
         if (id) setDelivery(session, settleDelivery(session.delivery, "accepted", chatSources.now(), id));

@@ -78,6 +78,23 @@ test("attention reasons and counts follow filtering, expansion and resolution", 
   expect(app.count("text:Unread")).toBe(2);
 });
 
+test("the unread badge shows the count while approval takes precedence in the row label", async () => {
+  const app = await openConsole(1040, 860);
+  await app.host.send("connect");
+  await app.waitFor("label:Open Release checklist, Approval needed");
+  await app.type(search, "Release");
+  expect(app.shows("text:3")).toBe(false);
+  await app.host.send("mark-review-unread");
+  await app.waitFor("text:3");
+  expect(app.shows("label:Open Release checklist, Approval needed")).toBe(true);
+  await app.host.send("approval-resolved");
+  await app.waitFor("label:Open Release checklist, Unread");
+  expect(app.shows("text:3")).toBe(true);
+  await app.press("label:Open Release checklist, Unread");
+  await app.waitFor("label:Open Release checklist");
+  expect(app.shows("text:3")).toBe(false);
+});
+
 test("an approval event keeps its baseline controls across reconnect and clears on resolution", async () => {
   const app = await openConsole();
   await app.host.send("connect");
