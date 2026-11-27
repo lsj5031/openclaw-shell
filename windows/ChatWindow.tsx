@@ -24,7 +24,7 @@ import { decodeChatPng } from "../lib/gateway/chat-protocol";
 import { AlertDialog, Button as BaseButton, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
-import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, Trash2, X } from "lucide";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";
@@ -1439,16 +1439,16 @@ function ChatContent(props: ChatWindowProps) {
             </View>
             <BaseButton
               accessibilityLabel="New chat"
+              tooltip={<TooltipContent>New chat</TooltipContent>}
               disabled={operatorState() !== "ready" || creatingSession()}
               onPress={createChat}
-              style={{ ...sidebarControlStyle(), flexShrink: 0, paddingHorizontal: 9 }}
+              style={{ ...sidebarControlStyle(), width: sidebarControlHeight, flexShrink: 0, justifyContent: "center" }}
               hoverStyle={{ backgroundColor: colors.sidebarAccent }}
               activeStyle={{ backgroundColor: alpha(colors.foreground, 0.09) }}
               focusVisibleStyle={focusRing()}
               disabledStyle={{ opacity: dimmed.disabled }}
             >
-              <Icon icon={Plus} size={sidebarControlIconSize} tint={colors.foreground} />
-              <Text style={{ fontSize: sidebarControlFontSize, fontWeight: font.weight("label"), color: colors.foreground }}>New chat</Text>
+              <Icon icon={SquarePen} size={16} tint={colors.foreground} />
             </BaseButton>
           </View>
           <Scroll testID="session-list" style={{ flex: 1, paddingHorizontal: 6 }}>

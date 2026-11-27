@@ -79,6 +79,8 @@ class FixtureSocket {
       respond({ sessions: [...attention,
         running, ...recent, { key: "invalid-unread", displayName: "Invalid unread", updatedAt: now - 90_000, unread: true }],
         hasMore: false });
+    } else if (method === "sessions.create") {
+      respond({ key: "fixture-new" });
     } else if (method === "sessions.patch") {
       const row = attention.find((item) => item.key === params.key);
       if (!row || !row.unread) throw Error("Read acknowledgement requires a validated unread count");
