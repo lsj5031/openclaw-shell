@@ -922,6 +922,23 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
           </If>
         </View>
       </View>
+      <If when={props.session.unread > 0}>
+        <View
+          style={{
+            minWidth: 18,
+            height: 18,
+            paddingHorizontal: 5,
+            borderRadius: 9,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: LOGO_CLAW,
+          }}
+        >
+          <Text style={{ fontSize: 10, fontWeight: font.weight("label"), color: LOGO_INK }}>
+            {props.session.unread > 99 ? "99+" : props.session.unread}
+          </Text>
+        </View>
+      </If>
     </View>
   );
 }
