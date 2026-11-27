@@ -38,7 +38,7 @@ let replacementSnapshot: ReturnType<typeof createApproval>[] | undefined;
 let finishSessionList: (() => void) | undefined;
 let finishApprovalList: (() => void) | undefined;
 
-function createApproval(id = "fixture-approval", command = "fixture approval", sessionId: string | null = reviewSessionId) {
+function createApproval(id = "fixture-approval", command = "fixture approval", sessionId = reviewSessionId) {
   const createdAtMs = Date.now();
   return {
     approvalKind: "exec", id, createdAtMs, expiresAtMs: createdAtMs + approvalTtl,
@@ -101,6 +101,11 @@ class FixtureSocket {
       if (!listApprovals) throw Error("Unadvertised approval list");
       if (replacementSnapshot) finishApprovalList = () => respond(replacementSnapshot);
       else respond(approval && approval.expiresAtMs > Date.now() ? [approval] : []);
+    } else if (method === "exec.approval.resolve") {
+      if (params.id !== "replacement-approval" || params.decision !== "allow-once") {
+        throw Error("Expected Allow once for the replacement approval");
+      }
+      respond({});
     } else if (method === "sessions.patch") {
       const row = attention.find((item) => item.key === params.key);
       if (!row || !row.unread) throw Error("Read acknowledgement requires a validated unread count");
@@ -139,7 +144,6 @@ host.on("approval-short-expiry", () => { approvalTtl = 2_000; });
 host.on("replace-review-session", () => {
   replacementSnapshot = [
     createApproval("fixture-approval", "Original approval from snapshot"),
-    createApproval("ambiguous-approval", "Approval without a session ID", null),
     createApproval("replacement-approval", "Replacement approval", "review-replacement"),
   ];
 });

@@ -522,6 +522,11 @@ export const sending = signal<Record<string, boolean>>({});
 export const sendErrors = signal<Record<string, string>>({});
 type ChatApproval = ChatApprovalRequest & { readonly epoch: number };
 const pendingChatApprovals = signal<ChatApproval[]>([]);
+const approvalSessionList = signal<{
+  socket: GatewaySocket;
+  epoch: number;
+  identities: ReadonlyMap<string, string | undefined>;
+} | null>(null);
 const retiredApprovalSessions = new Map<string, Set<string>>();
 let approvalExpiryTimer: ReturnType<typeof setTimeout> | undefined;
 let approvalLookup: { changedIds: Set<string> } | undefined;
@@ -548,7 +553,13 @@ function setChatApprovals(items: ChatApproval[]): void {
 }
 
 export function isChatApprovalVerified(item: ChatApproval): boolean {
-  return !setupOpen() && operatorState() === "ready" && item.epoch === operator?.epoch && item.expiresAt > Date.now();
+  const listed = approvalSessionList();
+  chatChanged();
+  return !setupOpen() && operatorState() === "ready" && item.expiresAt > Date.now() &&
+    listed !== null && listed.socket === operator && listed.epoch === operator.epoch && item.epoch === listed.epoch &&
+    item.sessionId !== undefined && item.sessionId === listed.identities.get(item.key) &&
+    item.sessionId === chatSessions.get(item.key)?.physicalId &&
+    !retiredApprovalSessions.get(item.key)?.has(item.sessionId);
 }
 
 export function canDecideChatApproval(item: ChatApproval, decision: ChatApprovalDecision): boolean {
@@ -703,6 +714,7 @@ function clearChat(keepDraftText: boolean): void {
   sending.set({});
   sendErrors.set({});
   approvalLookup = undefined;
+  approvalSessionList.set(null);
   retiredApprovalSessions.clear();
   setChatApprovals([]);
 }
@@ -925,9 +937,10 @@ export async function decideChatApproval(id: string, decision: ChatApprovalDecis
 
 export async function refreshSessions(keepSelection = false): Promise<void> {
   const socket = operator;
-  if (!socket || operatorState() !== "ready") return;
-  const epoch = socket.epoch;
+  const epoch = socket?.epoch;
+  if (!socket || epoch == null || operatorState() !== "ready") return;
   const version = ++listVersion;
+  const isCurrent = () => operator === socket && socket.epoch === epoch && version === listVersion;
   const previous = new Map(sessions().map((row) => [row.key, row]));
   const previousIdentities = new Map([...chatSessions].map(([key, session]) => [key, session.physicalId]));
   let reopen = false;
@@ -935,7 +948,8 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
     // `sessions.list` returns the index only. Preview text is a transcript read per row, so it is
     // fetched after the list paints, for the visible attention/recent rows only.
     const page = await socket.request("sessions.list", { limit: sessionLimit });
-    if (operator !== socket || socket.epoch !== epoch || version !== listVersion) return;
+    if (!isCurrent()) return;
+    const identities = new Map<string, string | undefined>();
     const rows: SessionSummary[] = (page?.sessions ?? [])
       .map((row: any) => {
         const key = String(row.key ?? "");
@@ -944,9 +958,10 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
         const before = previous.get(key);
         const current = before?.updatedAt === updatedAt ? before : undefined;
         const knownId = chatSessions.get(key)?.physicalId;
-        const listedId = typeof row.sessionId === "string" && row.sessionId
+        const listedId = typeof row.sessionId === "string" && row.sessionId.trim()
           ? row.sessionId
           : undefined;
+        if (key) identities.set(key, identities.has(key) || row.archived === true ? undefined : listedId);
         if (key && listedId && knownId !== listedId && knownId === previousIdentities.get(key)) {
           if (knownId) {
             retireChatSession(key, listedId);
@@ -980,6 +995,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
         };
       })
       .filter((row: { archived?: boolean }) => !row.archived);
+    approvalSessionList.set({ socket, epoch, identities });
     sessions.set(rows);
     sessionsLoaded.set(true);
     const hasMore = page?.hasMore;
@@ -1003,7 +1019,10 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
       "";
     if (chosen !== current) await openSession(chosen);
   } catch (error) {
-    if (version === listVersion) banner.set(String(error));
+    if (isCurrent()) {
+      approvalSessionList.set(null);
+      banner.set(String(error));
+    }
   }
 }
 

@@ -449,10 +449,10 @@ test("opening an unread session acknowledges its gateway marker and refreshes th
 const approvalHello = { ...basicHello, features: { methods: ["exec.approval.list"] } };
 const approvalRow = (id, request = {}, now = Date.now()) => ({
   approvalKind: "exec", id, createdAtMs: now, expiresAtMs: now + 60_000,
-  request: { sessionKey: "main", command: `fixture ${id}`, allowedDecisions: ["allow-once", "deny"], ...request },
+  request: { sessionKey: "main", sessionId: "main-instance", command: `fixture ${id}`, allowedDecisions: ["allow-once", "deny"], ...request },
 });
 
-function approvalFixture(context, sessionList = () => ({ sessions: [{ key: "main" }] })) {
+function approvalFixture(context, sessionList = () => ({ sessions: [{ key: "main", sessionId: "main-instance" }] })) {
   setupFixture(context);
   const lists = [];
   const decisions = [];
@@ -488,7 +488,7 @@ for (const order of ["sessions first", "approvals first"]) {
     let currentList = original;
     const { lists, decisions, hello, drop, event } = approvalFixture(context, () => currentList);
     const old = approvalRow("old", { sessionId: "main-original" });
-    const ambiguous = approvalRow("ambiguous");
+    const ambiguous = approvalRow("ambiguous", { sessionId: undefined });
     const current = approvalRow("current", { sessionId: "main-replacement" });
     const unrelated = approvalRow("unrelated", { sessionId: "main-unrelated" });
     const malformed = approvalRow("malformed-id", { sessionId: 42 });
@@ -499,23 +499,28 @@ for (const order of ["sessions first", "approvals first"]) {
     await new Promise(setImmediate);
     assert.equal(state.activeKey(), "main");
     assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["old", "ambiguous"]);
+    assert.equal(state.canDecideChatApproval(state.chatApprovals()[0], "deny"), true);
 
     drop();
     currentList = sessionList.promise;
     hello(2);
     if (order === "sessions first") {
       sessionList.resolve(replacement);
-      await new Promise(setImmediate);
-      assert.equal(state.sessions()[0].sessionId, "main-replacement");
-      assert.deepEqual(state.chatApprovals(), []);
-      lists[1].resolve(snapshot);
     } else {
       lists[1].resolve(snapshot);
-      await new Promise(setImmediate);
-      assert.equal(state.sessions()[0].sessionId, "main-original");
-      assert.ok(!state.chatApprovals().some(({ id }) => id === "current"));
-      sessionList.resolve(replacement);
     }
+    await new Promise(setImmediate);
+    assert.equal(state.sessions()[0].sessionId, order === "sessions first" ? "main-replacement" : "main-original");
+    assert.deepEqual(state.chatApprovals().map(({ id }) => id), order === "sessions first" ? [] : ["old", "ambiguous", "malformed-id"]);
+    for (const { id } of snapshot) await state.decideChatApproval(id, "deny");
+    assert.deepEqual(decisions, []);
+    for (const item of state.chatApprovals()) {
+      assert.equal(state.canDecideChatApproval(item, "allow-once"), false);
+      assert.equal(state.canDecideChatApproval(item, "deny"), false);
+    }
+
+    if (order === "sessions first") lists[1].resolve(snapshot);
+    else sessionList.resolve(replacement);
     await new Promise(setImmediate);
     assert.equal(state.sessions()[0].sessionId, "main-replacement");
     assert.deepEqual(state.chatApprovals().map(({ id, details }) => [id, details]), [["current", "fixture current"]]);
@@ -526,17 +531,57 @@ for (const order of ["sessions first", "approvals first"]) {
     }
     assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["current"]);
     assert.deepEqual(decisions, []);
+    await state.decideChatApproval("current", "deny");
+    assert.deepEqual(decisions, [{ id: "current", decision: "deny" }]);
+    assert.deepEqual(state.chatApprovals(), []);
 
     drop();
     hello(3);
     lists[2].resolve(snapshot);
     await new Promise(setImmediate);
     assert.deepEqual(state.chatApprovals().map(({ id }) => id), ["current"]);
-    await state.decideChatApproval("current", "deny");
-    assert.deepEqual(decisions, [{ id: "current", decision: "deny" }]);
+    await state.decideChatApproval("current", "allow-once");
+    assert.deepEqual(decisions, [{ id: "current", decision: "deny" }, { id: "current", decision: "allow-once" }]);
     assert.deepEqual(state.chatApprovals(), []);
   });
 }
+
+test("approval decisions require exact IDs from the current session list and the request", async (context) => {
+  let sessions = [{ key: "main", sessionId: "main-instance" }];
+  const { lists, decisions, hello } = approvalFixture(context, () => ({ sessions }));
+  const exact = approvalRow("exact");
+  const missing = approvalRow("missing-id", { sessionId: undefined });
+  const malformed = approvalRow("malformed-id", { sessionId: 42 });
+  const different = approvalRow("different-id", { sessionId: "main-instance " });
+  hello(1);
+  lists[0].resolve([exact, missing, malformed, different]);
+  await new Promise(setImmediate);
+
+  for (const row of [missing, malformed, different]) await state.decideChatApproval(row.id, "deny");
+  assert.deepEqual(decisions, []);
+  assert.equal(state.chatApprovals().find((item) => item.id === exact.id)?.sessionId, "main-instance");
+
+  for (const invalid of [
+    [],
+    [{ key: "main" }],
+    [{ key: "main", sessionId: 42 }],
+    [{ key: "main", sessionId: " " }],
+    [{ key: "main", sessionId: "main-instance" }, { key: "main", sessionId: "main-instance" }],
+  ]) {
+    sessions = invalid;
+    await state.refreshSessions(true);
+    assert.equal(state.activeKey(), "main");
+    const cached = state.chatApprovals().find((item) => item.id === exact.id);
+    assert.ok(cached);
+    assert.equal(state.canDecideChatApproval(cached, "deny"), false);
+    await state.decideChatApproval(exact.id, "deny");
+    assert.deepEqual(decisions, []);
+  }
+  sessions = [{ key: "main", sessionId: "main-instance" }];
+  await state.refreshSessions(true);
+  await state.decideChatApproval(exact.id, "deny");
+  assert.deepEqual(decisions, [{ id: exact.id, decision: "deny" }]);
+});
 
 test("a reset rejects approvals for the retired ID even while the list still reports it", async (context) => {
   let sessionId = "main-original";
@@ -547,7 +592,7 @@ test("a reset rejects approvals for the retired ID even while the list still rep
   await state.refreshSessions();
 
   const old = approvalRow("old", { sessionId: "main-original" });
-  const ambiguous = approvalRow("ambiguous");
+  const ambiguous = approvalRow("ambiguous", { sessionId: undefined });
   const current = approvalRow("current", { sessionId: "main-replacement" });
   lists[0].resolve([old, ambiguous, current]);
   await new Promise(setImmediate);
@@ -1161,7 +1206,7 @@ test("gateway switching clears chat and tray state and invalidates work for equa
   state.nodeState.set("ready");
   state.nodeDetail.set("old node detail");
   state.editDraft("Same draft text");
-  previous.hooks.onEvent("exec.approval.requested", approvalRow("old-approval"));
+  previous.hooks.onEvent("exec.approval.requested", approvalRow("old-approval", { sessionId: undefined }));
   oldRequestsPending = true;
   const sending = state.send("Same draft text");
   const history = state.loadHistory(false);
