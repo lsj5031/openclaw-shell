@@ -145,27 +145,35 @@ for (const first of ["session", "approval"]) {
     await app.host.send("replace-review-session");
     await app.wait(1500);
     await app.host.send("connect");
+    await app.waitFor("text:Connected");
+    expect(app.shows("text:fixture approval")).toBe(true);
+    expect(app.enabled("label:Allow once")).toBe(false);
+    expect(app.enabled("label:Deny")).toBe(false);
 
     if (first === "session") {
       await app.host.send("finish-session-list");
       await app.waitFor("text:Replacement chat history");
       expect(app.shows("text:Gateway execution approval")).toBe(false);
-      await app.host.send("finish-approval-list");
+      expect(app.shows("label:Allow once")).toBe(false);
+      expect(app.shows("label:Deny")).toBe(false);
     } else {
       await app.host.send("finish-approval-list");
       await app.waitFor("text:Original approval from snapshot");
       expect(app.shows("text:Replacement approval")).toBe(false);
-      await app.host.send("finish-session-list");
+      expect(app.enabled("label:Allow once")).toBe(false);
+      expect(app.enabled("label:Deny")).toBe(false);
     }
+    await app.host.send(first === "session" ? "finish-approval-list" : "finish-session-list");
 
     await app.waitFor("text:Replacement chat history");
     await app.waitFor("text:Replacement approval");
     expect(app.shows("label:Open Release checklist, Approval needed")).toBe(true);
     expect(app.count("text:Gateway execution approval")).toBe(1);
     expect(app.shows("text:Original approval from snapshot")).toBe(false);
-    expect(app.shows("text:Approval without a session ID")).toBe(false);
     expect(app.enabled("label:Allow once")).toBe(true);
     expect(app.enabled("label:Deny")).toBe(true);
+    await app.press("label:Allow once");
+    expect(app.shows("text:Gateway execution approval")).toBe(false);
   });
 }
 
