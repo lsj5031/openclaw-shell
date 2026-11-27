@@ -46,7 +46,7 @@ import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, 
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
 import { isHistoryImageMime } from "../lib/model/history-image";
-import { attentionReason, filterSessions, groupSessions, type ApprovalReason, type SessionGroup } from "../lib/model/session-list";
+import { attentionReason, filterSessions, groupSessions, type SessionGroup } from "../lib/model/session-list";
 import { type Block, type Message as ChatMessage, isInboundMediaReference, textOf } from "../lib/model/timeline";
 import {
   acceptPlaintext,
@@ -61,7 +61,6 @@ import {
   captureDraftImageIntake,
   chatControls,
   composerDraft,
-  canDecideChatApproval,
   decideChatApproval,
   creatingSession,
   deleteSession,
@@ -69,7 +68,6 @@ import {
   editDraft,
   forgetGateway,
   hasOlderHistory,
-  isChatApprovalVerified,
   loadHistory,
   loadInboundImage,
   loadMoreSessions,
@@ -150,15 +148,7 @@ function dayLabel(ts: number): string {
 
 type SessionSummary = ReturnType<typeof sessions>[number];
 
-const sessionApprovals = computed(() => {
-  const disconnected = operatorState() !== "ready";
-  const reasons = new Map<string, ApprovalReason>();
-  for (const item of chatApprovals()) {
-    if (isChatApprovalVerified(item)) reasons.set(item.key, "Approval needed");
-    else if (!reasons.has(item.key)) reasons.set(item.key, disconnected ? "Approval disconnected" : "Approval unverified");
-  }
-  return reasons;
-});
+const sessionApprovals = computed(() => new Set(chatApprovals().map((item) => item.key)));
 const groupedSessions = computed(() => groupSessions(sessions(), sessionApprovals(), oldestFirst()));
 const filteredGroups = computed(() => filterSessions(groupedSessions(), sessionQuery()));
 
@@ -1519,14 +1509,12 @@ function ChatContent(props: ChatWindowProps) {
               <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: tints.warn, borderWidth: stroke.hairline, borderColor: alpha(colors.warn, 0.32) }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
-                  <Badge tone="warn" variant="outline" size="sm">
-                    {operatorState() !== "ready" ? "Disconnected" : isChatApprovalVerified(item()) ? "action needed" : "Status unverified"}
-                  </Badge>
+                  <Badge tone="warn" variant="outline" size="sm">action needed</Badge>
                 </View>
                 <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button size="sm" variant="secondary" accessibilityLabel="Deny" disabled={!canDecideChatApproval(item(), "deny")} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
-                  <Button size="sm" accessibilityLabel="Allow once" disabled={!canDecideChatApproval(item(), "allow-once")} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
+                  <Button size="sm" variant="secondary" disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
+                  <Button size="sm" disabled={!item().allowOnce || operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
                 </View>
               </View>
             )}

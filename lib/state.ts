@@ -14,7 +14,6 @@ import {
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
-import { parseChatApproval, parseChatApprovalSnapshot, type ChatApprovalDecision, type ChatApprovalRequest } from "./gateway/chat-approval";
 import { activeSnapshot, chatCapabilities, chatPngLimit, confirmedAbort, consumedUser, isAbortNoOp, isChatPng, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
 import { hasBoundedJpegFrame, type HistoryImageMime } from "./model/history-image";
@@ -380,8 +379,6 @@ function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): v
   if (next.recoveryOwner !== lastRecoveryOwner) notifyChat();
   lastRecoveryOwner = next.recoveryOwner;
   chatPolicy.set(next);
-  if (next.approvalList) void reconcileChatApprovals(socket);
-  else approvalLookup = undefined;
   log(`operator hello-ok · server=${(hello as any)?.server?.version ?? "?"} · protocol=${hello.protocol ?? "?"}`);
   void socket.request("sessions.subscribe", {}).catch((error) => log(String(error)));
   if (activeKey()) void subscribeToChat(socket, activeKey(), viewGeneration);
@@ -404,7 +401,6 @@ function createOperator(
       onState: (state, detail) => {
         if (operator !== socket) return stage?.onState(state, detail);
         if (state !== "ready") {
-          approvalLookup = undefined;
           chatPolicy.set(chatCapabilities(null));
           ++historyVersion;
           ++listVersion;
@@ -520,84 +516,15 @@ export const composerDraft = () => draftFor(activeKey());
 export const drafts = () => Object.fromEntries(Object.entries(composerDrafts()).map(([key, draft]) => [key, draft.text]));
 export const sending = signal<Record<string, boolean>>({});
 export const sendErrors = signal<Record<string, string>>({});
-type ChatApproval = ChatApprovalRequest & { readonly epoch: number };
-const pendingChatApprovals = signal<ChatApproval[]>([]);
-const approvalSessionList = signal<{
-  socket: GatewaySocket;
-  epoch: number;
-  identities: ReadonlyMap<string, string | undefined>;
-} | null>(null);
-const retiredApprovalSessions = new Map<string, Set<string>>();
-let approvalExpiryTimer: ReturnType<typeof setTimeout> | undefined;
-let approvalLookup: { changedIds: Set<string> } | undefined;
-
-export function chatApprovals(): ChatApproval[] {
-  const pending = pendingChatApprovals();
-  chatChanged();
-  return pending.filter((item) => item.sessionId === undefined ||
-    item.sessionId === (chatSessions.get(item.key)?.physicalId ??
-      sessions().find((row) => row.key === item.key)?.sessionId));
+interface ChatApproval {
+  id: string;
+  key: string;
+  details: string;
+  expiresAt: number;
+  allowOnce: boolean;
 }
-
-function acceptsChatApproval(item: ChatApprovalRequest): boolean {
-  const retired = retiredApprovalSessions.get(item.key);
-  return !retired || (item.sessionId !== undefined && !retired.has(item.sessionId));
-}
-
-function setChatApprovals(items: ChatApproval[]): void {
-  if (approvalExpiryTimer !== undefined) clearTimeout(approvalExpiryTimer);
-  const now = Date.now();
-  const pending = items.filter((item) => item.expiresAt > now);
-  const nextExpiry = pending.reduce((earliest, item) => Math.min(earliest, item.expiresAt), Infinity);
-  approvalExpiryTimer = pending.length
-    ? setTimeout(() => setChatApprovals(pendingChatApprovals()), Math.min(nextExpiry - now, 0x7fffffff))
-    : undefined;
-  pendingChatApprovals.set(pending);
-}
-
-export function isChatApprovalVerified(item: ChatApproval): boolean {
-  const listed = approvalSessionList();
-  chatChanged();
-  return !setupOpen() && operatorState() === "ready" && item.expiresAt > Date.now() &&
-    listed !== null && listed.socket === operator && listed.epoch === operator.epoch && item.epoch === listed.epoch &&
-    item.sessionId !== undefined && item.sessionId === listed.identities.get(item.key) &&
-    item.sessionId === chatSessions.get(item.key)?.physicalId &&
-    !retiredApprovalSessions.get(item.key)?.has(item.sessionId);
-}
-
-export function canDecideChatApproval(item: ChatApproval, decision: ChatApprovalDecision): boolean {
-  return isChatApprovalVerified(item) && item.decisions.includes(decision);
-}
-
-function removeChatApproval(id: string): void {
-  approvalLookup?.changedIds.add(id);
-  const current = pendingChatApprovals();
-  if (current.some((item) => item.id === id)) setChatApprovals(current.filter((item) => item.id !== id));
-}
-
-async function reconcileChatApprovals(socket: GatewaySocket): Promise<void> {
-  const epoch = socket.epoch;
-  if (epoch === null || setupOpen()) return;
-  const lookup = { changedIds: new Set<string>() };
-  approvalLookup = lookup;
-  const isCurrent = () => approvalLookup === lookup && operator === socket &&
-    socket.epoch === epoch && operatorState() === "ready" && !setupOpen();
-  try {
-    const payload: unknown = await socket.request("exec.approval.list", {});
-    if (!isCurrent()) return;
-    const pending = parseChatApprovalSnapshot(payload);
-    if (!pending) return;
-    setChatApprovals([
-      ...pendingChatApprovals().filter((item) => lookup.changedIds.has(item.id)),
-      ...pending.filter((item) => !lookup.changedIds.has(item.id) && acceptsChatApproval(item))
-        .map((item) => ({ ...item, epoch })),
-    ]);
-  } catch (error) {
-    if (isCurrent()) log(`exec.approval.list failed · ${String(error)}`);
-  } finally {
-    if (approvalLookup === lookup) approvalLookup = undefined;
-  }
-}
+export const chatApprovals = signal<ChatApproval[]>([]);
+const approvalTimers = new Set<ReturnType<typeof setTimeout>>();
 let scriptedOperator: GatewaySocket | null = null;
 let lastRecoveryOwner: string | null = null;
 let draftOwner: string | null = null;
@@ -643,20 +570,8 @@ function retireChatSession(key: string, replacementId?: string): void {
   if (pendingChatView?.key === key) pendingChatView = undefined;
   const session = chatSessions.get(key);
   if (session?.timer !== undefined) clearTimeout(session.timer);
-  const retired = retiredApprovalSessions.get(key) ?? new Set<string>();
-  const physicalId = session?.physicalId ?? sessions().find((row) => row.key === key)?.sessionId;
-  if (physicalId) retired.add(physicalId);
-  retiredApprovalSessions.set(key, retired);
   chatSessions.delete(key);
   if (replacementId) sessionChat(key).physicalId = replacementId;
-  const pending = pendingChatApprovals();
-  const remaining = pending.filter((item) => {
-    if (item.key !== key || (item.sessionId !== undefined &&
-        (replacementId === undefined || item.sessionId === replacementId))) return true;
-    approvalLookup?.changedIds.add(item.id);
-    return false;
-  });
-  if (remaining.length !== pending.length) setChatApprovals(remaining);
   composerDrafts.update((values) => {
     if (!Object.hasOwn(values, key)) return values;
     const next = { ...values };
@@ -666,16 +581,6 @@ function retireChatSession(key: string, replacementId?: string): void {
   sending.update((values) => { const next = { ...values }; delete next[key]; return next; });
   sendErrors.update((values) => { const next = { ...values }; delete next[key]; return next; });
   notifyChat();
-}
-
-function invalidateSessionList(key: string): void {
-  ++listVersion;
-  const listed = approvalSessionList();
-  if (listed?.identities.has(key)) {
-    const identities = new Map(listed.identities);
-    identities.delete(key);
-    approvalSessionList.set({ ...listed, identities });
-  }
 }
 
 function retireActiveObservations(session: ChatSession | undefined): void {
@@ -717,6 +622,8 @@ function clearChat(keepDraftText: boolean): void {
   lastRecoveryOwner = null;
   if (!keepDraftText) draftOwner = null;
   chatSources = defaultChatSources;
+  for (const timeout of approvalTimers) clearTimeout(timeout);
+  approvalTimers.clear();
   sessions.set([]);
   activeKey.set("");
   timeline.set([]);
@@ -728,10 +635,7 @@ function clearChat(keepDraftText: boolean): void {
   composerDrafts.set(textDrafts);
   sending.set({});
   sendErrors.set({});
-  approvalLookup = undefined;
-  approvalSessionList.set(null);
-  retiredApprovalSessions.clear();
-  setChatApprovals([]);
+  chatApprovals.set([]);
 }
 
 export function editDraft(text: string): void {
@@ -871,20 +775,32 @@ function storeRun(session: ChatSession, fact: RunFact): boolean {
 }
 
 function onOperatorEvent(event: string, payload: any, context?: EventContext): void {
-  if (event === "exec.approval.requested" || event === "exec.approval.resolved") {
-    const epoch = operator?.epoch;
-    const id: unknown = payload?.id;
-    if (epoch == null || operatorState() !== "ready" || setupOpen() || typeof id !== "string" || !id.trim()) return;
-    const approval = event === "exec.approval.requested" ? parseChatApproval(payload)?.approval : undefined;
-    if (approval && acceptsChatApproval(approval)) {
-      approvalLookup?.changedIds.add(id);
-      setChatApprovals([...pendingChatApprovals().filter((item) => item.id !== id), { ...approval, epoch }]);
-    } else {
-      removeChatApproval(id);
-    }
+  const key = payload?.sessionKey ?? payload?.key ?? payload?.session?.key ?? payload?.id;
+  if (event === "exec.approval.resolved") {
+    chatApprovals.update((items) => items.filter((item) => item.id !== payload?.id));
     return;
   }
-  const key = payload?.sessionKey ?? payload?.key ?? payload?.session?.key ?? payload?.id;
+  if (event === "exec.approval.requested") {
+    const request = payload?.request;
+    if (!request?.sessionKey || typeof request.command !== "string" || typeof payload.id !== "string") return;
+    const expiresAt = Number(payload.expiresAtMs);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+    const args = request.systemRunPlan?.argv ?? request.commandArgv;
+    const approval: ChatApproval = {
+      id: payload.id, key: request.sessionKey, expiresAt,
+      details: [request.command, args && JSON.stringify(args), request.cwd, request.host, request.nodeId,
+        request.warningText, request.scope && JSON.stringify(request.scope)].filter(Boolean).join("\n"),
+      allowOnce: !request.unavailableDecisions?.includes("allow-once") &&
+        (!request.allowedDecisions || request.allowedDecisions.includes("allow-once")),
+    };
+    chatApprovals.update((items) => [...items.filter((item) => item.id !== approval.id), approval]);
+    const timeout = setTimeout(() => {
+      approvalTimers.delete(timeout);
+      chatApprovals.update((items) => items.filter((item) => item !== approval));
+    }, expiresAt - Date.now());
+    approvalTimers.add(timeout);
+    return;
+  }
   if (event === "chat" || event === "session.message") {
     if (!key || (context && operatorState() !== "ready")) return;
     const physicalId = payload?.sessionId ?? (event === "session.message" ? payload?.session?.sessionId : undefined);
@@ -929,7 +845,7 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
   if (event === "sessions.changed" || event === "session.created" || event === "session.deleted") {
     if (typeof key === "string" && key.trim() &&
         (event === "session.deleted" || payload?.reason === "delete" || payload?.reason === "reset")) {
-      invalidateSessionList(key);
+      ++listVersion;
       retireChatSession(key);
       if (key === activeKey()) {
         timeline.set([]);
@@ -940,15 +856,16 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
   }
 }
 
-export async function decideChatApproval(id: string, decision: ChatApprovalDecision): Promise<void> {
+export async function decideChatApproval(id: string, decision: "allow-once" | "deny"): Promise<void> {
   const socket = operator;
   const item = chatApprovals().find((approval) => approval.id === id && approval.key === activeKey());
-  if (!socket || !item || !canDecideChatApproval(item, decision)) return;
+  if (!socket || operatorState() !== "ready" || !item || item.expiresAt <= Date.now()) return;
+  if (decision === "allow-once" && !item.allowOnce) return;
   try {
     await socket.request("exec.approval.resolve", { id, decision });
-    if (operator === socket && socket.epoch === item.epoch && chatApprovals().includes(item)) removeChatApproval(id);
+    if (operator === socket) chatApprovals.update((items) => items.filter((approval) => approval !== item));
   } catch (error) {
-    if (operator === socket && chatApprovals().includes(item) && isChatApprovalVerified(item)) banner.set(String(error));
+    if (operator === socket) banner.set(String(error));
   }
 }
 
@@ -976,7 +893,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
     const identities = new Map<string, string | undefined>();
     for (const { key, row } of listedRows) {
       const id: unknown = row.sessionId;
-      const valid = typeof id === "string" && id.trim() && !retiredApprovalSessions.get(key)?.has(id);
+      const valid = typeof id === "string" && id.trim();
       identities.set(key, identities.has(key) || row.archived === true || !valid ? undefined : id);
     }
     const rows: SessionSummary[] = listedRows
@@ -1020,7 +937,6 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
         };
       })
       .filter((row: { archived?: boolean }) => !row.archived);
-    approvalSessionList.set({ socket, epoch, identities });
     sessions.set(rows);
     sessionsLoaded.set(true);
     const hasMore = page?.hasMore;
@@ -1044,10 +960,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
       "";
     if (chosen !== current) await openSession(chosen);
   } catch (error) {
-    if (isCurrent()) {
-      approvalSessionList.set(null);
-      banner.set(String(error));
-    }
+    if (isCurrent()) banner.set(String(error));
   }
 }
 
@@ -1257,7 +1170,7 @@ export async function deleteSession(key: string): Promise<void> {
   try {
     await socket.request("sessions.delete", { key });
     if (operator !== socket || socket.epoch !== epoch) return;
-    invalidateSessionList(key);
+    ++listVersion;
     if (chatSessions.get(key) === deleting) {
       retireChatSession(key);
       if (activeKey() === key) await openSession("");

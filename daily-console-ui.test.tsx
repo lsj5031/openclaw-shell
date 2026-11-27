@@ -73,129 +73,43 @@ test("attention reasons and counts follow filtering, expansion and resolution", 
   expect(app.texts()).toContain("1");
   expect(app.texts()).toContain("Unread");
   expect(app.texts()).toContain("RECENT");
+  await app.host.send("mark-review-unread");
+  await app.waitFor("label:Open Release checklist, Unread");
+  expect(app.count("text:Unread")).toBe(2);
 });
 
-test("one-shot approval survives reconnect and authoritative resolution removes it", async () => {
+test("an approval event keeps its baseline controls across reconnect and clears on resolution", async () => {
   const app = await openConsole();
   await app.host.send("connect");
   await app.press("label:Open Release checklist, Approval needed");
   await app.waitFor("text:Gateway execution approval");
-  expect(app.enabled("label:Allow once")).toBe(true);
+  expect(app.enabled("text:Allow once")).toBe(true);
   await app.host.send("drop");
-  await app.waitFor("text:Disconnected");
-  expect(app.shows("label:Open Release checklist, Approval disconnected")).toBe(true);
-  expect(app.enabled("label:Allow once")).toBe(false);
-  await app.wait(1500);
-  await app.host.send("connect");
-  await app.waitFor("text:action needed");
-  expect(app.enabled("label:Allow once")).toBe(true);
-  await app.host.send("drop");
-  await app.host.send("approval-resolved-offline");
+  await app.waitFor("text:Connecting");
+  expect(app.shows("text:fixture approval")).toBe(true);
+  expect(app.enabled("text:Allow once")).toBe(false);
+  expect(app.enabled("text:Deny")).toBe(false);
   await app.wait(1500);
   await app.host.send("connect");
   await app.waitFor("text:Connected");
+  expect(app.enabled("text:Allow once")).toBe(true);
+  expect(app.enabled("text:Deny")).toBe(true);
+  await app.host.send("approval-resolved");
   expect(app.shows("text:Gateway execution approval")).toBe(false);
   expect(app.shows("text:Approval needed")).toBe(false);
 });
 
-test("a snapshot-only approval stays above unread in the collapsed list while disabled", async () => {
-  const app = await openConsole(1040, 860);
-  await app.host.send("approval-snapshot-only");
-  await app.host.send("connect");
-  await app.waitFor("label:Open Release checklist, Approval needed");
-  expect(app.shows("text:5 of 7")).toBe(true);
-  expect(app.shows(`text:${lastReply}`)).toBe(true);
-
-  await app.host.send("drop");
-  await app.waitFor("label:Open Release checklist, Approval disconnected");
-  expect(app.shows("text:5 of 7")).toBe(true);
-  await app.wait(1500);
-  await app.host.send("no-approval-list");
-  await app.waitFor("label:Open Release checklist, Approval unverified");
-  expect(app.shows("text:5 of 7")).toBe(true);
-  await app.press("label:Open Release checklist, Approval unverified");
-  expect(app.enabled("label:Allow once")).toBe(false);
-  expect(app.enabled("label:Deny")).toBe(false);
-});
-
-test("reconnect renders the snapshot command and disables a withdrawn Allow once", async () => {
-  const app = await openConsole();
-  await app.host.send("connect");
-  await app.press("label:Open Release checklist, Approval needed");
-  expect(app.shows("text:fixture approval")).toBe(true);
-  expect(app.enabled("label:Allow once")).toBe(true);
-  await app.host.send("drop");
-  await app.host.send("approval-deny-only");
-  await app.wait(1500);
-  await app.host.send("connect");
-  await app.waitFor("text:updated fixture approval");
-  expect(app.shows("text:fixture approval")).toBe(false);
-  expect(app.enabled("label:Allow once")).toBe(false);
-  expect(app.enabled("label:Deny")).toBe(true);
-});
-
-for (const first of ["session", "approval"]) {
-  test(`same-key replacement shows only its current approval with ${first} list first`, async () => {
-    const app = await openConsole();
-    await app.host.send("connect");
-    await app.press("label:Open Release checklist, Approval needed");
-    await app.waitFor("text:fixture approval");
-    await app.host.send("drop");
-    await app.waitFor("text:Disconnected");
-    await app.host.send("replace-review-session");
-    await app.wait(1500);
-    await app.host.send("connect");
-    await app.waitFor("text:Connected");
-    expect(app.shows("text:fixture approval")).toBe(true);
-    expect(app.enabled("label:Allow once")).toBe(false);
-    expect(app.enabled("label:Deny")).toBe(false);
-
-    if (first === "session") {
-      await app.host.send("finish-session-list");
-      await app.waitFor("text:Replacement chat history");
-      expect(app.shows("text:Gateway execution approval")).toBe(false);
-      expect(app.shows("label:Allow once")).toBe(false);
-      expect(app.shows("label:Deny")).toBe(false);
-    } else {
-      await app.host.send("finish-approval-list");
-      await app.waitFor("text:Original approval from snapshot");
-      expect(app.shows("text:Replacement approval")).toBe(false);
-      expect(app.enabled("label:Allow once")).toBe(false);
-      expect(app.enabled("label:Deny")).toBe(false);
-    }
-    await app.host.send(first === "session" ? "finish-approval-list" : "finish-session-list");
-
-    await app.waitFor("text:Replacement chat history");
-    await app.waitFor("text:Replacement approval");
-    expect(app.shows("label:Open Release checklist, Approval needed")).toBe(true);
-    expect(app.count("text:Gateway execution approval")).toBe(1);
-    expect(app.shows("text:Original approval from snapshot")).toBe(false);
-    expect(app.enabled("label:Allow once")).toBe(true);
-    expect(app.enabled("label:Deny")).toBe(true);
-    await app.press("label:Allow once");
-    expect(app.shows("text:Gateway execution approval")).toBe(false);
-  });
-}
-
-test("approval expiry continues offline and an unverified reconnect cannot enable a decision", async () => {
+test("a pending approval expires while offline", async () => {
   const app = await openConsole();
   await app.host.send("approval-short-expiry");
   await app.host.send("connect");
   await app.press("label:Open Release checklist, Approval needed");
+  await app.waitFor("text:Gateway execution approval");
   await app.host.send("drop");
-  await app.waitFor("text:Disconnected");
+  await app.waitFor("text:Connecting");
   await app.wait(2100);
   expect(app.shows("text:Gateway execution approval")).toBe(false);
-
-  const retained = await openConsole();
-  await retained.host.send("connect");
-  await retained.press("label:Open Release checklist, Approval needed");
-  await retained.host.send("drop");
-  await retained.wait(1500);
-  await retained.host.send("no-approval-list");
-  await retained.waitFor("text:Status unverified");
-  expect(retained.enabled("label:Allow once")).toBe(false);
-  expect(retained.shows("label:Open Release checklist, Approval unverified")).toBe(true);
+  expect(app.shows("text:Approval needed")).toBe(false);
 });
 
 for (const nodeReady of [false, true]) {
@@ -217,11 +131,13 @@ test("read acknowledgement keeps the selected chat available after moving to Rec
   const app = await openConsole(1040, 860);
   await app.host.send("connect");
   await app.press("label:Show more Needs attention sessions");
+  expect(app.shows("label:Open Release archive, Unread")).toBe(true);
   await app.type(search, " ");
   await app.keyboard.press("backspace");
   for (let step = 0; step < 8; step++) await app.keyboard.press("tab");
   await app.keyboard.press("enter");
   await app.waitFor("label:Open Release archive");
+  expect(app.shows("label:Open Release archive, Unread")).toBe(false);
   expect(app.shows(`text:${lastReply}`)).toBe(true);
   await app.type(search, "Invalid unread");
   expect(app.shows("label:Open Invalid unread")).toBe(true);

@@ -36,8 +36,6 @@ export function chatCapabilities(hello: any, scripted = false) {
   return {
     text: send,
     images: send,
-    approvalList: releases.has(hello?.server?.version) && methods.includes("exec.approval.list") &&
-      (scopes.includes("operator.admin") || scopes.includes("operator.approvals")),
     recoveryOwner: fixture ? fixtureOwner : null,
     stop: fixture && methods.includes("chat.abort"),
     mediaBasePath: valid && (read || write) && (fixture || releases.has(hello?.server?.version)) &&
