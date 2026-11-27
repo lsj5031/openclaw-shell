@@ -1,20 +1,20 @@
 import type { SessionSummary } from "../state";
 
-export type AttentionReason = "Approval needed" | "Unread";
+export type ApprovalReason = "Approval needed" | "Approval disconnected" | "Approval unverified";
+export type AttentionReason = ApprovalReason | "Unread";
 export type SessionGroup = {
   key: "attention" | "pinned" | "running" | "recent";
   label: string;
   rows: SessionSummary[];
 };
 
-export function attentionReason(session: SessionSummary, approvals: ReadonlySet<string>): AttentionReason | undefined {
-  if (approvals.has(session.key)) return "Approval needed";
-  if (session.unread > 0) return "Unread";
+export function attentionReason(session: SessionSummary, approvals: ReadonlyMap<string, ApprovalReason>): AttentionReason | undefined {
+  return approvals.get(session.key) ?? (session.unread > 0 ? "Unread" : undefined);
 }
 
 export function groupSessions(
   sessions: readonly SessionSummary[],
-  approvals: ReadonlySet<string>,
+  approvals: ReadonlyMap<string, ApprovalReason>,
   oldestFirst: boolean,
 ): SessionGroup[] {
   const attention: SessionGroup = { key: "attention", label: "Needs attention", rows: [] };
@@ -27,7 +27,9 @@ export function groupSessions(
     else if (session.hasActiveRun) running.rows.push(session);
     else recent.rows.push(session);
   }
-  attention.rows.sort((left, right) => right.updatedAt - left.updatedAt);
+  attention.rows.sort((left, right) =>
+    Number(approvals.get(right.key) === "Approval needed") - Number(approvals.get(left.key) === "Approval needed") ||
+    right.updatedAt - left.updatedAt);
   recent.rows.sort((left, right) => oldestFirst ? left.updatedAt - right.updatedAt : right.updatedAt - left.updatedAt);
   return [pinned, attention, running, recent];
 }
