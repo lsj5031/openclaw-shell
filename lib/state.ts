@@ -14,6 +14,7 @@ import {
 import { dispatchInvoke, type InvokeEvent } from "./gateway/node";
 import { gatewayHost, gatewayUrlProblem, needsPlaintextConsent, normalizeGatewayUrl } from "./gateway/setup";
 import { GatewaySocket, type EventContext, type SocketHooks, type SocketState } from "./gateway/socket";
+import { parseChatApproval, parseChatApprovalSnapshot, type ChatApprovalDecision, type ChatApprovalRequest } from "./gateway/chat-approval";
 import { activeSnapshot, chatCapabilities, chatPngLimit, confirmedAbort, consumedUser, isAbortNoOp, isChatPng, prepareSend, sendCustody, validateChatImage, type ChatAttachment } from "./gateway/chat-protocol";
 import { blocksSend, recordRun, reserveDelivery, retentionMs, settleDelivery, stopTarget, type Delivery, type RunFact } from "./model/chat-delivery";
 import { hasBoundedJpegFrame, type HistoryImageMime } from "./model/history-image";
@@ -379,6 +380,7 @@ function operatorHello(socket: GatewaySocket, hello: Record<string, unknown>): v
   lastRecoveryOwner = next.recoveryOwner;
   chatPolicy.set(next);
   if (next.approvalList) void reconcileChatApprovals(socket);
+  else approvalLookup = undefined;
   log(`operator hello-ok · server=${(hello as any)?.server?.version ?? "?"} · protocol=${hello.protocol ?? "?"}`);
   void socket.request("sessions.subscribe", {}).catch((error) => log(String(error)));
   if (activeKey()) void subscribeToChat(socket, activeKey(), viewGeneration);
@@ -401,6 +403,7 @@ function createOperator(
       onState: (state, detail) => {
         if (operator !== socket) return stage?.onState(state, detail);
         if (state !== "ready") {
+          approvalLookup = undefined;
           chatPolicy.set(chatCapabilities(null));
           ++historyVersion;
           ++listVersion;
@@ -516,58 +519,57 @@ export const composerDraft = () => draftFor(activeKey());
 export const drafts = () => Object.fromEntries(Object.entries(composerDrafts()).map(([key, draft]) => [key, draft.text]));
 export const sending = signal<Record<string, boolean>>({});
 export const sendErrors = signal<Record<string, string>>({});
-interface ChatApproval {
-  id: string;
-  key: string;
-  details: string;
-  expiresAt: number;
-  allowOnce: boolean;
-  epoch: number | null;
-}
+type ChatApproval = ChatApprovalRequest & { readonly epoch: number };
 export const chatApprovals = signal<ChatApproval[]>([]);
-const approvalTimers = new Map<string, ReturnType<typeof setTimeout>>();
-function clearChatApprovals(): void {
-  for (const timer of approvalTimers.values()) clearTimeout(timer);
-  approvalTimers.clear();
-  chatApprovals.set([]);
+let approvalExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+let approvalLookup: { changedIds: Set<string>; retiredKeys: Set<string> } | undefined;
+
+function setChatApprovals(items: ChatApproval[]): void {
+  if (approvalExpiryTimer !== undefined) clearTimeout(approvalExpiryTimer);
+  const now = Date.now();
+  const pending = items.filter((item) => item.expiresAt > now);
+  const nextExpiry = pending.reduce((earliest, item) => Math.min(earliest, item.expiresAt), Infinity);
+  approvalExpiryTimer = pending.length
+    ? setTimeout(() => setChatApprovals(chatApprovals()), Math.min(nextExpiry - now, 0x7fffffff))
+    : undefined;
+  chatApprovals.set(pending);
 }
 
 export function isChatApprovalVerified(item: ChatApproval): boolean {
-  return operatorState() === "ready" && item.epoch !== null && item.epoch === operator?.epoch;
+  return !setupOpen() && operatorState() === "ready" && item.epoch === operator?.epoch && item.expiresAt > Date.now();
+}
+
+export function canDecideChatApproval(item: ChatApproval, decision: ChatApprovalDecision): boolean {
+  return isChatApprovalVerified(item) && item.decisions.includes(decision);
 }
 
 function removeChatApproval(id: string): void {
-  const timer = approvalTimers.get(id);
-  if (timer !== undefined) clearTimeout(timer);
-  approvalTimers.delete(id);
-  chatApprovals.update((items) => items.filter((item) => item.id !== id));
+  approvalLookup?.changedIds.add(id);
+  const current = chatApprovals();
+  if (current.some((item) => item.id === id)) setChatApprovals(current.filter((item) => item.id !== id));
 }
 
 async function reconcileChatApprovals(socket: GatewaySocket): Promise<void> {
   const epoch = socket.epoch;
-  const retained = new Set(chatApprovals());
-  if (epoch === null || !retained.size) return;
+  if (epoch === null || setupOpen()) return;
+  const lookup = { changedIds: new Set<string>(), retiredKeys: new Set<string>() };
+  approvalLookup = lookup;
+  const isCurrent = () => approvalLookup === lookup && operator === socket &&
+    socket.epoch === epoch && operatorState() === "ready" && !setupOpen();
   try {
-    const pending = await socket.request("exec.approval.list", {});
-    if (operator !== socket || socket.epoch !== epoch || operatorState() !== "ready") return;
-    if (!Array.isArray(pending) || !pending.every((row) =>
-      typeof row?.id === "string" && Number.isSafeInteger(row.expiresAtMs) &&
-      row.request && typeof row.request === "object")) return;
-    const byId = new Map(pending.map((row) => [row.id, row]));
-    const current = chatApprovals();
-    chatApprovals.set(current.flatMap((item) => {
-      if (!retained.has(item) || item.epoch === epoch) return [item];
-      const row = byId.get(item.id);
-      if (row?.request.sessionKey === item.key && row.expiresAtMs === item.expiresAt && item.expiresAt > Date.now()) {
-        return [{ ...item, epoch }];
-      }
-      const timer = approvalTimers.get(item.id);
-      if (timer !== undefined) clearTimeout(timer);
-      approvalTimers.delete(item.id);
-      return [];
-    }));
+    const payload: unknown = await socket.request("exec.approval.list", {});
+    if (!isCurrent()) return;
+    const pending = parseChatApprovalSnapshot(payload);
+    if (!pending) return;
+    setChatApprovals([
+      ...chatApprovals().filter((item) => lookup.changedIds.has(item.id)),
+      ...pending.filter((item) => !lookup.changedIds.has(item.id) && !lookup.retiredKeys.has(item.key))
+        .map((item) => ({ ...item, epoch })),
+    ]);
   } catch (error) {
-    if (operator === socket && socket.epoch === epoch) log(`exec.approval.list failed · ${String(error)}`);
+    if (isCurrent()) log(`exec.approval.list failed · ${String(error)}`);
+  } finally {
+    if (approvalLookup === lookup) approvalLookup = undefined;
   }
 }
 let scriptedOperator: GatewaySocket | null = null;
@@ -611,6 +613,7 @@ function sessionChat(key: string): ChatSession {
 }
 
 function retireChatSession(key: string): void {
+  approvalLookup?.retiredKeys.add(key);
   if (key === activeKey()) ++viewGeneration;
   if (pendingChatView?.key === key) pendingChatView = undefined;
   const session = chatSessions.get(key);
@@ -680,7 +683,8 @@ function clearChat(keepDraftText: boolean): void {
   composerDrafts.set(textDrafts);
   sending.set({});
   sendErrors.set({});
-  clearChatApprovals();
+  approvalLookup = undefined;
+  setChatApprovals([]);
 }
 
 export function editDraft(text: string): void {
@@ -820,31 +824,20 @@ function storeRun(session: ChatSession, fact: RunFact): boolean {
 }
 
 function onOperatorEvent(event: string, payload: any, context?: EventContext): void {
+  if (event === "exec.approval.requested" || event === "exec.approval.resolved") {
+    const epoch = operator?.epoch;
+    const id: unknown = payload?.id;
+    if (epoch == null || operatorState() !== "ready" || setupOpen() || typeof id !== "string" || !id.trim()) return;
+    const approval = event === "exec.approval.requested" ? parseChatApproval(payload)?.approval : undefined;
+    if (approval) {
+      approvalLookup?.changedIds.add(id);
+      setChatApprovals([...chatApprovals().filter((item) => item.id !== id), { ...approval, epoch }]);
+    } else {
+      removeChatApproval(id);
+    }
+    return;
+  }
   const key = payload?.sessionKey ?? payload?.key ?? payload?.session?.key ?? payload?.id;
-  if (event === "exec.approval.resolved") {
-    if (typeof payload?.id === "string") removeChatApproval(payload.id);
-    return;
-  }
-  if (event === "exec.approval.requested") {
-    const request = payload?.request;
-    if (operatorState() !== "ready" || typeof request?.sessionKey !== "string" || !request.sessionKey ||
-      typeof request.command !== "string" || typeof payload.id !== "string" || !payload.id) return;
-    const expiresAt = payload.expiresAtMs;
-    if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return;
-    const args = request.systemRunPlan?.argv ?? request.commandArgv;
-    const approval: ChatApproval = {
-      id: payload.id, key: request.sessionKey, expiresAt, epoch: context?.epoch ?? operator?.epoch ?? null,
-      details: [request.command, args && JSON.stringify(args), request.cwd, request.host, request.nodeId,
-        request.warningText, request.scope && JSON.stringify(request.scope)].filter(Boolean).join("\n"),
-      allowOnce: !request.unavailableDecisions?.includes("allow-once") &&
-        (!request.allowedDecisions || request.allowedDecisions.includes("allow-once")),
-    };
-    chatApprovals.update((items) => [...items.filter((item) => item.id !== approval.id), approval]);
-    const previous = approvalTimers.get(approval.id);
-    if (previous !== undefined) clearTimeout(previous);
-    approvalTimers.set(approval.id, setTimeout(() => removeChatApproval(approval.id), expiresAt - Date.now()));
-    return;
-  }
   if (event === "chat" || event === "session.message") {
     if (!key || (context && operatorState() !== "ready")) return;
     const physicalId = payload?.sessionId ?? (event === "session.message" ? payload?.session?.sessionId : undefined);
@@ -898,16 +891,15 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
   }
 }
 
-export async function decideChatApproval(id: string, decision: "allow-once" | "deny"): Promise<void> {
+export async function decideChatApproval(id: string, decision: ChatApprovalDecision): Promise<void> {
   const socket = operator;
   const item = chatApprovals().find((approval) => approval.id === id && approval.key === activeKey());
-  if (!socket || !item || !isChatApprovalVerified(item) || item.expiresAt <= Date.now()) return;
-  if (decision === "allow-once" && !item.allowOnce) return;
+  if (!socket || !item || !canDecideChatApproval(item, decision)) return;
   try {
     await socket.request("exec.approval.resolve", { id, decision });
-    if (operator === socket && chatApprovals().includes(item)) removeChatApproval(id);
+    if (operator === socket && socket.epoch === item.epoch && chatApprovals().includes(item)) removeChatApproval(id);
   } catch (error) {
-    if (operator === socket && isChatApprovalVerified(item)) banner.set(String(error));
+    if (operator === socket && chatApprovals().includes(item) && isChatApprovalVerified(item)) banner.set(String(error));
   }
 }
 

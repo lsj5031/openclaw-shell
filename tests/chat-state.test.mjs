@@ -446,48 +446,138 @@ test("opening an unread session acknowledges its gateway marker and refreshes th
   }
 });
 
-test("a pending approval is retained across disconnect without replay and fenced to current authority", async (context) => {
+const approvalHello = { ...basicHello, features: { methods: ["exec.approval.list"] } };
+const approvalRow = (id, request = {}, now = Date.now()) => ({
+  approvalKind: "exec", id, createdAtMs: now, expiresAtMs: now + 60_000,
+  request: { sessionKey: "main", command: `fixture ${id}`, allowedDecisions: ["allow-once", "deny"], ...request },
+});
+
+function approvalFixture(context) {
   setupFixture(context);
-  const approval = {
-    id: "once",
-    expiresAtMs: Date.now() + 60_000,
-    request: { sessionKey: "main", command: "fixture approval" },
-  };
-  const hello = { ...basicHello, features: { methods: ["exec.approval.list"] } };
+  const lists = [];
   const decisions = [];
-  let finishList;
   globalThis.fixtureRequest = async (method, args) => {
     if (method === "sessions.list") return { sessions: [{ key: "main" }] };
-    if (method === "exec.approval.list") return new Promise((resolve) => { finishList = resolve; });
+    if (method === "exec.approval.list") {
+      const list = Promise.withResolvers();
+      lists.push(list);
+      return list.promise;
+    }
     if (method === "exec.approval.resolve") decisions.push(args);
     return {};
   };
   const socket = globalThis.fixtureSocket;
-  socket.hooks.onHello(hello);
+  const hello = (epoch, payload = approvalHello) => {
+    socket.epoch = epoch;
+    socket.hooks.onState("ready");
+    socket.hooks.onHello(payload);
+  };
+  const drop = () => {
+    socket.epoch = null;
+    socket.hooks.onState("reconnecting");
+  };
+  const event = (event, payload, epoch = socket.epoch) => socket.hooks.onEvent(event, payload, socket, { epoch });
+  return { lists, decisions, hello, drop, event };
+}
+
+test("eligible hellos discover snapshot-only approvals with an empty or populated cache", async (context) => {
+  const { lists, hello, drop } = approvalFixture(context);
+  hello(1);
+  assert.equal(lists.length, 1);
+  lists[0].resolve([approvalRow("first"), approvalRow("unscoped", { sessionKey: null })]);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals().map((item) => item.id), ["first"]);
+  assert.ok(state.isChatApprovalVerified(state.chatApprovals()[0]));
+
+  drop();
+  hello(2, { ...approvalHello, server: { version: "2026.11.8" } });
+  lists[1].resolve([approvalRow("first"), approvalRow("offline")]);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals().map((item) => item.id).sort(), ["first", "offline"]);
+});
+
+test("an approval snapshot yields to newer requested, resolved and reset events", async (context) => {
+  const { lists, hello, event } = approvalFixture(context);
+  hello(1);
+  const fresh = approvalRow("updated", { command: "new details" });
+  event("exec.approval.requested", fresh);
+  event("exec.approval.requested", approvalRow("live-only"));
+  event("exec.approval.resolved", { id: "never-seen" });
+  event("sessions.changed", { key: "reset-chat", reason: "reset" });
+  event("exec.approval.resolved", { id: "updated" }, 0);
+  lists[0].resolve([
+    approvalRow("updated"), approvalRow("never-seen"), approvalRow("snapshot-only"),
+    approvalRow("reset", { sessionKey: "reset-chat" }),
+    approvalRow("expired", {}, Date.now() - 60_001),
+  ]);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals().map(({ id, details }) => [id, details]).sort(), [
+    ["live-only", "fixture live-only"], ["snapshot-only", "fixture snapshot-only"], ["updated", "new details"],
+  ]);
+});
+
+test("reconnect replaces cached details and only submits explicitly available decisions", async (context) => {
+  const { lists, decisions, hello, drop, event } = approvalFixture(context);
+  const approval = approvalRow("once");
+  hello(1, basicHello);
+  assert.equal(lists.length, 0);
   await state.openSession("main");
-  socket.hooks.onEvent("exec.approval.requested", approval, socket, { epoch: socket.epoch });
-  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), true);
-  socket.epoch = null;
-  socket.hooks.onState("reconnecting");
-  assert.equal(state.chatApprovals()[0].expiresAt, approval.expiresAtMs);
+  event("exec.approval.requested", approval);
+  assert.ok(state.isChatApprovalVerified(state.chatApprovals()[0]));
+  drop();
+  assert.equal(state.chatApprovals()[0].details, "fixture once");
   assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), false);
-  await state.decideChatApproval(approval.id, "deny");
+  await state.decideChatApproval("once", "deny");
+
+  hello(2);
+  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), false);
+  lists[0].resolve([
+    { ...approval, request: {
+      ...approval.request, command: "updated command", commandPreview: "updated preview",
+      systemRunPlan: { argv: ["fixture", "new"] }, cwd: "/fixture", host: "node", nodeId: "fixture-node",
+      warningText: "updated warning", scope: { kind: "cron" }, allowedDecisions: ["deny"],
+    } },
+    approvalRow("missing", { allowedDecisions: undefined }),
+    approvalRow("bad", { allowedDecisions: "allow-once deny" }),
+    approvalRow("blocked", { allowedDecisions: ["allow-once", "deny"], unavailableDecisions: ["deny", "allow-once"] }),
+    approvalRow("once-only", { allowedDecisions: ["allow-once"] }),
+  ]);
+  await new Promise(setImmediate);
+  const current = state.chatApprovals().find((item) => item.id === "once");
+  assert.ok(state.isChatApprovalVerified(current));
+  assert.equal(current.details, 'updated command\nupdated preview\n["fixture","new"]\n/fixture\nnode\nfixture-node\nupdated warning\n{"kind":"cron"}');
+  for (const id of ["missing", "bad", "blocked", "once-only"]) await state.decideChatApproval(id, "deny");
+  for (const id of ["once", "missing", "bad", "blocked"]) await state.decideChatApproval(id, "allow-once");
+  assert.deepEqual(decisions, []);
+  await state.decideChatApproval("once", "deny");
+  assert.deepEqual(decisions, [{ id: "once", decision: "deny" }]);
+});
+
+test("failed, malformed and superseded approval snapshots cannot restore actions", async (context) => {
+  const { lists, decisions, hello, drop, event } = approvalFixture(context);
+  const retained = approvalRow("retained");
+  hello(1);
+  event("exec.approval.requested", retained);
+  drop();
+  hello(2);
+  lists[0].resolve([approvalRow("old-generation")]);
+  lists[1].reject(Error("fixture offline"));
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals().map((item) => item.id), ["retained"]);
+  await state.decideChatApproval("retained", "deny");
   assert.deepEqual(decisions, []);
 
-  socket.epoch = 2;
-  socket.hooks.onState("ready");
-  socket.hooks.onHello(hello);
-  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), false);
-  finishList([approval]);
+  drop();
+  hello(3);
+  lists[2].resolve([retained, { id: "malformed", request: null }]);
   await new Promise(setImmediate);
-  assert.equal(state.isChatApprovalVerified(state.chatApprovals()[0]), true);
+  assert.deepEqual(state.chatApprovals().map((item) => item.id), ["retained"]);
+  assert.ok(!state.isChatApprovalVerified(state.chatApprovals()[0]));
 
-  socket.hooks.onState("reconnecting");
-  socket.epoch = 3;
-  socket.hooks.onState("ready");
-  socket.hooks.onHello(hello);
-  socket.hooks.onEvent("exec.approval.resolved", { id: approval.id }, socket, { epoch: socket.epoch });
-  finishList([approval]);
+  drop();
+  hello(4);
+  state.openSetup();
+  lists[3].resolve([retained]);
   await new Promise(setImmediate);
   assert.deepEqual(state.chatApprovals(), []);
 });
@@ -991,9 +1081,7 @@ test("gateway switching clears chat and tray state and invalidates work for equa
   state.nodeState.set("ready");
   state.nodeDetail.set("old node detail");
   state.editDraft("Same draft text");
-  previous.hooks.onEvent("exec.approval.requested", {
-    id: "old-approval", request: { sessionKey: "main", command: "hostname" }, expiresAtMs: Date.now() + 60_000,
-  });
+  previous.hooks.onEvent("exec.approval.requested", approvalRow("old-approval"));
   oldRequestsPending = true;
   const sending = state.send("Same draft text");
   const history = state.loadHistory(false);

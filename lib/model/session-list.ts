@@ -29,6 +29,7 @@ export function groupSessions(
   }
   attention.rows.sort((left, right) =>
     Number(approvals.get(right.key) === "Approval needed") - Number(approvals.get(left.key) === "Approval needed") ||
+    Number(approvals.has(right.key)) - Number(approvals.has(left.key)) ||
     right.updatedAt - left.updatedAt);
   recent.rows.sort((left, right) => oldestFirst ? left.updatedAt - right.updatedAt : right.updatedAt - left.updatedAt);
   return [pinned, attention, running, recent];

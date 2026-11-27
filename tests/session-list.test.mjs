@@ -13,11 +13,13 @@ test("attention follows current reasons even for pinned or running chats", () =>
     session("unread", 35, { unread: 1 }),
     session("ordinary", 10),
   ];
-  const approvals = new Map([["review", "Approval needed"]]);
-  const attention = groupSessions(rows, approvals, false).find((group) => group.key === "attention");
-  assert.deepEqual(attention.rows.map((row) => [row.key, attentionReason(row, approvals)]), [
-    ["review", "Approval needed"], ["unread", "Unread"],
-  ]);
+  for (const reason of ["Approval needed", "Approval disconnected", "Approval unverified"]) {
+    const approvals = new Map([["review", reason]]);
+    const attention = groupSessions(rows, approvals, false).find((group) => group.key === "attention");
+    assert.deepEqual(attention.rows.map((row) => [row.key, attentionReason(row, approvals)]), [
+      ["review", reason], ["unread", "Unread"],
+    ]);
+  }
   const read = rows.map((row) => ({ ...row, unread: 0 }));
   const cleared = filterSessions(groupSessions(read, new Map(), false), "");
   assert.deepEqual(cleared.map(({ key, rows }) => [key, rows.map((row) => row.key)]), [
