@@ -53,6 +53,27 @@ test("connection and attachment intake follow the current operator hello", async
   expect(app.enabled(attach)).toBe(false);
 });
 
+test("the narrow sidebar keeps New chat visible and gated by the connection", async () => {
+  const app = await openConsole(760, 520);
+  const newChat = "label:New chat";
+  expect(app.shows(newChat)).toBe(true);
+  expect(app.enabled(newChat)).toBe(false);
+
+  await app.host.send("connect");
+  await app.waitFor("text:Connected");
+  expect(app.enabled(newChat)).toBe(true);
+  await app.type(search, "missing");
+  expect(app.texts()).toContain("No matching chats");
+  expect(app.shows(newChat)).toBe(true);
+  await app.press("label:Clear search");
+  expect(app.value(search)).toBe("");
+  expect(app.texts()).not.toContain("No matching chats");
+
+  await app.host.send("offline");
+  await app.waitFor("text:Offline");
+  expect(app.enabled(newChat)).toBe(false);
+});
+
 test("attention reasons and counts follow filtering, expansion and resolution", async () => {
   const app = await openConsole(1040, 860);
   await app.host.send("connect");

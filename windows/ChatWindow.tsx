@@ -21,7 +21,7 @@ import {
   windowSize,
 } from "nsh";
 import { decodeChatPng } from "../lib/gateway/chat-protocol";
-import { AlertDialog, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
+import { AlertDialog, Button as BaseButton, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
 import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, Trash2, X } from "lucide";
@@ -42,7 +42,7 @@ import { LOGO_CLAW, LOGO_INK, LOGO_REEF } from "../lib/ui/logo";
 import { Icon } from "../lib/ui/icons";
 import { useCopied } from "../lib/ui/copied";
 import { backdrop } from "../lib/ui/popup";
-import { alpha, animate, colors, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
+import { alpha, animate, colors, dimmed, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
 import { animateLayoutOn, enter } from "../lib/ui/motion";
 import { pressSink, pressTransition } from "../lib/ui/press";
 import { isHistoryImageMime } from "../lib/model/history-image";
@@ -111,6 +111,19 @@ const showSettings = signal(false);
 const sessionQuery = signal("");
 const oldestFirst = signal(false);
 const sidebarOpen = signal(true);
+const sidebarControlHeight = 32;
+const sidebarControlFontSize = 12;
+const sidebarControlIconSize = 13;
+const sidebarControlStyle = (): ViewStyle => ({
+  height: sidebarControlHeight,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  borderRadius: 8,
+  borderWidth: stroke.hairline,
+  borderColor: colors.line,
+  backgroundColor: colors.card,
+});
 /** The two quiet groups start at five rows; each press adds five more. */
 const PREVIEW_ROWS = 5;
 const expandedGroups = signal<Record<string, number>>({});
@@ -1402,44 +1415,42 @@ function ChatContent(props: ChatWindowProps) {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 8 }}>
             <View
               style={{
+                ...sidebarControlStyle(),
                 flex: 1,
                 minWidth: 0,
-                height: 32,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
                 paddingLeft: 9,
                 paddingRight: 4,
-                borderRadius: 8,
-                backgroundColor: colors.card,
-                borderWidth: stroke.hairline,
-                borderColor: colors.line,
-                transitionProperty: "border-color",
-                transitionDuration: 150,
               }}
-              hoverStyle={{ borderColor: colors.faint }}
-              focusWithinStyle={{ borderColor: colors.brand }}
+              focusWithinStyle={focusRing()}
             >
-              <Icon icon={Search} size={13} tint={colors.faint} />
+              <Icon icon={Search} size={sidebarControlIconSize} tint={colors.faint} />
               <Input
                 value={sessionQuery()}
                 onChange={(event) => sessionQuery.set(event.value)}
                 placeholder="Search sessions"
                 accessibilityLabel="Search sessions"
-                style={{ flex: 1, minWidth: 0, fontSize: 12, height: 30, paddingHorizontal: 0, borderWidth: 0, backgroundColor: "transparent" }}
+                style={{
+                  flex: 1, minWidth: 0, alignSelf: "stretch", fontSize: sidebarControlFontSize,
+                  paddingHorizontal: 0, borderWidth: 0, backgroundColor: "transparent",
+                }}
               />
               <If when={!!sessionQuery()}>
                 <IconButton size="xs" variant="ghost" icon={X} accessibilityLabel="Clear search" onPress={() => sessionQuery.set("")} />
               </If>
             </View>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={Plus}
+            <BaseButton
               accessibilityLabel="New chat"
               disabled={operatorState() !== "ready" || creatingSession()}
               onPress={createChat}
-            >New chat</Button>
+              style={{ ...sidebarControlStyle(), flexShrink: 0, paddingHorizontal: 9 }}
+              hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+              activeStyle={{ backgroundColor: alpha(colors.foreground, 0.09) }}
+              focusVisibleStyle={focusRing()}
+              disabledStyle={{ opacity: dimmed.disabled }}
+            >
+              <Icon icon={Plus} size={sidebarControlIconSize} tint={colors.foreground} />
+              <Text style={{ fontSize: sidebarControlFontSize, fontWeight: font.weight("label"), color: colors.foreground }}>New chat</Text>
+            </BaseButton>
           </View>
           <Scroll testID="session-list" style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
