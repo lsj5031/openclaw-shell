@@ -3,18 +3,18 @@ import { activeKey, config, openSession, openSetup, profile, retryProfile, setup
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
 
+const retainedProfile = { ...fixtureProfile, gatewayUrl: "ws://127.0.0.1:1", sharedGatewayToken: "fixture-token" };
+
 class FixtureSocket {
   readyState = 1;
   onmessage?: (event: { data: string }) => void;
 
-  constructor(url: string) {
-    if (url !== fixtureProfile.gatewayUrl) {
-      queueMicrotask(() => this.message({
-        type: "event",
-        event: "connect.challenge",
-        payload: { nonce: "fixture", ts: 1 },
-      }));
-    }
+  constructor(private url: string) {
+    queueMicrotask(() => this.message({
+      type: "event",
+      event: "connect.challenge",
+      payload: { nonce: "fixture", ts: 1 },
+    }));
   }
 
   message(message: unknown) {
@@ -23,6 +23,17 @@ class FixtureSocket {
 
   send(data: string) {
     const request = JSON.parse(data);
+    if (this.url === retainedProfile.gatewayUrl) {
+      const payload = request.method === "connect" ? {
+        type: "hello-ok", protocol: 4, server: { version: "2026.11.8" },
+        features: { methods: ["chat.send", "chat.history"] },
+        auth: { role: "operator", scopes: ["operator.write"] },
+      } : request.method === "sessions.list" ? {
+        sessions: [{ key: "first" }, { key: "second" }],
+      } : {};
+      queueMicrotask(() => this.message({ type: "res", id: request.id, ok: true, payload }));
+      return;
+    }
     this.message({ type: "res", id: request.id, ok: false, error: { code: "PAIRING_REQUIRED" } });
     rejectPairing = () => this.message({
       type: "event",
@@ -50,10 +61,11 @@ Picker.pickImages = async (options) => {
   return picked;
 };
 
-profile.set(fixtureProfile);
+profile.set(retainedProfile);
 activeKey.set("first");
 config.update((current) => ({ ...current, allowPlaintext: ["stored.example.invalid"] }));
 const showWindow = signal(true);
+retryProfile();
 
 function toggleSetup() {
   if (!setupOpen()) {

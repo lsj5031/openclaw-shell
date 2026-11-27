@@ -16,7 +16,7 @@ export const tailText = "Release checked";
 
 type Request = { id: string; method: string; params: Record<string, any> };
 
-export function installRecoveryPeer(changed: () => void) {
+export function installRecoveryPeer(changed: () => void, { listSession = true } = {}) {
   let acceptFirst = true;
   let admissions = 0;
   let terminal = "";
@@ -71,7 +71,7 @@ export function installRecoveryPeer(changed: () => void) {
           features: { methods: ["chat.history", "chat.send", "chat.abort", "sessions.messages.subscribe"] },
         });
       } else if (method === "sessions.list") {
-        this.respond(id, { sessions: [{ key: scope.sessionKey, isMain: true, displayName: "Scripted chat" }] });
+        this.respond(id, { sessions: listSession ? [{ key: scope.sessionKey, isMain: true, displayName: "Scripted chat" }] : [] });
       } else if (method === "chat.history") {
         const recovered = acceptFirst && messages.some((message) => message.id === "user-initial");
         const initial = sends[0]?.params.idempotencyKey;

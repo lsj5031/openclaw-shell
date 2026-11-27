@@ -75,10 +75,6 @@ export const nodeState = signal<SocketState>("idle");
 export const operatorDetail = signal("");
 export const nodeDetail = signal("");
 export const sessions = signal<SessionSummary[]>([]);
-/** Sessions first seen unread stay in Needs attention after they are read, for this run. */
-export const attentionKeep = signal<ReadonlySet<string>>(new Set());
-/** Their last unread timestamp: reading them clears the badge without moving the row. */
-export const attentionRank = signal<Readonly<Record<string, number>>>({});
 export const activeKey = signal("");
 export const timeline = signal<Message[]>([]);
 export const loadingHistory = signal(false);
@@ -97,29 +93,6 @@ let cancelSetup: (() => void) | null = null;
 let gatewayVersion = 0;
 
 /** `sessions.changed` arrives in bursts; coalesce it. */
-function keepInAttention(rows: readonly SessionSummary[]): void {
-  const unread = rows.filter((row) => row.unread > 0);
-  if (!unread.length) return;
-  attentionKeep.update((current) => {
-    let next: Set<string> | null = null;
-    for (const row of unread) {
-      if (current.has(row.key)) continue;
-      next ??= new Set(current);
-      next.add(row.key);
-    }
-    return next ?? current;
-  });
-  attentionRank.update((current) => {
-    let next: Record<string, number> | null = null;
-    for (const row of unread) {
-      if (current[row.key] === row.updatedAt) continue;
-      next ??= { ...current };
-      next[row.key] = row.updatedAt;
-    }
-    return next ?? current;
-  });
-}
-
 function scheduleRefresh(): void {
   if (sessionsTimer) return;
   sessionsTimer = setTimeout(() => {
@@ -428,6 +401,7 @@ function createOperator(
         if (operator !== socket) return stage?.onState(state, detail);
         if (state !== "ready") {
           chatPolicy.set(chatCapabilities(null));
+          clearChatApprovals();
           ++historyVersion;
           ++listVersion;
           pendingChatView = undefined;
@@ -551,6 +525,11 @@ interface ChatApproval {
 }
 export const chatApprovals = signal<ChatApproval[]>([]);
 const approvalTimers = new Set<ReturnType<typeof setTimeout>>();
+function clearChatApprovals(): void {
+  for (const timer of approvalTimers) clearTimeout(timer);
+  approvalTimers.clear();
+  chatApprovals.set([]);
+}
 let scriptedOperator: GatewaySocket | null = null;
 let lastRecoveryOwner: string | null = null;
 let draftOwner: string | null = null;
@@ -647,11 +626,7 @@ function clearChat(keepDraftText: boolean): void {
   lastRecoveryOwner = null;
   if (!keepDraftText) draftOwner = null;
   chatSources = defaultChatSources;
-  for (const timeout of approvalTimers) clearTimeout(timeout);
-  approvalTimers.clear();
   sessions.set([]);
-  attentionKeep.set(new Set());
-  attentionRank.set({});
   activeKey.set("");
   timeline.set([]);
   older.set(null);
@@ -662,7 +637,7 @@ function clearChat(keepDraftText: boolean): void {
   composerDrafts.set(textDrafts);
   sending.set({});
   sendErrors.set({});
-  chatApprovals.set([]);
+  clearChatApprovals();
 }
 
 export function editDraft(text: string): void {
@@ -712,11 +687,22 @@ function appendDraftImages(images: readonly ChatAttachment[], error = ""): void 
   updateDraft({ images: next, error });
 }
 
+export function draftImageAvailability(): "available" | "offline" | "unsupported" {
+  if (operatorState() !== "ready") return "offline";
+  return chatPolicy().images ? "available" : "unsupported";
+}
+
+export function captureDraftImageIntake(current: () => boolean): () => boolean {
+  const policy = chatPolicy();
+  return () => chatPolicy() === policy && draftImageAvailability() === "available" && current();
+}
+
 export async function readDraftImages(files: readonly File[], current: () => boolean): Promise<void> {
+  const canRead = captureDraftImageIntake(current);
   const images: ChatAttachment[] = [];
   let error = "";
   for (const file of files) {
-    if (!current()) return;
+    if (!canRead()) return;
     if (images.length === 4) {
       error ||= "Attach up to four PNG images.";
       break;
@@ -724,7 +710,7 @@ export async function readDraftImages(files: readonly File[], current: () => boo
     try {
       if (file.size > 2 * 1024 * 1024) throw Error("Choose a PNG image of up to 2 MiB.");
       const bytes = await file.arrayBuffer();
-      if (!current()) return;
+      if (!canRead()) return;
       images.push(validateChatImage({
         fileName: file.name || "image.png",
         mimeType: file.type || "image/png",
@@ -734,7 +720,7 @@ export async function readDraftImages(files: readonly File[], current: () => boo
       error ||= failure instanceof Error ? failure.message : "Could not read the image.";
     }
   }
-  if (current() && files.length) appendDraftImages(images, error);
+  if (canRead() && files.length) appendDraftImages(images, error);
 }
 
 export function removeDraftImage(id: string): void {
@@ -900,6 +886,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
       .map((row: any) => {
         const key = String(row.key ?? "");
         const updatedAt = Number(row.updatedAt ?? row.lastActivityAt ?? 0);
+        const unread = Number(row.unread);
         const before = previous.get(key);
         const current = before?.updatedAt === updatedAt ? before : undefined;
         const knownId = chatSessions.get(key)?.physicalId;
@@ -925,7 +912,7 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
           updatedAt,
           isMain: row.isMain === true,
           hasActiveRun: row.hasActiveRun === true || (Array.isArray(row.activeRunIds) && row.activeRunIds.length > 0),
-          unread: Number(row.unread ?? 0),
+          unread: Number.isFinite(unread) ? Math.max(0, Math.trunc(unread)) : 0,
           pinned: row.pinned === true,
           archived: row.archived === true,
           status: typeof row.status === "string" ? row.status : undefined,
@@ -937,7 +924,6 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
         };
       })
       .filter((row: { archived?: boolean }) => !row.archived);
-    keepInAttention(rows.filter((row) => row.unread > 0));
     sessions.set(rows);
     sessionsLoaded.set(true);
     const hasMore = page?.hasMore;
@@ -1200,8 +1186,6 @@ async function acknowledgeRead(key: string): Promise<void> {
 
 export async function openSession(key: string): Promise<void> {
   const previous = activeKey();
-  const opening = sessions().find((row) => row.key === key);
-  if (opening && opening.unread > 0) keepInAttention([opening]);
   if (previous && previous !== key) {
     retireActiveObservations(chatSessions.get(previous));
     void operator?.request("sessions.messages.unsubscribe", { key: previous }).catch((error) => log(String(error)));

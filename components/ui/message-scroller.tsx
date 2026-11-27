@@ -462,6 +462,7 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
           {...rest}
           variant={variant()}
           size={size()}
+          disabled={!away() || props.disabled}
           accessibilityLabel={label}
           onPress={() => {
             if (direction() === "end") scroller?.scrollToEnd({ animated: true });

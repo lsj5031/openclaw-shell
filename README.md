@@ -97,6 +97,7 @@ Notes:
 npm test                        # Node: protocol, state, and logo geometry
 cargo test                      # native action and profile tests
 nsh test sidebar-ui.test.tsx    # headless window: grouped sessions and search
+nsh test daily-console-ui.test.tsx # connection, attention, recent, Copy and Attach
 nsh test timeline-ui.test.tsx   # headless window: Markdown and artifacts
 nsh test attachment-viewer-ui.test.tsx --target windows
 node tools/tier-b-check.mjs     # live Tier B round-trip (approved exe, shell running)
