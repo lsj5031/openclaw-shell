@@ -53,21 +53,34 @@ test("connection and attachment intake follow the current operator hello", async
   expect(app.enabled(attach)).toBe(false);
 });
 
-test("the narrow sidebar keeps New chat visible and gated by the connection", async () => {
+test("the narrow sidebar keeps icon-only New chat visible and gated by the connection", async () => {
   const app = await openConsole(760, 520);
   const newChat = "label:New chat";
   expect(app.shows(newChat)).toBe(true);
+  expect(app.shows("text:New chat")).toBe(false);
   expect(app.enabled(newChat)).toBe(false);
 
   await app.host.send("connect");
-  await app.waitFor("text:Connected");
+  await app.waitFor("text:What about attachments?");
   expect(app.enabled(newChat)).toBe(true);
+  const rest = app.viewStyle(newChat)?.backgroundColor;
+  await app.hover(newChat);
+  expect(app.viewStyle(newChat)?.backgroundColor).not.toBe(rest);
+  await app.hover("text:Connected");
+  expect(app.viewStyle(newChat)?.backgroundColor).toBe(rest);
+
   await app.type(search, "missing");
   expect(app.texts()).toContain("No matching chats");
   expect(app.shows(newChat)).toBe(true);
   await app.press("label:Clear search");
   expect(app.value(search)).toBe("");
   expect(app.texts()).not.toContain("No matching chats");
+
+  await app.type(search, "");
+  await app.keyboard.press("tab");
+  await app.waitFor("text:New chat");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Send your first message");
 
   await app.host.send("offline");
   await app.waitFor("text:Offline");
