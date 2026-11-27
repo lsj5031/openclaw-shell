@@ -1324,22 +1324,21 @@ function ChatContent(props: ChatWindowProps) {
   });
   return (
     <View style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont }]}>
-      <TitleBar style={{ gap: 10, paddingEnd: 0 }}>
+      <TitleBar style={{ height: 48, gap: 10, paddingEnd: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={sidebarOpen() ? PanelLeftClose : PanelLeftOpen}
-            accessibilityLabel={sidebarOpen() ? "Collapse sidebar" : "Expand sidebar"}
-            onPress={() => sidebarOpen.set(!sidebarOpen())}
-            style={{ flexShrink: 0 }}
-          >Chats</Button>
           <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
             <Logo size={18} tint={LOGO_CLAW} />
           </View>
           <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground, flexShrink: 0 }}>
             OpenClaw Shell
           </Text>
+          <IconButton
+            size="lg"
+            icon={sidebarOpen() ? PanelLeftClose : PanelLeftOpen}
+            accessibilityLabel={sidebarOpen() ? "Collapse sidebar" : "Expand sidebar"}
+            onPress={() => sidebarOpen.set(!sidebarOpen())}
+            style={{ flexShrink: 0 }}
+          />
           <View style={{ flexShrink: 0 }}>
             <Status label={connectionLabel()} tone={tone(operatorState())} />
           </View>
