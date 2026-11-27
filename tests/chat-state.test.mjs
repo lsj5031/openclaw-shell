@@ -452,7 +452,8 @@ const approvalRow = (id, request = {}, now = Date.now()) => ({
   request: { sessionKey: "main", sessionId: "main-instance", command: `fixture ${id}`, allowedDecisions: ["allow-once", "deny"], ...request },
 });
 
-function approvalFixture(context, sessionList = () => ({ sessions: [{ key: "main", sessionId: "main-instance" }] })) {
+function approvalFixture(context, sessionList = () => ({ sessions: [{ key: "main", sessionId: "main-instance" }] }),
+  otherRequest = () => ({})) {
   setupFixture(context);
   const lists = [];
   const decisions = [];
@@ -464,7 +465,7 @@ function approvalFixture(context, sessionList = () => ({ sessions: [{ key: "main
       return list.promise;
     }
     if (method === "exec.approval.resolve") decisions.push(args);
-    return {};
+    return otherRequest(method, args);
   };
   const socket = globalThis.fixtureSocket;
   const hello = (epoch, payload = approvalHello) => {
@@ -563,10 +564,13 @@ test("approval decisions require exact IDs from the current session list and the
 
   for (const invalid of [
     [],
+    [{ key: ["main"], sessionId: "main-instance" }],
+    [null, { key: " ", sessionId: "main-instance" }],
     [{ key: "main" }],
     [{ key: "main", sessionId: 42 }],
     [{ key: "main", sessionId: " " }],
     [{ key: "main", sessionId: "main-instance" }, { key: "main", sessionId: "main-instance" }],
+    [{ key: "main", sessionId: "different-instance", archived: true }, { key: "main", sessionId: "main-instance" }],
   ]) {
     sessions = invalid;
     await state.refreshSessions(true);
@@ -581,6 +585,126 @@ test("approval decisions require exact IDs from the current session list and the
   await state.refreshSessions(true);
   await state.decideChatApproval(exact.id, "deny");
   assert.deepEqual(decisions, [{ id: exact.id, decision: "deny" }]);
+});
+
+test("overlapping lifecycle events require a list begun after the last event", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads = [];
+  const { lists, decisions, hello, event, drop } = approvalFixture(context, () => {
+    const read = Promise.withResolvers();
+    reads.push(read);
+    return read.promise;
+  });
+  const original = approvalRow("original");
+  const current = approvalRow("current", { sessionId: "main-replacement" });
+  const other = approvalRow("other", { sessionKey: "other", sessionId: "other-instance" });
+  const originalPage = { sessions: [
+    { key: "main", sessionId: "main-instance" }, { key: "other", sessionId: "other-instance" },
+  ] };
+  const replacementPage = { sessions: [
+    { key: "main", sessionId: "main-replacement" }, { key: "other", sessionId: "other-replacement", unread: 3 },
+  ] };
+  hello(1);
+  await state.openSession("main");
+  lists[0].resolve([original, current, other]);
+  await new Promise(setImmediate);
+  event("sessions.changed", { key: "main", reason: "reset" });
+  reads[0].resolve(originalPage);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals(), []);
+  await state.decideChatApproval(original.id, "deny");
+  assert.deepEqual(decisions, []);
+
+  context.mock.timers.tick(400);
+  assert.equal(reads.length, 2);
+  event("session.deleted", { key: "other" });
+  event("sessions.changed", { key: "main", reason: "reset" });
+  reads[1].resolve(originalPage);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals(), []);
+
+  context.mock.timers.tick(400);
+  assert.equal(reads.length, 3);
+  drop();
+  hello(2);
+  reads[2].resolve(replacementPage);
+  lists[1].resolve([original, current, other]);
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals(), []);
+  reads[3].resolve(replacementPage);
+  await new Promise(setImmediate);
+  assert.equal(state.activeKey(), "main");
+  assert.equal(state.sessions().find(({ key }) => key === "other").unread, 3);
+  assert.deepEqual(state.chatApprovals().map(({ id }) => id), [current.id]);
+  await state.decideChatApproval(current.id, "deny");
+  assert.deepEqual(decisions, [{ id: current.id, decision: "deny" }]);
+});
+
+test("a reset preserves displayed approval details while waiting for replacement identity", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const replacement = Promise.withResolvers();
+  let nextList = { sessions: [{ key: "main", sessionId: "main-instance" }] };
+  const { lists, decisions, hello, event } = approvalFixture(context, () => nextList);
+  const original = approvalRow("original");
+  const current = approvalRow("current", { sessionId: "main-replacement" });
+  hello(1);
+  lists[0].resolve([original]);
+  await new Promise(setImmediate);
+  assert.equal(state.canDecideChatApproval(state.chatApprovals()[0], "deny"), true);
+
+  event("sessions.changed", { key: "main", reason: "reset" });
+  assert.deepEqual(state.chatApprovals().map(({ details }) => details), ["fixture original"]);
+  for (const decision of ["allow-once", "deny"]) {
+    assert.equal(state.canDecideChatApproval(state.chatApprovals()[0], decision), false);
+    await state.decideChatApproval(original.id, decision);
+  }
+  assert.deepEqual(decisions, []);
+
+  nextList = replacement.promise;
+  context.mock.timers.tick(400);
+  event("exec.approval.requested", current);
+  replacement.resolve({ sessions: [{ key: "main", sessionId: "main-replacement" }] });
+  await new Promise(setImmediate);
+  assert.deepEqual(state.chatApprovals().map(({ id }) => id), [current.id]);
+  assert.equal(state.canDecideChatApproval(state.chatApprovals()[0], "allow-once"), true);
+});
+
+test("delete completion fences older lists without retiring an already observed replacement", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads = [];
+  const deletion = Promise.withResolvers();
+  const { lists, decisions, hello, event } = approvalFixture(context, () => {
+    const read = Promise.withResolvers();
+    reads.push(read);
+    return read.promise;
+  }, (method) => method === "sessions.delete" ? deletion.promise : {});
+  const oldPage = { sessions: [{ key: "main", sessionId: "main-instance" }] };
+  const nextPage = { sessions: [{ key: "main", sessionId: "main-replacement" }] };
+  const current = approvalRow("current", { sessionId: "main-replacement" });
+  hello(1);
+  reads[0].resolve(oldPage);
+  lists[0].resolve([approvalRow("original")]);
+  await new Promise(setImmediate);
+
+  const deleting = state.deleteSession("main");
+  event("session.deleted", { key: "main" });
+  context.mock.timers.tick(400);
+  reads[1].resolve(nextPage);
+  event("exec.approval.requested", current);
+  await new Promise(setImmediate);
+  const inFlight = state.refreshSessions();
+  deletion.resolve({});
+  await new Promise(setImmediate);
+  reads[2].resolve(nextPage);
+  await inFlight;
+  assert.equal(state.activeKey(), "main");
+  assert.deepEqual(state.chatApprovals().map(({ id }) => id), [current.id]);
+  await state.decideChatApproval(current.id, "deny");
+  assert.deepEqual(decisions, []);
+  reads[3].resolve(nextPage);
+  await deleting;
+  await state.decideChatApproval(current.id, "deny");
+  assert.deepEqual(decisions, [{ id: current.id, decision: "deny" }]);
 });
 
 test("a reset rejects approvals for the retired ID even while the list still reports it", async (context) => {
@@ -622,6 +746,7 @@ test("eligible hellos discover snapshot-only approvals with an empty or populate
 });
 
 test("an approval snapshot yields to newer requested, resolved and reset events", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
   const { lists, hello, event } = approvalFixture(context);
   hello(1);
   const fresh = approvalRow("updated", { command: "new details" });
@@ -635,6 +760,8 @@ test("an approval snapshot yields to newer requested, resolved and reset events"
     approvalRow("reset", { sessionKey: "reset-chat" }),
     approvalRow("expired", {}, Date.now() - 60_001),
   ]);
+  await new Promise(setImmediate);
+  context.mock.timers.tick(400);
   await new Promise(setImmediate);
   assert.deepEqual(state.chatApprovals().map(({ id, details }) => [id, details]).sort(), [
     ["live-only", "fixture live-only"], ["snapshot-only", "fixture snapshot-only"], ["updated", "new details"],

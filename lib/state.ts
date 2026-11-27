@@ -535,16 +535,19 @@ export function chatApprovals(): ChatApproval[] {
   const pending = pendingChatApprovals();
   chatChanged();
   return pending.filter((item) => item.sessionId === undefined ||
-    item.sessionId === chatSessions.get(item.key)?.physicalId);
+    item.sessionId === (chatSessions.get(item.key)?.physicalId ??
+      sessions().find((row) => row.key === item.key)?.sessionId));
+}
+
+function acceptsChatApproval(item: ChatApprovalRequest): boolean {
+  const retired = retiredApprovalSessions.get(item.key);
+  return !retired || (item.sessionId !== undefined && !retired.has(item.sessionId));
 }
 
 function setChatApprovals(items: ChatApproval[]): void {
   if (approvalExpiryTimer !== undefined) clearTimeout(approvalExpiryTimer);
   const now = Date.now();
-  const pending = items.filter((item) => {
-    const retired = retiredApprovalSessions.get(item.key);
-    return item.expiresAt > now && (!retired || (item.sessionId !== undefined && !retired.has(item.sessionId)));
-  });
+  const pending = items.filter((item) => item.expiresAt > now);
   const nextExpiry = pending.reduce((earliest, item) => Math.min(earliest, item.expiresAt), Infinity);
   approvalExpiryTimer = pending.length
     ? setTimeout(() => setChatApprovals(pendingChatApprovals()), Math.min(nextExpiry - now, 0x7fffffff))
@@ -586,7 +589,7 @@ async function reconcileChatApprovals(socket: GatewaySocket): Promise<void> {
     if (!pending) return;
     setChatApprovals([
       ...pendingChatApprovals().filter((item) => lookup.changedIds.has(item.id)),
-      ...pending.filter((item) => !lookup.changedIds.has(item.id))
+      ...pending.filter((item) => !lookup.changedIds.has(item.id) && acceptsChatApproval(item))
         .map((item) => ({ ...item, epoch })),
     ]);
   } catch (error) {
@@ -641,13 +644,15 @@ function retireChatSession(key: string, replacementId?: string): void {
   const session = chatSessions.get(key);
   if (session?.timer !== undefined) clearTimeout(session.timer);
   const retired = retiredApprovalSessions.get(key) ?? new Set<string>();
-  if (session?.physicalId) retired.add(session.physicalId);
+  const physicalId = session?.physicalId ?? sessions().find((row) => row.key === key)?.sessionId;
+  if (physicalId) retired.add(physicalId);
   retiredApprovalSessions.set(key, retired);
   chatSessions.delete(key);
   if (replacementId) sessionChat(key).physicalId = replacementId;
   const pending = pendingChatApprovals();
   const remaining = pending.filter((item) => {
-    if (item.key !== key || (replacementId !== undefined && item.sessionId === replacementId)) return true;
+    if (item.key !== key || (item.sessionId !== undefined &&
+        (replacementId === undefined || item.sessionId === replacementId))) return true;
     approvalLookup?.changedIds.add(item.id);
     return false;
   });
@@ -661,6 +666,16 @@ function retireChatSession(key: string, replacementId?: string): void {
   sending.update((values) => { const next = { ...values }; delete next[key]; return next; });
   sendErrors.update((values) => { const next = { ...values }; delete next[key]; return next; });
   notifyChat();
+}
+
+function invalidateSessionList(key: string): void {
+  ++listVersion;
+  const listed = approvalSessionList();
+  if (listed?.identities.has(key)) {
+    const identities = new Map(listed.identities);
+    identities.delete(key);
+    approvalSessionList.set({ ...listed, identities });
+  }
 }
 
 function retireActiveObservations(session: ChatSession | undefined): void {
@@ -861,7 +876,7 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
     const id: unknown = payload?.id;
     if (epoch == null || operatorState() !== "ready" || setupOpen() || typeof id !== "string" || !id.trim()) return;
     const approval = event === "exec.approval.requested" ? parseChatApproval(payload)?.approval : undefined;
-    if (approval) {
+    if (approval && acceptsChatApproval(approval)) {
       approvalLookup?.changedIds.add(id);
       setChatApprovals([...pendingChatApprovals().filter((item) => item.id !== id), { ...approval, epoch }]);
     } else {
@@ -912,7 +927,9 @@ function onOperatorEvent(event: string, payload: any, context?: EventContext): v
     return;
   }
   if (event === "sessions.changed" || event === "session.created" || event === "session.deleted") {
-    if (key && (event === "session.deleted" || payload?.reason === "delete" || payload?.reason === "reset")) {
+    if (typeof key === "string" && key.trim() &&
+        (event === "session.deleted" || payload?.reason === "delete" || payload?.reason === "reset")) {
+      invalidateSessionList(key);
       retireChatSession(key);
       if (key === activeKey()) {
         timeline.set([]);
@@ -940,7 +957,8 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
   const epoch = socket?.epoch;
   if (!socket || epoch == null || operatorState() !== "ready") return;
   const version = ++listVersion;
-  const isCurrent = () => operator === socket && socket.epoch === epoch && version === listVersion;
+  const isCurrent = () => operator === socket && socket.epoch === epoch &&
+    operatorState() === "ready" && version === listVersion;
   const previous = new Map(sessions().map((row) => [row.key, row]));
   const previousIdentities = new Map([...chatSessions].map(([key, session]) => [key, session.physicalId]));
   let reopen = false;
@@ -949,20 +967,27 @@ export async function refreshSessions(keepSelection = false): Promise<void> {
     // fetched after the list paints, for the visible attention/recent rows only.
     const page = await socket.request("sessions.list", { limit: sessionLimit });
     if (!isCurrent()) return;
+    const rawRows: unknown = page?.sessions ?? [];
+    if (!Array.isArray(rawRows)) throw new Error("Gateway returned an invalid session list");
+    const listedRows = rawRows.flatMap((row) => {
+      const key: unknown = row?.key;
+      return typeof key === "string" && key.trim() ? [{ key, row }] : [];
+    });
     const identities = new Map<string, string | undefined>();
-    const rows: SessionSummary[] = (page?.sessions ?? [])
-      .map((row: any) => {
-        const key = String(row.key ?? "");
+    for (const { key, row } of listedRows) {
+      const id: unknown = row.sessionId;
+      const valid = typeof id === "string" && id.trim() && !retiredApprovalSessions.get(key)?.has(id);
+      identities.set(key, identities.has(key) || row.archived === true || !valid ? undefined : id);
+    }
+    const rows: SessionSummary[] = listedRows
+      .map(({ key, row }) => {
         const updatedAt = Number(row.updatedAt ?? row.lastActivityAt ?? 0);
         const unread = row.unread;
         const before = previous.get(key);
         const current = before?.updatedAt === updatedAt ? before : undefined;
         const knownId = chatSessions.get(key)?.physicalId;
-        const listedId = typeof row.sessionId === "string" && row.sessionId.trim()
-          ? row.sessionId
-          : undefined;
-        if (key) identities.set(key, identities.has(key) || row.archived === true ? undefined : listedId);
-        if (key && listedId && knownId !== listedId && knownId === previousIdentities.get(key)) {
+        const listedId = identities.get(key);
+        if (listedId && knownId !== listedId && knownId === previousIdentities.get(key)) {
           if (knownId) {
             retireChatSession(key, listedId);
             if (key === activeKey()) {
@@ -1226,13 +1251,17 @@ export async function newSession(onSelect?: () => void): Promise<void> {
 
 export async function deleteSession(key: string): Promise<void> {
   const socket = operator;
-  if (!key || operatorState() !== "ready" || !socket) return;
+  if (!key.trim() || operatorState() !== "ready" || !socket) return;
   const epoch = socket.epoch;
+  const deleting = sessionChat(key);
   try {
     await socket.request("sessions.delete", { key });
     if (operator !== socket || socket.epoch !== epoch) return;
-    retireChatSession(key);
-    if (activeKey() === key) await openSession("");
+    invalidateSessionList(key);
+    if (chatSessions.get(key) === deleting) {
+      retireChatSession(key);
+      if (activeKey() === key) await openSession("");
+    }
     if (operator === socket) await refreshSessions();
   } catch (error) {
     if (operator === socket) banner.set(String(error));
