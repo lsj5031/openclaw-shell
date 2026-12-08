@@ -1,21 +1,10 @@
 // How a control's field reads `control().field` (`fieldLook`): one place that turns a field's recipe
 // into the styles and classes every field control draws with, so they all read the recipe the same way.
 
-import {
-  alpha,
-  colors,
-  cornerCurve,
-  finish,
-  rounded,
-  shape,
-  stroke,
-  style,
-  terminal,
-  tints,
-} from "./theme";
+import { alpha, cornerCurve, rounded, shape, stroke, style, terminal } from "./theme";
 import type { ViewStyle } from "nsh";
 
-import { type FieldLook, type Fill, fieldLook } from "./look";
+import { type FieldLook, fieldLook } from "./look";
 
 /**
  * The frame a field draws, as the platform reads it: the theme's, or the terminal's box — a shell's
@@ -23,18 +12,6 @@ import { type FieldLook, type Fill, fieldLook } from "./look";
  */
 export function fieldDrawn(field: FieldLook): FieldLook {
   return terminal ? fieldLook("box") : field;
-}
-
-/** What a fill paints, as a color: a finish's own face, a palette role, or a tint. */
-function painted(fill: Fill): string {
-  switch (fill.kind) {
-    case "finish":
-      return finish[fill.role].backgroundColor ?? "transparent";
-    case "colour":
-      return colors[fill.role];
-    case "tint":
-      return tints[fill.role];
-  }
 }
 
 /**
@@ -78,18 +55,6 @@ export function fieldEdgeWidths(field: FieldLook): ViewStyle {
 /** `fieldEdgeWidths` for a frame drawn in classes: `border` all round, or `border-b` for a line. */
 export function fieldEdgeClass(field: FieldLook): string {
   return fieldDrawn(field).edges === "bottom" ? "border-b" : "border";
-}
-
-/**
- * A field's edge at rest, in `style`: the sides in the recipe's color where the form draws them, and
- * the bottom edge in its own (a box carrying an underline reads the input color there).
- */
-export function fieldRestEdge(field: FieldLook): ViewStyle {
-  const look = fieldDrawn(field);
-  const bottom = { borderBottomColor: painted(look.bottom) };
-  return look.side
-    ? { borderColor: painted(look.side), ...bottom }
-    : { borderColor: painted(look.bottom) };
 }
 
 /**

@@ -105,13 +105,6 @@ export const LOGO_OUTLINE: LogoPoint[] = Array.from({ length: DRAWN }, (_, i) =>
 const UPPER_TIP = nearest(20.5, 9.4);
 const LOWER_TIP = nearest(20.5, 14.6);
 
-/** The claw's open mouth: the oval's right cap removed between its two tips. */
-export const LOGO_MOUTH: readonly LogoPoint[] = [
-  LOGO_OUTLINE[UPPER_TIP]!,
-  LOGO_OUTLINE[LOWER_TIP]!,
-  lean(12.6, 12),
-];
-
 /**
  * One closed outline with the mouth cut into it: from the lower tip, around the
  * back of the shell, to the upper tip, then in to the mouth's apex and back. A

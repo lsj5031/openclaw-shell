@@ -91,6 +91,18 @@ Notes:
 - `nsh` also writes `OpenClaw Shell.iss`; the installer target needs Inno Setup
   6 separately. The portable folder and zip are complete without it.
 
+## Component library
+
+`components/ui/` holds the shadcn-nsh registry components this app installs on
+demand: `nsh-ui.json` names the registry and its aliases, and `shadcn-nsh add
+<name>` installs or refreshes a component (`shadcn-nsh add theme-*` a theme —
+`themes/winui/` is the WinUI 3 one). Part of them is not wired into `App.tsx`
+yet. That is a design-system choice, not dead code: nothing imports them, so a
+build tree-shakes them out and they cost nothing at runtime, and deleting one
+only means installing it again before it can be used. Keep them, and keep
+`themes/winui/`, which is the theme the app can switch to while it runs, when
+looking for code to remove.
+
 ## Tests
 
 ```sh
