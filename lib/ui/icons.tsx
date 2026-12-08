@@ -1,11 +1,11 @@
-// Icons: lucide's nodes drawn on a canvas, the check mark as one color's SVG, and any icon as an
-// image (`iconImage`) for what takes one (a native menu item).
+// Icons: lucide's nodes drawn on a canvas, and any icon as an image (`iconImage`) for what takes
+// one (a native menu item).
 
 import { terminal } from "./theme";
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, type IconNode } from "./lucide";
-import { Canvas, Image, Path2D, Text } from "nsh";
+import { Canvas, Path2D, Text } from "nsh";
 
-import { drawIcon, type IconCanvas, ICON_BOX, ICON_WEIGHT, iconImage } from "./icon-drawing";
+import { drawIcon, type IconCanvas, ICON_BOX, ICON_WEIGHT } from "./icon-drawing";
 
 // The image form of an icon, which a native menu item takes: apart from NSH, in `icon-drawing.ts`,
 // so a unit test reads the SVG it writes.
@@ -89,19 +89,4 @@ export function IconLabel(props: { label: string } & Omit<IconProps, "fill">) {
   );
 }
 
-/**
- * The image's ink when nothing colors it: a template image takes `CheckMark`'s `tintColor`, so this
- * is no color of the interface and not a theme literal.
- */
-const TEMPLATE_INK = "#000"; // color: template ink a drawing is recoloured from, never painted
 
-/** A check mark drawn as SVG, in `tint`; `weight` is the stroke in its 24-unit box (2 by default). */
-export function CheckMark(props: { size?: number; tint: string; weight?: number }) {
-  const size = props.size ?? 20;
-  return (
-    <Image
-      src={iconImage(Check, { weight: props.weight ?? ICON_WEIGHT, ink: TEMPLATE_INK })}
-      style={{ pointerEvents: "none", width: size, height: size, tintColor: props.tint }}
-    />
-  );
-}
