@@ -2,7 +2,7 @@
 // rule under it, or a label between two rules.
 
 import { colors, TERMINAL_COLUMN, TERMINAL_ROW, terminal, stroke } from "../../lib/ui/theme";
-import type { IconNode } from "lucide";
+import type { IconNode } from "../../lib/ui/lucide";
 import type { JSX, TextProps, TextStyle, ViewProps, ViewStyle } from "nsh";
 import { context, platform, split, Text, View } from "nsh";
 

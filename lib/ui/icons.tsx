@@ -2,7 +2,7 @@
 // image (`iconImage`) for what takes one (a native menu item).
 
 import { terminal } from "./theme";
-import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, type IconNode } from "lucide";
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, type IconNode } from "./lucide";
 import { Canvas, Image, Path2D, Text } from "nsh";
 
 import { drawIcon, type IconCanvas, ICON_BOX, ICON_WEIGHT, iconImage } from "./icon-drawing";

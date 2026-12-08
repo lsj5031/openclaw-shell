@@ -1,7 +1,7 @@
 // A quiet state mark (dot + word, or an icon with the dot on its corner).
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
-import type { IconNode } from "lucide";
+import type { IconNode } from "../../lib/ui/lucide";
 import { colors, terminal, toneColor, type Tone, font } from "../../lib/ui/theme";
 import { Text, View } from "nsh";
 

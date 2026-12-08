@@ -12,7 +12,7 @@ import {
   shape,
   terminal,
 } from "../../lib/ui/theme";
-import { ChevronRight } from "lucide";
+import { ChevronRight } from "../../lib/ui/lucide";
 import type { JSX, StyleProp, TextProps, TextStyle, ViewProps, ViewStyle } from "nsh";
 import { context, effect, reduceMotion, signal, split, Text, View } from "nsh";
 import {

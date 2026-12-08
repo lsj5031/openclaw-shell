@@ -2,7 +2,7 @@
 // title bar is hidden, the window buttons of a frameless window, and the edges that resize it.
 
 import { alpha, colors, stroke, tints } from "../../lib/ui/theme";
-import { Plus, X } from "lucide";
+import { Plus, X } from "../../lib/ui/lucide";
 import type { ViewProps, ViewStyle } from "nsh";
 import { signal, split, View } from "nsh";
 import {

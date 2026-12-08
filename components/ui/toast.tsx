@@ -16,7 +16,7 @@ import {
   shape,
   stroke,
 } from "../../lib/ui/theme";
-import { CircleCheck, CircleX, Info, TriangleAlert, X, type IconNode } from "lucide";
+import { CircleCheck, CircleX, Info, TriangleAlert, X, type IconNode } from "../../lib/ui/lucide";
 import type { AndroidProps, JSX, TextStyle, ViewStyle } from "nsh";
 import { Overlay, platform, safeArea, signal, split, Text, View, windowSize } from "nsh";
 import {

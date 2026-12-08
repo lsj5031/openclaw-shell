@@ -3,7 +3,7 @@
 // `nsh`'s virtualized `List`, so only the turns near the screen exist, however long it grows.
 
 import { follow, motion } from "../../lib/ui/theme";
-import { ArrowDown, ArrowUp } from "lucide";
+import { ArrowDown, ArrowUp } from "../../lib/ui/lucide";
 import type {
   JSX,
   ListContentStyle,

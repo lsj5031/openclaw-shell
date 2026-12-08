@@ -2,7 +2,7 @@
 // and a footer.
 
 import { alpha, colors, font, fontMono, rounded, shape, stroke, type TypeName } from "../../lib/ui/theme";
-import { Check, Copy } from "lucide";
+import { Check, Copy } from "../../lib/ui/lucide";
 import type { JSX, ScrollProps, TextProps, TextStyle, ViewProps, ViewStyle } from "nsh";
 import { Clipboard, context, Scroll, split, Text, View } from "nsh";
 
