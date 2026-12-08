@@ -1497,12 +1497,6 @@ async function deliverArtifact(file: ArtifactFile, action: "open" | "save", vers
   return fallback ? { savedPath: fallback } : {};
 }
 
-export async function resolveArtifactUrl(path: string, artifactId?: string): Promise<string | null> {
-  const version = gatewayVersion;
-  const target = await resolveArtifact({ path, artifactId });
-  return version === gatewayVersion && target && "url" in target ? target.url : null;
-}
-
 const transcriptOptions = { showThinking: true };
 
 export async function loadHistory(earlier: boolean): Promise<void> {
@@ -1837,10 +1831,6 @@ export function restartNode(): void {
   refreshNode();
 }
 
-export function nodeIsReady(): boolean {
-  return nodeState() === "ready";
-}
-
 export function turnOffNode(): void {
   patchConfig({ nodeEnabled: false });
   node?.stop();
@@ -1848,10 +1838,6 @@ export function turnOffNode(): void {
   nodeState.set("idle");
   nodeDetail.set("Node off");
   Profile.releaseNodeLock();
-}
-
-export function operatorReady(): boolean {
-  return operatorState() === "ready";
 }
 
 export function operatorScopes(): readonly string[] {

@@ -1,9 +1,9 @@
-// Shared motion: a control shakes when a value is rejected, a figure rolls to its next one, and a
-// theme's motion role becomes the transition a state's transform rides.
+// Shared motion: a control shakes when a value is rejected, and a theme's motion role becomes the
+// transition a state's transform rides.
 
-import { isTiming, motion as themeMotion, type Spring, type Timing } from "./theme";
-import type { MotionName, StyleProp, TextStyle, ViewStyle } from "nsh";
-import { createMotion, effect, LayoutAnimation, reduceMotion, signal, Text, untracked } from "nsh";
+import { isTiming, type Spring, type Timing } from "./theme";
+import type { MotionName, ViewStyle } from "nsh";
+import { createMotion, effect, LayoutAnimation, reduceMotion, signal, untracked } from "nsh";
 
 /**
  * A theme's motion role as a CSS transition: the two properties a `transitionProperty` needs, for
@@ -104,45 +104,4 @@ export function createRejectShake(tick: () => number | undefined): {
     style: () => (shaking() ? { transform: motion.transform } : null),
     playing: () => shaking(),
   };
-}
-
-/**
- * A figure that rolls to its next value: up when `value` grows, down when it shrinks, on the
- * theme's `motion.fast` spring. The native number field keeps its own glyphs and caret, so the
- * roll is the text beside it (upstream's ticker), not the field. The first value is already there.
- * With reduced motion the next value replaces this one in place.
- */
-export function Roll(props: { value: number; style?: StyleProp<TextStyle>; children: string }) {
-  const motion = createMotion({ initial: { translateY: 0, opacity: 1 } });
-  const shown = signal(props.value);
-  effect(() => {
-    const next = props.value;
-    const at = shown();
-    if (next === at) return;
-    shown.set(next);
-    if (reduceMotion()) {
-      motion.translateY.set(0);
-      motion.opacity.set(1);
-      return;
-    }
-    const away = next > at ? 10 : -10;
-    motion.translateY.set(away);
-    motion.opacity.set(0);
-    void motion.play({
-      keyframes: { translateY: [away, 0], opacity: [0, 1] },
-      ...(isTiming(themeMotion.fast)
-        ? { duration: themeMotion.fast.duration, easing: themeMotion.fast.timingFunction }
-        : {
-            spring: {
-              stiffness: themeMotion.fast.stiffness,
-              damping: themeMotion.fast.damping,
-            },
-          }),
-    });
-  });
-  return (
-    <Text style={[props.style ?? null, { transform: motion.transform, opacity: motion.opacity }]}>
-      {props.children}
-    </Text>
-  );
 }
