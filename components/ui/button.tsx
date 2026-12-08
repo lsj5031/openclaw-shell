@@ -23,7 +23,7 @@ import {
   iconSize,
   motion,
 } from "../../lib/ui/theme";
-import type { IconNode } from "lucide";
+import type { IconNode } from "../../lib/ui/lucide";
 import type { AndroidProps, JSX, StyleProp, TextStyle, Tokens, ViewProps, ViewStyle } from "nsh";
 import {
   context,

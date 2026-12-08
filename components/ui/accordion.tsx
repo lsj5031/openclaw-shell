@@ -3,7 +3,7 @@
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
 import { colors } from "../../lib/ui/theme";
-import { ChevronDown, ChevronRight } from "lucide";
+import { ChevronDown, ChevronRight } from "../../lib/ui/lucide";
 import type { JSX, ViewStyle } from "nsh";
 import { split, View } from "nsh";
 import {

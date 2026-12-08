@@ -2,7 +2,7 @@
 // `data:` URL (`iconImage`, for a native menu item's, a tray's or an `Image`'s icon). Free of imports
 // but lucide's types, so a unit test reads what it draws without NSH.
 
-import type { IconNode } from "lucide";
+import type { IconNode } from "./lucide";
 
 /** lucide's box: 24 units square, its viewBox and the unit a stroke's weight is measured in. */
 export const ICON_BOX = 24;

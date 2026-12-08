@@ -24,7 +24,7 @@ import { decodeChatPng } from "../lib/gateway/chat-protocol";
 import { AlertDialog, Button as BaseButton, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
-import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "lucide";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";

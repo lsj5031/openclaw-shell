@@ -19,7 +19,7 @@ import {
   stroke,
   dimmed,
 } from "../../lib/ui/theme";
-import { PanelLeft } from "lucide";
+import { PanelLeft } from "../../lib/ui/lucide";
 import type { AndroidProps, JSX, StyleProp, TextStyle, ViewProps, ViewStyle } from "nsh";
 import {
   cleanup,
