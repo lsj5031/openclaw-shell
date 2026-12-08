@@ -159,12 +159,6 @@ export interface ChoiceLook {
 }
 
 /**
- * The state layer's diameter until the theme carries `size.target` (§12 M11, P5): M3's 40 dp, the
- * geometry `choiceLook("outline").target` names. It goes when the scale arrives.
- */
-export const HIT_TARGET = 40;
-
-/**
  * The shape a `control()` value gives a choice. `well` is a sunk well (the library's own 5 / 7-point
  * corner); `outline` is M3's — a 2 dp stroke, an empty well, a mark the control draws, and a 40 dp
  * state layer; `inset` is WinUI's — a flat `ControlFillColorDefault` face with a 1 px edge and a

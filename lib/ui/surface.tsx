@@ -163,21 +163,6 @@ export function sectionSurface(o?: SectionSurfaceOptions): ViewStyle {
   };
 }
 
-/**
- * A well inside a section (a preview, a panel of state, an image's frame):
- * the inset color a hair below the card, its hairline and inner shade, the
- * theme's `control` corners.
- */
-export function insetSurface(): ViewStyle {
-  return {
-    backgroundColor: colors.inset,
-    borderWidth: stroke.hairline,
-    borderColor: colors.line,
-    ...rounded(shape.control),
-    ...finish.inset,
-  };
-}
-
 /** A pill's corners: half the tallest it gets, so any height rounds to a pill. */
 export const PILL_RADIUS = 999;
 
