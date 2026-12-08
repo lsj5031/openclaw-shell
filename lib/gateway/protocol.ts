@@ -207,7 +207,7 @@ export function connectParams(opts: {
   caps?: readonly string[];
   permissions?: Record<string, boolean>;
 }): Record<string, unknown> {
-  const { profile, role, credential, challenge, signature, v2 } = opts;
+  const { profile, role, credential, challenge, signature } = opts;
   const isOperator = role === "operator";
   const clientId = isOperator ? "gateway-client" : "node-host";
   const mode = isOperator ? "ui" : "node";

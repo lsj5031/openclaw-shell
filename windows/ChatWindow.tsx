@@ -74,8 +74,6 @@ import {
   moreSessions,
   newSession,
   loadingHistory,
-  nodeDetail,
-  nodeState,
   openSetup,
   openSession,
   operatorDetail,

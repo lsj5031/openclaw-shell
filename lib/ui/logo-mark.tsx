@@ -2,7 +2,7 @@
 
 import { Canvas } from "nsh";
 
-import { LOGO_BOX, LOGO_CLAW, LOGO_NOTCHED } from "./logo";
+import { LOGO_BOX, LOGO_NOTCHED } from "./logo";
 
 /** The logo's props: its side and claw color. */
 export type LogoProps = {
