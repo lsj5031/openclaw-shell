@@ -69,25 +69,27 @@ target/debug/state/shell.log     rotating, redacted connection log
 
 ```sh
 node tools/package.ts
+
+# Do not run this for a release: it wipes its output folder, state\ included.
+nsh package --target windows
 ```
 
-This runs `nsh package --target windows` and keeps `state\`:
+`node tools/package.ts` packages into `.nsh\build\OpenClaw Shell\` and copies
+only the files the packager produces — `OpenClaw Shell.exe` and `nsh\` — over
+the app folder `.nsh\out\OpenClaw Shell\`:
 
-1. It copies `state\` to a temporary folder and checks every file by SHA-256.
-2. If the copy does not match, it stops before packaging and says so. The
-   original is not deleted.
-3. It runs `nsh package --target windows`.
-4. It copies the same bytes back into `state\` and checks them again. If a
-   pairing file is missing, it says so and keeps the copy.
+1. It never writes, moves or deletes `state\`.
+2. It leaves every other file in the folder alone.
+3. If the copy fails halfway, it puts back the files it replaced.
 
-`node tools/package.ts --state <folder>` protects another app folder's `state\`.
-`--dry-run` lists the files it would keep.
+`--install <folder>` and `--build <folder>` choose other folders.
 
 Output:
 
 ```text
-.nsh\out\OpenClaw Shell\        portable app folder
-.nsh\out\OpenClaw Shell.zip     same folder, zipped
+.nsh\build\OpenClaw Shell\        the new package: exe and nsh\
+.nsh\build\OpenClaw Shell.zip     the same folder, zipped, for other PCs
+.nsh\out\OpenClaw Shell\          the app folder you run
 ```
 
 `OpenClaw Shell.exe` sits beside `nsh\`, `capabilities.json`, and resources.
@@ -98,18 +100,18 @@ Notes:
 - Windows Firewall asks once. **Allow it**, and keep the folder path stable —
   the rule matches that path, so moving the folder prompts again. The app only
   makes outbound connections to the gateway.
-- `node tools/package.ts` keeps `state\`. A bare `nsh package` rebuilds the
-  output folder and removes `state\`, so the next launch has no device key and
+- `node tools/package.ts` keeps `state\`. A bare `nsh package` wipes its output
+  folder, so packaging into the folder you run has no device key afterwards and
   asks for a gateway token again. The zip never contains `state\`.
 - `nsh` also writes `OpenClaw Shell.iss`; the installer target needs Inno Setup
   6 separately. The portable folder and zip are complete without it.
 
 ## Upgrade
 
-1. Run `node tools/package.ts`. It keeps `state\` (see above).
-2. Quit OpenClaw Shell.
-3. Copy the new package over the old program files. Keep `state\`.
-4. Start the exe.
+1. Quit OpenClaw Shell.
+2. `node tools/package.ts` — it builds in `.nsh\build\` and copies the new exe
+   and `nsh\` over the app folder. `state\` is not touched.
+3. Start the exe.
 
 The zip has no `state\` folder, so unzipping a release over an existing folder
 keeps the device key and the saved tokens. Delete the whole folder and the
