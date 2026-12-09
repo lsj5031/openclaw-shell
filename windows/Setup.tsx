@@ -78,7 +78,7 @@ export function Setup() {
     if (message) announce(message);
   });
   return (
-    <View style={[rootEnter, { flex: 1, backgroundColor: colors.background, ...rootFont }]}>
+    <View style={[rootEnter, { flex: 1, backgroundColor: "transparent", ...rootFont() }]}>
       <TitleBar>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>

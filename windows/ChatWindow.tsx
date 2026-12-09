@@ -1296,7 +1296,7 @@ function ChatContent(props: ChatWindowProps) {
     if (first.length) requestSessionFirstMessages(first);
   });
   return (
-    <View style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont }]}>
+    <View style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: "transparent", ...rootFont() }]}>
       <TitleBar style={{ height: 48, gap: 10, paddingEnd: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
           <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
@@ -1384,7 +1384,7 @@ function ChatContent(props: ChatWindowProps) {
             width: compact() ? 224 : 268,
             flexShrink: 0,
             flexDirection: "column",
-            backgroundColor: colors.background,
+            backgroundColor: "transparent",
             borderRightWidth: stroke.hairline,
             borderRightColor: colors.line,
           }}
@@ -1449,7 +1449,7 @@ function ChatContent(props: ChatWindowProps) {
         </View>
         </If>
 
-        <View style={{ flex: 1, flexDirection: "column", minWidth: 0 }}>
+        <View style={{ flex: 1, flexDirection: "column", minWidth: 0, backgroundColor: colors.background }}>
           <If when={loadingHistory() && timeline().length === 0}>
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10 }}>
               <Progress style={{ width: 160 }} />

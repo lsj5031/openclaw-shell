@@ -301,6 +301,7 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
       style={messageScrollerLook.slot(direction())}
     >
       <View style={{ pointerEvents: "box-none", opacity: slide }}>
+        <If when={away()}>
         <Button
           {...rest}
           variant={variant()}
@@ -322,6 +323,7 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
             />
           )}
         </Button>
+        </If>
         <View style={{ position: "absolute", top: 0, end: 0, pointerEvents: "none" }}>
           {props.indicator}
         </View>

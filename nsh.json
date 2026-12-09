@@ -22,6 +22,7 @@
       "height": 44
     },
     "frame": "none",
+    "backdrop": "window",
     "defaultVisible": false,
     "closeOnPress": false
   },
