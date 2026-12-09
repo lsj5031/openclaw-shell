@@ -1,1 +1,1 @@
-`node tools/package.ts` keeps `state\` across an upgrade: it copies the folder out, verifies every file by SHA-256, runs `nsh package --target windows`, copies the same bytes back, and refuses to package when a copy does not verify.
+`node tools/package.ts` builds into `.nsh\build\` and copies only the produced `OpenClaw Shell.exe` and `nsh\` over `.nsh\out\OpenClaw Shell\`, never touching `state\`, and a copy that fails halfway puts back the files it replaced; a bare `nsh package` wipes its output folder, so do not run it for a release.

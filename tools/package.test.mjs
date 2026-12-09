@@ -1,124 +1,107 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { UpgradeRefused, manifest, upgrade, verifyCopy } from "./package.ts";
+import { PackageError, installBuild, move } from "./package.ts";
 
-function workspace(context) {
+const exe = "OpenClaw Shell.exe";
+
+function fixture(context) {
   const root = mkdtempSync(path.join(tmpdir(), "openclaw-package-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
-  const stateDir = path.join(root, "app", "state");
-  const backupDir = path.join(root, "backup");
-  mkdirSync(path.join(stateDir, "artifacts"), { recursive: true });
-  writeFileSync(path.join(stateDir, "identity.json"), '{"PrivateKeyBase64":"seed"}');
-  writeFileSync(path.join(stateDir, "gateway.json"), '{"url":"wss://gateway.invalid"}');
-  writeFileSync(path.join(stateDir, "config.json"), '{"tokens":{}}');
-  writeFileSync(path.join(stateDir, "shell.log"), "one\n");
-  writeFileSync(path.join(stateDir, "artifacts", "receipt.pdf"), "%PDF-1.4\n");
-  return { root, stateDir, backupDir, appDir: path.dirname(stateDir) };
+  const buildDir = path.join(root, "build", "OpenClaw Shell");
+  const installDir = path.join(root, "install", "OpenClaw Shell");
+  mkdirSync(path.join(buildDir, "nsh", "assets"), { recursive: true });
+  mkdirSync(path.join(installDir, "nsh"), { recursive: true });
+  mkdirSync(path.join(installDir, "state"), { recursive: true });
+  // The new build.
+  writeFileSync(path.join(buildDir, exe), "new exe");
+  writeFileSync(path.join(buildDir, "nsh", "app.json"), '{"new":true}');
+  writeFileSync(path.join(buildDir, "nsh", "assets", "claw.svg"), "<svg/>");
+  // The install: an old build, a pairing, and a file the packager did not make.
+  writeFileSync(path.join(installDir, exe), "old exe");
+  writeFileSync(path.join(installDir, "nsh", "app.json"), '{"new":false}');
+  writeFileSync(path.join(installDir, "state", "identity.json"), '{"PrivateKeyBase64":"seed"}');
+  writeFileSync(path.join(installDir, "state", "gateway.json"), '{"url":"wss://gateway.invalid"}');
+  writeFileSync(path.join(installDir, "notes.txt"), "mine");
+  return { root, buildDir, installDir, backupDir: path.join(root, "backup") };
 }
 
-test("a package run rebuilds the folder and keeps every state file", (context) => {
-  const { stateDir, backupDir, appDir } = workspace(context);
-  const before = manifest(stateDir);
-  const result = upgrade({
-    stateDir,
-    backupDir,
-    log: () => {},
-    runPackage: () => {
-      // nsh package rebuilds the output folder.
-      rmSync(appDir, { recursive: true, force: true });
-      mkdirSync(appDir, { recursive: true });
-      writeFileSync(path.join(appDir, "OpenClaw Shell.exe"), "binary");
-      return 0;
-    },
-  });
-  assert.equal(result.status, "kept");
-  assert.deepEqual(manifest(stateDir), before);
-  assert.equal(readFileSync(path.join(stateDir, "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
-  assert.ok(existsSync(path.join(appDir, "OpenClaw Shell.exe")));
+const entries = [exe, "nsh"];
+
+test("a release installs over the app and keeps the pairing", (context) => {
+  const { buildDir, installDir, backupDir } = fixture(context);
+  const before = readdirSync(installDir).sort();
+  const result = installBuild({ buildDir, installDir, entries, backupDir });
+
+  assert.equal(readFileSync(path.join(installDir, exe), "utf8"), "new exe");
+  assert.equal(readFileSync(path.join(installDir, "nsh", "app.json"), "utf8"), '{"new":true}');
+  assert.equal(readFileSync(path.join(installDir, "nsh", "assets", "claw.svg"), "utf8"), "<svg/>");
+  assert.equal(readFileSync(path.join(installDir, "state", "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
+  assert.equal(readFileSync(path.join(installDir, "state", "gateway.json"), "utf8"), '{"url":"wss://gateway.invalid"}');
+  assert.equal(readFileSync(path.join(installDir, "notes.txt"), "utf8"), "mine");
+  assert.deepEqual(readdirSync(installDir).sort(), before);
+  assert.equal(result.exe, path.join(installDir, exe));
+  assert.equal(result.bytes, "new exe".length);
 });
 
-test("an unverifiable copy stops the build before it starts", (context) => {
-  const { stateDir, backupDir } = workspace(context);
-  let built = false;
-  assert.throws(
-    () => upgrade({
-      stateDir,
-      backupDir,
-      log: () => {},
-      copy: () => { throw new UpgradeRefused("the copy does not match"); },
-      runPackage: () => { built = true; return 0; },
-    }),
-    (error) => error instanceof UpgradeRefused && /does not match/.test(error.message),
-  );
-  assert.equal(built, false);
-  assert.equal(readFileSync(path.join(stateDir, "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
+test("a missing produced file is refused before anything is replaced", (context) => {
+  const { buildDir, installDir, backupDir } = fixture(context);
+  rmSync(path.join(buildDir, "nsh"), { recursive: true });
+  assert.throws(() => installBuild({ buildDir, installDir, entries, backupDir }),
+    (error) => error instanceof PackageError && /did not produce nsh/.test(error.message));
+  assert.equal(readFileSync(path.join(installDir, exe), "utf8"), "old exe");
 });
 
-test("a shallow copy of the state folder is detected against the source", (context) => {
-  const { root, stateDir } = workspace(context);
-  const shallow = path.join(root, "shallow");
-  mkdirSync(shallow);
-  // One file copied, the rest lost: the shape a broken copy leaves behind.
-  writeFileSync(path.join(shallow, "identity.json"), readFileSync(path.join(stateDir, "identity.json")));
-  assert.throws(() => verifyCopy(stateDir, shallow, manifest(stateDir)), (error) =>
-    error instanceof UpgradeRefused && /gateway\.json/.test(error.message));
-  assert.ok(existsSync(path.join(stateDir, "gateway.json")));
+test("the state folder can never be an installed entry", (context) => {
+  const { buildDir, installDir, backupDir } = fixture(context);
+  for (const entry of ["state", "../state", "state/identity.json"]) {
+    assert.throws(() => installBuild({ buildDir, installDir, entries: [entry], backupDir }),
+      (error) => error instanceof PackageError && /refusing the entry/.test(error.message));
+  }
+  assert.ok(existsSync(path.join(installDir, "state", "identity.json")));
 });
 
-test("a restore that loses a pairing file is reported, not hidden", (context) => {
-  const { stateDir, backupDir, appDir } = workspace(context);
+test("a copy that fails halfway puts the replaced files back and leaves state alone", (context) => {
+  const { buildDir, installDir, backupDir } = fixture(context);
   let calls = 0;
-  assert.throws(() => upgrade({
-    stateDir,
+  assert.throws(() => installBuild({
+    buildDir,
+    installDir,
+    entries,
     backupDir,
-    log: () => {},
-    // The outward copy is honest; the way back writes only the identity.
-    copy: (from, to) => {
-      const kept = manifest(from);
-      fs.rmSync(to, { recursive: true, force: true });
-      mkdirSync(to, { recursive: true });
-      if (calls++ === 0) fs.cpSync(from, to, { recursive: true });
-      else writeFileSync(path.join(to, "identity.json"), readFileSync(path.join(from, "identity.json")));
-      return kept;
+    copyEntry: (from, to) => {
+      calls += 1;
+      // exe moves, then the second move of `nsh` fails.
+      if (calls === 3) throw new Error("disk full");
+      move(from, to);
     },
-    runPackage: () => {
-      rmSync(appDir, { recursive: true, force: true });
-      return 0;
-    },
-  }), (error) => error instanceof UpgradeRefused && /gateway\.json/.test(error.message));
+  }), /disk full/);
+
+  assert.equal(readFileSync(path.join(installDir, exe), "utf8"), "old exe");
+  assert.equal(readFileSync(path.join(installDir, "nsh", "app.json"), "utf8"), '{"new":false}');
+  assert.equal(readFileSync(path.join(installDir, "state", "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
+  assert.equal(readFileSync(path.join(installDir, "notes.txt"), "utf8"), "mine");
+  // No staging debris in the install folder.
+  assert.deepEqual(readdirSync(installDir).sort(), [exe, "nsh", "notes.txt", "state"].sort());
 });
 
-test("a failed build still restores state and reports the failure", (context) => {
-  const { stateDir, backupDir, appDir } = workspace(context);
-  const before = manifest(stateDir);
-  assert.throws(() => upgrade({
-    stateDir,
-    backupDir,
-    log: () => {},
-    runPackage: () => {
-      rmSync(appDir, { recursive: true, force: true });
-      return 1;
-    },
-  }), /exited with code 1/);
-  assert.deepEqual(manifest(stateDir), before);
+test("an install folder without state gets no state folder", (context) => {
+  const { root, buildDir, installDir, backupDir } = fixture(context);
+  const fresh = path.join(root, "fresh", "OpenClaw Shell");
+  mkdirSync(fresh, { recursive: true });
+  installBuild({ buildDir, installDir: fresh, entries, backupDir });
+  assert.deepEqual(readdirSync(fresh).sort(), [exe, "nsh"].sort());
+  assert.equal(existsSync(path.join(fresh, "state")), false);
+  assert.equal(readFileSync(path.join(installDir, "state", "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
 });
 
-test("no state folder means no backup and a plain build", (context) => {
-  const root = mkdtempSync(path.join(tmpdir(), "openclaw-package-"));
-  context.after(() => rmSync(root, { recursive: true, force: true }));
-  let built = 0;
-  const result = upgrade({
-    stateDir: path.join(root, "app", "state"),
-    backupDir: path.join(root, "backup"),
-    log: () => {},
-    runPackage: () => { built += 1; return 0; },
-  });
-  assert.equal(result.status, "none");
-  assert.equal(built, 1);
-  assert.equal(existsSync(path.join(root, "backup")), false);
+test("a staging copy is reused for the install, not moved out of the build", (context) => {
+  const { buildDir, installDir, backupDir } = fixture(context);
+  installBuild({ buildDir, installDir, entries, backupDir });
+  // The build folder stays a complete release to copy from again.
+  assert.equal(readFileSync(path.join(buildDir, exe), "utf8"), "new exe");
+  assert.equal(readFileSync(path.join(buildDir, "nsh", "app.json"), "utf8"), '{"new":true}');
 });
