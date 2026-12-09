@@ -21,7 +21,13 @@ import {
   windowSize,
 } from "nsh";
 import { decodeChatPng } from "../lib/gateway/chat-protocol";
-import { AlertDialog, Button as BaseButton, Collapsible, ContextMenu, Dialog, Input, MenuItem, TextView } from "nsh/base";
+import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
+import { Dialog, DialogContent } from "../components/ui/dialog";
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import { Progress } from "../components/ui/progress";
+import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet";
+import { Toast } from "../components/ui/toast";
+import { Toolbar } from "../components/ui/toolbar";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
 import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
@@ -42,9 +48,9 @@ import { LOGO_CLAW, LOGO_INK, LOGO_REEF } from "../lib/ui/logo";
 import { Icon } from "../lib/ui/icons";
 import { useCopied } from "../lib/ui/copied";
 import { backdrop } from "../lib/ui/popup";
-import { alpha, animate, colors, dimmed, finish, focusRing, font, fontFamily, fontMono, motion, stroke, tints } from "../lib/ui/theme";
-import { animateLayoutOn, enter } from "../lib/ui/motion";
-import { pressSink, pressTransition } from "../lib/ui/press";
+import { alpha, animate, colors, feedback, font, motion, stroke, surface, surfaceShadow, tints } from "../lib/ui/theme";
+import { animateLayoutOn, enter } from "../lib/ui/enter";
+import { pressSink, pressTransition } from "../lib/ui/motion";
 import { isHistoryImageMime } from "../lib/model/history-image";
 import { attentionReason, filterSessions, groupSessions, type SessionGroup } from "../lib/model/session-list";
 import { type Block, type Message as ChatMessage, isInboundMediaReference, textOf } from "../lib/model/timeline";
@@ -97,7 +103,7 @@ import {
 } from "../lib/state";
 
 /** NSH passes text styles down from a view; its TS `ViewStyle` omits them. */
-const rootFont = { fontFamily } as unknown as ViewStyle;
+const rootFont = () => ({ fontFamily: font.sans }) as unknown as ViewStyle;
 
 function emptyTitle(): string {
   if (operatorState() !== "ready") return "Waiting for the gateway…";
@@ -252,9 +258,9 @@ const timelineRows = computed((): TimelineRow[] => {
 });
 
 function tone(state: string) {
-  if (state === "ready") return "up" as const;
+  if (state === "ready") return "success" as const;
   if (state === "connecting" || state === "reconnecting" || state === "waiting-approval")
-    return "warn" as const;
+    return "warning" as const;
   return "destructive" as const;
 }
 
@@ -396,12 +402,12 @@ function ArtifactCard(props: { file: () => CardFile; compact?: boolean }) {
         backgroundColor: props.compact ? "transparent" : colors.card,
         ...pressTransition("background-color, opacity"),
       }}
-      hoverStyle={props.compact ? undefined : { backgroundColor: colors.sidebarAccent }}
+      hoverStyle={props.compact ? undefined : { backgroundColor: colors.accent }}
       activeStyle={props.compact ? undefined : [sink.activeStyle, { opacity: 0.82 }]}
-      focusVisibleStyle={focusRing()}
+      focusVisibleStyle={feedback.focusRing()}
     >
       <If when={!props.compact}>
-        <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.sidebarAccent }}>
+        <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}>
           <Icon icon={icon()} size={15} tint={colors.mutedForeground} />
         </View>
       </If>
@@ -456,7 +462,7 @@ function RichText(props: { text: string; streaming?: boolean }) {
                           if (/^(https?|mailto):/i.test(url)) void openUrl(url).catch(() => {});
                         }}
                         styles={{
-                          root: { fontFamily, fontSize: font.size("body"), lineHeight: 22, color: colors.foreground },
+                          root: { fontFamily: font.sans, fontSize: font.size("body"), lineHeight: 22, color: colors.foreground },
                           paragraph: { marginBottom: 2 },
                           heading: { color: colors.foreground, fontWeight: font.weight("label") },
                           heading1: { fontSize: 20, lineHeight: 27 },
@@ -469,14 +475,14 @@ function RichText(props: { text: string; streaming?: boolean }) {
                           list: { marginVertical: 2 },
                           listItem: { marginBottom: 2 },
                           listMarker: { color: colors.mutedForeground },
-                          code: { fontFamily: fontMono, fontSize: 13, color: colors.foreground, backgroundColor: colors.sidebarAccent },
+                          code: { fontFamily: font.mono, fontSize: 13, color: colors.foreground, backgroundColor: colors.accent },
                           codeBlock: { borderWidth: stroke.hairline, borderColor: colors.line, borderRadius: 8, backgroundColor: colors.card },
-                          codeBlockCode: { fontFamily: fontMono, fontSize: 13, lineHeight: 20, color: colors.foreground },
+                          codeBlockCode: { fontFamily: font.mono, fontSize: 13, lineHeight: 20, color: colors.foreground },
                           link: { color: colors.brand },
                           table: { borderWidth: stroke.hairline, borderColor: colors.line, borderRadius: 8 },
                           tableRow: { borderBottomWidth: stroke.hairline, borderColor: colors.line },
                           tableCell: { paddingHorizontal: 8, paddingVertical: 6, fontSize: 13, lineHeight: 19 },
-                          tableHeaderCell: { backgroundColor: colors.sidebarAccent, fontWeight: font.weight("label") },
+                          tableHeaderCell: { backgroundColor: colors.accent, fontWeight: font.weight("label") },
                           rule: { borderTopWidth: stroke.hairline, borderColor: colors.line, marginVertical: 8 },
                         }}
                       />
@@ -624,7 +630,7 @@ function InlineImage(props: { file: () => CardFile }) {
                 trigger?.focus();
                 viewImage(true);
               } : undefined}
-              focusVisibleStyle={focusRing()}
+              focusVisibleStyle={feedback.focusRing()}
               style={ready() ? {
                 width: Math.min(360, 240 * ratio()), maxWidth: "100%", aspectRatio: ratio(),
                 borderRadius: 8, overflow: "hidden", cursor: "zoom-in",
@@ -648,14 +654,17 @@ function InlineImage(props: { file: () => CardFile }) {
       <If when={!!ready()}>
         <Dialog
           open={ready()?.viewing ?? false}
-          animation="none"
-          accessibilityLabel={`Image ${name()}`}
           onOpenChange={dismiss}
           onOpen={() => closeButton?.focus()}
           onClose={() => { if (windowVisible()) trigger?.focus(); }}
-          backdropStyle={backdrop()}
-          style={{ alignItems: "center", gap: 8, padding: 12, borderRadius: 10, backgroundColor: colors.card }}
         >
+          <DialogContent
+            scroll={false}
+            width={Math.max(200, fitWidth()) + 48}
+            accessibilityLabel={`Image ${name()}`}
+            backdropStyle={backdrop()}
+            style={{ alignItems: "center", gap: 8, padding: 12 }}
+          >
           <View style={{ width: Math.max(176, fitWidth()), flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: colors.foreground, numberOfLines: 1 }}>{name()}</Text>
             <IconButton ref={(node) => { closeButton = node; }} size="sm" variant="ghost" icon={X}
@@ -664,6 +673,7 @@ function InlineImage(props: { file: () => CardFile }) {
           <Image src={ready()?.url ?? ""} fadeDuration={0} accessibilityLabel={name()}
             onError={() => { const image = ready(); if (image) fail(image.url); }}
             style={{ width: fitWidth(), height: fitWidth() / ratio(), objectFit: "contain" }} />
+          </DialogContent>
         </Dialog>
       </If>
     </View>
@@ -785,8 +795,8 @@ function Turn(props: { message: ChatMessage; day?: string }) {
                   width: 24, height: 24, flexShrink: 0, alignItems: "center", justifyContent: "center",
                   borderRadius: 6,
                 }}
-                hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-                focusVisibleStyle={focusRing()}
+                hoverStyle={{ backgroundColor: colors.accent }}
+                focusVisibleStyle={feedback.focusRing()}
               >
                 <View testID="copy-glyph" style={{ opacity: copyVisible() ? 1 : 0 }}>
                   <Icon icon={copied.copied() ? Check : Copy} size={13} tint={colors.mutedForeground} />
@@ -798,7 +808,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
             <BubbleContent
               style={
                 mine()
-                  ? { backgroundColor: colors.sidebarAccent, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10 }
+                  ? { backgroundColor: colors.accent, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10 }
                   : undefined
               }
             >
@@ -860,17 +870,17 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
       tooltip={
         <TooltipContent
           rich
-          placement="right"
-          offset={8}
+          side="right"
+          sideOffset={8}
           delay={450}
           style={{ maxWidth: 320 }}
           onOpen={() => requestSessionPreviews([props.session.key])}
         >
           <View style={{ width: 280, gap: 4 }}>
-            <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: font.weight("label"), color: finish.inverse.foreground }}>
+            <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: font.weight("label"), color: surface("inverse").ink }}>
               {props.session.name}
             </Text>
-            <Text style={{ fontSize: 11, lineHeight: 16, color: alpha(finish.inverse.foreground, 0.72), numberOfLines: 6 }}>
+            <Text style={{ fontSize: 11, lineHeight: 16, color: alpha(surface("inverse").ink, 0.72), numberOfLines: 6 }}>
               {props.session.preview ?? props.session.firstMessage ?? "No message preview yet."}
             </Text>
           </View>
@@ -883,12 +893,12 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        backgroundColor: selected() ? colors.sidebarAccent : "transparent",
+        backgroundColor: selected() ? colors.accent : "transparent",
         ...pressTransition("background-color, opacity"),
       }}
-      hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+      hoverStyle={{ backgroundColor: colors.accent }}
       activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
-      focusVisibleStyle={focusRing()}
+      focusVisibleStyle={feedback.focusRing()}
     >
       <View
         style={{
@@ -921,7 +931,7 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text style={{ fontSize: 10, color: colors.faint }}>{sessionTime(props.session.updatedAt)}</Text>
           <If when={!!reason()}>
-            <Text style={{ fontSize: 10, color: colors.warn, fontWeight: font.weight("label"), numberOfLines: 1 }}>
+            <Text style={{ fontSize: 10, color: colors.warning, fontWeight: font.weight("label"), numberOfLines: 1 }}>
               {reason()}
             </Text>
           </If>
@@ -963,8 +973,8 @@ function contextMenuStyle() {
     backgroundColor: colors.card,
     borderWidth: stroke.hairline,
     borderColor: colors.line,
-    boxShadow: finish.overlay.boxShadow,
-    ...rootFont,
+    boxShadow: surfaceShadow("overlay"),
+    ...rootFont(),
   };
 }
 
@@ -1018,7 +1028,7 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
     >
       <MenuItem
         style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
-        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        hoverStyle={{ backgroundColor: colors.accent }}
         onSelect={() => copy(props.session.key)}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -1028,7 +1038,7 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
       </MenuItem>
       <MenuItem
         style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
-        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        hoverStyle={{ backgroundColor: colors.accent }}
         onSelect={() => copy(props.session.name)}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -1039,7 +1049,7 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
       <If when={!!props.session.preview}>
         <MenuItem
           style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
-          hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+          hoverStyle={{ backgroundColor: colors.accent }}
           onSelect={() => copy(props.session.preview ?? "")}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -1051,7 +1061,7 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
       <View style={{ height: stroke.hairline, marginHorizontal: 6, marginVertical: 4, backgroundColor: colors.line }} />
       <MenuItem
         style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
-        hoverStyle={{ backgroundColor: colors.sidebarAccent }}
+        hoverStyle={{ backgroundColor: colors.accent }}
         onSelect={() => void requestDelete(props.session)}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -1125,15 +1135,6 @@ function SidebarEntryView(props: { entry: () => SidebarEntry }) {
 import { Switch } from "../components/ui/switch";
 
 function SettingsPanel() {
-  const panel = createAnimatedValue(0);
-  effect(() => {
-    const open = showSettings();
-    if (reduceMotion()) {
-      panel.set(open ? 1 : 0);
-      return;
-    }
-    void animate(panel, open ? 1 : 0, open ? motion.default : motion.fast);
-  });
   const thinkingHint = () => {
     if (showSettings() && config().showThinking && !loadingHistory()) {
       const messages = timeline();
@@ -1145,39 +1146,15 @@ function SettingsPanel() {
     return "Only thinking text supplied by the model is available.";
   };
   const switchRow: ViewStyle = {
-    flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between",
-    minHeight: 36, paddingHorizontal: 4, borderRadius: 6,
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12,
+    minHeight: 36, paddingHorizontal: 4,
   };
 
   return (
-    <View
-      accessibilityElementsHidden={!showSettings()}
-      importantForAccessibility={showSettings() ? "auto" : "no-hide-descendants"}
-      style={{
-        position: "absolute",
-        top: 52,
-        right: 12,
-        maxHeight: "80%",
-        width: 336,
-        padding: 16,
-        gap: 8,
-        backgroundColor: colors.card,
-        borderRadius: 12,
-        borderWidth: stroke.hairline,
-        borderColor: colors.line,
-        boxShadow: finish.overlay.boxShadow,
-        opacity: panel,
-        transform: [
-          { translateX: panel.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
-          { scale: panel.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1] }) },
-        ],
-        pointerEvents: showSettings() ? "auto" : "none",
-      }}
-    >
+    <Sheet open={showSettings()} onOpenChange={(open) => { if (!open) showSettings.set(false); }}>
+      <SheetContent side="right" scroll={false} accessibilityLabel="Settings">
       <View style={{ width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
-          Settings
-        </Text>
+        <SheetTitle>Settings</SheetTitle>
         <IconButton
           size="sm"
           variant="ghost"
@@ -1186,19 +1163,17 @@ function SettingsPanel() {
           onPress={() => showSettings.set(false)}
         />
       </View>
-      <View style={{ height: stroke.hairline, backgroundColor: colors.line }} />
       <Scroll testID={showSettings() ? "settings-content" : undefined} style={{ flexShrink: 1, minHeight: 0 }}>
         <View style={{ gap: 8, padding: 2 }}>
           <View style={{ gap: 2 }}>
-            <Switch
-              accessibilityLabel="Show thinking"
-              checked={config().showThinking}
-              onChange={({ checked }) => patchConfig({ showThinking: checked })}
-              style={switchRow}
-              focusVisibleStyle={focusRing()}
-            >
+            <View style={switchRow}>
               <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Show thinking</Text>
-            </Switch>
+              <Switch
+                accessibilityLabel="Show thinking"
+                checked={config().showThinking}
+                onCheckedChange={(checked) => patchConfig({ showThinking: checked })}
+              />
+            </View>
             <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{thinkingHint()}</Text>
           </View>
           <View style={{ gap: 2 }}>
@@ -1206,7 +1181,7 @@ function SettingsPanel() {
             <Text style={{ fontSize: 12, color: colors.mutedForeground, numberOfLines: 1 }}>
               {profile()?.gatewayUrl ?? "Not connected"}
             </Text>
-            <View style={{ flexDirection: "row", gap: 8, paddingTop: 4 }}>
+            <Toolbar style={{ flexDirection: "row", alignSelf: "flex-start", paddingTop: 4, gap: 8 }}>
               <Button size="sm" variant="secondary" onPress={() => { showSettings.set(false); openSetup(); }}>
                 Change gateway
               </Button>
@@ -1215,21 +1190,21 @@ function SettingsPanel() {
                   Forget gateway
                 </Button>
               </If>
-            </View>
+            </Toolbar>
           </View>
           <NodeSettings open={showSettings()} />
-          <Switch
-            accessibilityLabel="Start hidden in tray"
-            checked={config().startHidden}
-            onChange={({ checked }) => patchConfig({ startHidden: checked })}
-            style={switchRow}
-            focusVisibleStyle={focusRing()}
-          >
+          <View style={switchRow}>
             <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Start hidden in tray</Text>
-          </Switch>
+            <Switch
+              accessibilityLabel="Start hidden in tray"
+              checked={config().startHidden}
+              onCheckedChange={(checked) => patchConfig({ startHidden: checked })}
+            />
+          </View>
         </View>
       </Scroll>
-    </View>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -1362,21 +1337,25 @@ function ChatContent(props: ChatWindowProps) {
         open={!!connectionNotice() || banner() !== null || operatorDetail().includes("plaintext")}
         reveal
         content={
-          <View
+          <Toast
             style={{
               width: "100%",
               paddingHorizontal: 14,
               paddingVertical: 9,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "nowrap",
-              gap: 10,
-              backgroundColor: colors.sidebarAccent,
+              borderRadius: 0,
               borderBottomWidth: stroke.hairline,
               borderBottomColor: colors.line,
             }}
           >
+            <View
+              style={{
+                width: "100%",
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
             <Text style={{ fontSize: 12, color: colors.foreground, flexShrink: 1 }}>
               {connectionNotice() || banner() || operatorDetail()}
             </Text>
@@ -1393,7 +1372,8 @@ function ChatContent(props: ChatWindowProps) {
                 Allow this host
               </Button>
             </If>
-          </View>
+            </View>
+          </Toast>
         }
       />
 
@@ -1404,9 +1384,9 @@ function ChatContent(props: ChatWindowProps) {
             width: compact() ? 224 : 268,
             flexShrink: 0,
             flexDirection: "column",
-            backgroundColor: colors.sidebar,
+            backgroundColor: colors.background,
             borderRightWidth: stroke.hairline,
-            borderRightColor: colors.sidebarBorder,
+            borderRightColor: colors.line,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 8 }}>
@@ -1418,7 +1398,7 @@ function ChatContent(props: ChatWindowProps) {
                 paddingLeft: 9,
                 paddingRight: 4,
               }}
-              focusWithinStyle={focusRing()}
+              focusWithinStyle={feedback.focusRing()}
             >
               <Icon icon={Search} size={sidebarControlIconSize} tint={colors.faint} />
               <Input
@@ -1435,19 +1415,14 @@ function ChatContent(props: ChatWindowProps) {
                 <IconButton size="xs" variant="ghost" icon={X} accessibilityLabel="Clear search" onPress={() => sessionQuery.set("")} />
               </If>
             </View>
-            <BaseButton
+            <IconButton
               accessibilityLabel="New chat"
-              tooltip={<TooltipContent placement="bottom" align="end">New chat</TooltipContent>}
+              icon={SquarePen}
+              tooltip={<TooltipContent side="bottom" align="end">New chat</TooltipContent>}
               disabled={operatorState() !== "ready" || creatingSession()}
               onPress={createChat}
-              style={{ ...sidebarControlStyle(), width: sidebarControlHeight, flexShrink: 0, justifyContent: "center" }}
-              hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-              activeStyle={{ backgroundColor: alpha(colors.foreground, 0.09) }}
-              focusVisibleStyle={focusRing()}
-              disabledStyle={{ opacity: dimmed.disabled }}
-            >
-              <Icon icon={SquarePen} size={16} tint={colors.foreground} />
-            </BaseButton>
+              style={{ width: sidebarControlHeight, flexShrink: 0 }}
+            />
           </View>
           <Scroll testID="session-list" style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
@@ -1476,35 +1451,27 @@ function ChatContent(props: ChatWindowProps) {
 
         <View style={{ flex: 1, flexDirection: "column", minWidth: 0 }}>
           <If when={loadingHistory() && timeline().length === 0}>
-            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 8 }}>
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10 }}>
+              <Progress style={{ width: 160 }} />
               <Text style={{ fontSize: 13, color: colors.mutedForeground }}>Loading messages…</Text>
             </View>
           </If>
           <If when={!loadingHistory() && timeline().length === 0}>
-            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 }}>
-              <View
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 11,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: LOGO_INK,
-                  borderWidth: stroke.hairline,
-                  borderColor: colors.line,
-                }}
-              >
-                <Logo size={29} tint={LOGO_CLAW} />
-              </View>
-              <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
-                {emptyTitle()}
-              </Text>
+            <Empty style={{ flex: 1, justifyContent: "center", padding: 24 }}>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Logo size={29} tint={LOGO_CLAW} />
+                </EmptyMedia>
+                <EmptyTitle>{emptyTitle()}</EmptyTitle>
+              </EmptyHeader>
               <If when={operatorState() === "ready" && !activeKey()}>
-                <Button icon={Plus} disabled={creatingSession()} onPress={createChat}>
-                  New chat
-                </Button>
+                <EmptyContent>
+                  <Button icon={Plus} disabled={creatingSession()} onPress={createChat}>
+                    New chat
+                  </Button>
+                </EmptyContent>
               </If>
-            </View>
+            </Empty>
           </If>
           <If when={timeline().length > 0}>
             <MessageScroller
@@ -1531,10 +1498,10 @@ function ChatContent(props: ChatWindowProps) {
           </If>
           <Each of={chatApprovals().filter((item) => item.key === activeKey())} key={(item) => item.id}>
             {(item) => (
-              <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: tints.warn, borderWidth: stroke.hairline, borderColor: alpha(colors.warn, 0.32) }}>
+              <View style={{ gap: 8, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 8, backgroundColor: tints.warning, borderWidth: stroke.hairline, borderColor: alpha(colors.warning, 0.32) }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
-                  <Badge tone="warn" variant="outline" size="sm">action needed</Badge>
+                  <Badge tone="warning" variant="outline" size="sm">action needed</Badge>
                 </View>
                 <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1625,7 +1592,7 @@ function ChatContent(props: ChatWindowProps) {
                         paddingLeft: 8,
                         paddingRight: 2,
                         borderRadius: 6,
-                        backgroundColor: colors.sidebarAccent,
+                        backgroundColor: colors.accent,
                         borderWidth: stroke.hairline,
                         borderColor: colors.line,
                       }}
@@ -1685,7 +1652,15 @@ function ChatContent(props: ChatWindowProps) {
                 accessibilityHint="Enter to send. Shift+Enter for a new line."
                 multiline
                 submitBehavior="submit"
-                style={{ maxHeight: 140 }}
+                style={{
+                  maxHeight: 140,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  backgroundColor: colors.surface,
+                  borderWidth: stroke.control,
+                  borderColor: colors.input,
+                  borderRadius: 4,
+                }}
               />
             </View>
             <If

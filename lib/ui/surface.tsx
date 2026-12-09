@@ -1,133 +1,32 @@
-// What sections, wells and rows look like: density, surfaces, and rows whose hover fill bleeds.
+// What a section's surface looks like: the flat section finish, a themed surface and the one
+// renderer of its shader, the backdrop blur band, and the inset track a toolbar sits in.
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
+import type { JSX, StyleProp, ViewProps, ViewStyle } from "nsh";
+import { computed, Shader, ShaderEffect, shadersAvailable, split, untracked, View } from "nsh";
+
 import {
+  CAPSULE_CORNER,
+  CAPSULE_RADIUS,
   colors,
-  finish,
-  focusRing,
-  reactive,
-  style,
-  tier,
+  control,
+  frameUniforms,
+  resolveFrameCorners,
+  rounded,
+  shape,
+  stroke,
+  surface,
+  surfaceBorderWidth,
   terminal,
   TERMINAL_COLUMN,
   TERMINAL_GAP,
   TERMINAL_ROW,
-  rounded,
-  type ControlMetrics,
-  font,
-  shape,
-  stroke,
-  dimmed,
+  type DecorativeMaterialId,
+  type DynamicSurfaceUniforms,
+  type ResolvedSurface,
+  type SurfaceRole,
 } from "./theme";
-import type { AndroidProps, ViewStyle } from "nsh";
-import { computed, platform, Text, token, View, windowSize } from "nsh";
-
-import { type Live, read } from "./live-value";
-import { pressRipple } from "./press";
-
-const pointer = platform.desktop;
-
-/**
- * The page's density: compact with a pointer (desktops), roomier on a touch
- * screen. Section titles, surfaces, rows and their padding take these, so a
- * demo's sections read the same on every page. The sizes of the text are the
- * theme's typography roles (`title`, `detail`, `body`), `row` the tallest of
- * its three heights, the rest its `dimension.size.density`; read from the
- * theme in use, so a theme switch redraws what reads them.
- */
-export const density = reactive<{
-  title: number;
-  note: number;
-  body: number;
-  row: number;
-  pad: number;
-  gap: number;
-}>(["title", "note", "body", "row", "pad", "gap"], () => {
-  const { typography, dimension } = style();
-  return {
-    title: typography.title.fontSize[tier],
-    note: typography.detail.fontSize[tier],
-    body: typography.body.fontSize[tier],
-    row: dimension.size.height[tier].lg,
-    ...dimension.size.density[tier],
-  };
-});
-
-/** One tier's sizes of a list of controls (see `controlSize` for what each is). */
-interface ControlSizeSet extends ControlMetrics {
-  row: number;
-  label: number;
-  detail: number;
-  control: number;
-  check: number;
-  tabs: number;
-  line: number;
-  clear: number;
-}
-
-/** The terminal's sizes, which stay in code: they are the character grid's, not a theme's. */
-const terminalSizes: ControlSizeSet = {
-  row: TERMINAL_ROW,
-  padding: 0,
-  gap: TERMINAL_COLUMN,
-  label: 14,
-  detail: 12,
-  control: 3 * TERMINAL_COLUMN,
-  check: 12,
-  dot: 6,
-  tabs: TERMINAL_ROW,
-  line: TERMINAL_ROW,
-  clear: 2 * TERMINAL_COLUMN,
-  switch: "small",
-};
-
-/**
- * The sizes of a list of controls (a settings list, a filter, a plan
- * picker). Rows, value lines and tab strips are the tallest of the theme's
- * three heights; a checkbox's or radio's side and a clear button are the
- * middle icon, a check mark the smallest. The terminal's rows are one Cell
- * row each, an indicator's box three Cells wide for its glyph (`[x]`).
- * `row` is a pressable row's least height, `line` a row of values', `tabs`
- * a tab strip's, `control` a checkbox's or radio's side, `check` its mark's,
- * `dot` a radio's dot, `clear` a clear button's side, `switch` the switch size
- * beside a row's label; `padding` and `gap` are the theme's control spacing.
- * `label` and `detail` are the theme's type roles of those names. Read from the
- * theme in use (the terminal's are the grid's), so a theme switch redraws
- * what reads them.
- */
-export const controlSize = reactive<ControlSizeSet>(
-  [
-    "row",
-    "padding",
-    "gap",
-    "label",
-    "detail",
-    "control",
-    "check",
-    "dot",
-    "tabs",
-    "line",
-    "clear",
-    "switch",
-  ],
-  () => {
-    if (terminal) return terminalSizes;
-    const { typography, dimension } = style();
-    const { height } = dimension.size;
-    const icons = dimension.icon;
-    return {
-      row: height[tier].lg,
-      line: height[tier].lg,
-      tabs: height[tier].lg,
-      control: icons[tier].md,
-      clear: icons[tier].md,
-      check: icons[tier].sm,
-      ...dimension.size.control[tier],
-      label: typography.label.fontSize[tier],
-      detail: typography.detail.fontSize[tier],
-    };
-  },
-);
+import { density } from "./sizes";
 
 /** Options of `sectionSurface`. */
 export interface SectionSurfaceOptions {
@@ -153,236 +52,484 @@ export function sectionSurface(o?: SectionSurfaceOptions): ViewStyle {
       paddingHorizontal: 2 * TERMINAL_COLUMN - 1,
     };
   }
+  const card = surface("card");
   return {
-    backgroundColor: finish.card.backgroundColor,
+    backgroundColor: card.style.backgroundColor,
     ...rounded(shape.container),
-    borderWidth: stroke.hairline,
-    borderColor: finish.card.borderColor,
-    boxShadow: finish.card.boxShadow,
+    borderWidth: surfaceBorderWidth(card.style.borderColor as string | undefined),
+    borderColor: card.style.borderColor,
+    boxShadow: card.style.boxShadow,
     ...(o?.padded ? { padding: density.pad } : {}),
   };
 }
 
-/** A pill's corners: half the tallest it gets, so any height rounds to a pill. */
-export const PILL_RADIUS = 999;
+/** The Tailwind radius steps a bare `rounded-*` names, in points. */
+const RADIUS_STEP: Record<string, number> = {
+  none: 0,
+  xs: 2,
+  sm: 4,
+  md: 6,
+  lg: 8,
+  xl: 12,
+  "2xl": 16,
+  "3xl": 24,
+};
 
-/** How far a row's hover fill reaches past its content on each side, and its
- * corners: none in the terminal, where a negative margin rounds away but
- * the padding stays a column, pushing the label in. */
-const ROW_BLEED = terminal ? 0 : 8;
-
-/** The room a stacked row leaves between its label and its control. */
-const STACKED_GAP = 8;
-
-/** The widest window that takes the phone's layout (a phone, or a narrow
- * desktop window), in points. */
-const NARROW = 600;
+/** NSH's rem, in points: `rounded-[0.5rem]` is 8. */
+const REM_POINTS = 16;
 
 /**
- * Whether the window is narrow, as a `computed`: one value and one subscription to the window for
- * every reader, instead of one read of `windowSize` per reader.
+ * The corners a `rounded-*` side prefix names, in `resolveFrameCorners` order. The logical sides
+ * (`s`, `e`, `ss`, `se`, `ee`, `es`) are read as left to right does, as the shader reads physical
+ * corners only: start is the left, end the right.
+ */
+const RADIUS_SIDES: Record<string, readonly number[]> = {
+  t: [0, 1],
+  r: [1, 2],
+  b: [2, 3],
+  l: [0, 3],
+  tl: [0],
+  tr: [1],
+  br: [2],
+  bl: [3],
+  s: [0, 3],
+  e: [1, 2],
+  ss: [0],
+  se: [1],
+  ee: [2],
+  es: [3],
+};
+
+/** The radius a `rounded-*` value names, or `undefined` for one this library does not read. */
+function classRadius(value: string): number | undefined {
+  if (value === "full") return CAPSULE_RADIUS;
+  if (value === "(--radius)" || value === "(--radius-md)") return shape.control;
+  if (value === "(--radius-lg)") return shape.container;
+  if (value === "(--radius-xl)") return shape.modal;
+  if (value.startsWith("[") && value.endsWith("]")) {
+    const raw = value.slice(1, -1);
+    const rem = raw.endsWith("rem");
+    const points = Number(raw.replace(/(?:px|rem)$/, "")) * (rem ? REM_POINTS : 1);
+    return raw !== "" && Number.isFinite(points) ? points : undefined;
+  }
+  return RADIUS_STEP[value];
+}
+
+/**
+ * The corner radii a frame's Tailwind `class` and `classList` draw, as the style a shader reads
+ * (`resolveFrameCorners`, which `frameUniforms` runs). A later class wins and a variant
+ * (`hover:rounded-*`) states no resting corner. `style` still wins over these: a frame lays this
+ * before its own style.
+ */
+export function classCornerStyle(
+  className?: string | null,
+  classList?: Record<string, boolean | null | undefined>,
+): ViewStyle | undefined {
+  const corners: (number | undefined)[] = [undefined, undefined, undefined, undefined];
+  let stated = false;
+  const read = (name: string) => {
+    // A variant states the corner only in that state; a bare `rounded` is the theme's base step.
+    if (name.includes(":")) return;
+    if (name === "rounded") {
+      // Tailwind's bare step is the theme's `--radius`, which this library states as the control tier.
+      for (let i = 0; i < corners.length; i++) corners[i] = shape.control;
+      stated = true;
+      return;
+    }
+    const match = /^rounded(?:-(tl|tr|br|bl|ss|se|ee|es|t|r|b|l|s|e))?-(.+)$/.exec(name);
+    if (!match) return;
+    const radius = classRadius(match[2]!);
+    if (radius === undefined) return;
+    const sides = match[1] ? RADIUS_SIDES[match[1]] : [0, 1, 2, 3];
+    if (!sides) return;
+    for (const side of sides) corners[side] = radius;
+    stated = true;
+  };
+  for (const name of className?.split(/\s+/) ?? []) if (name) read(name);
+  for (const [name, on] of Object.entries(classList ?? {})) if (on) read(name);
+  if (!stated) return undefined;
+  const style: ViewStyle = {};
+  if (corners[0] !== undefined) style.borderTopLeftRadius = corners[0];
+  if (corners[1] !== undefined) style.borderTopRightRadius = corners[1];
+  if (corners[2] !== undefined) style.borderBottomRightRadius = corners[2];
+  if (corners[3] !== undefined) style.borderBottomLeftRadius = corners[3];
+  return style;
+}
+
+/**
+ * The layer a surface's exact backdrop blur is drawn on (`ResolvedSurface.backdrop`), or `null`
+ * when it has none. The blur and its mask live apart from the surface's own view because a mask
+ * clips everything that view draws, its outer shadow too. The layer takes the corners `corner`
+ * draws (the same read `frameUniforms` makes, a capsule as `CAPSULE_RADIUS`), so the blur is
+ * clipped to the shape of the frame.
+ */
+export function backdropLayerStyle(
+  look: ResolvedSurface | null | undefined,
+  corner: StyleProp<ViewStyle>,
+): ViewStyle | null {
+  if (!look?.backdrop || terminal) return null;
+  const [topLeft, topRight, bottomRight, bottomLeft] = resolveFrameCorners(corner).map((radius) =>
+    radius === CAPSULE_CORNER ? CAPSULE_RADIUS : radius,
+  );
+  return {
+    // physical: the corners are read in `resolveFrameCorners` order (top-left first), as the shader reads them.
+    ...look.backdrop,
+    borderTopLeftRadius: topLeft,
+    borderTopRightRadius: topRight,
+    borderBottomRightRadius: bottomRight,
+    borderBottomLeftRadius: bottomLeft,
+  };
+}
+
+/** Props of `SurfaceFrame`: every view prop, plus the surface to paint. */
+export interface SurfaceFrameProps extends Omit<ViewProps, "children"> {
+  /** The resolved surface to paint (`surface(role)`). */
+  readonly look: ResolvedSurface;
+  /** Uniforms laid over the effect's own, such as an animated `pressLight` or `clearMix`. */
+  readonly uniforms?: DynamicSurfaceUniforms;
+  /** Content drawn in the surface. Read once. */
+  readonly children?: JSX.Element;
+}
+
+/**
+ * The one renderer of a resolved surface's GPU effect. An effect that reads its children draws
+ * them through `ShaderEffect`; one that reads what is behind the view, or neither, draws as a layer
+ * under them. An effect that reads the frame's corner (`liquid-glass`) gets the radii the frame's
+ * `style` draws, so its rim follows the drawn corner. Without an effect, in the terminal or
+ * wherever shaders are unavailable, the same props paint a plain `View`. Every other view prop
+ * lands on the outer node.
  *
- * Made here, at import, rather than on first read: a `computed` made inside a component belongs to
- * it and is disposed with it, and the first reader is always a component, so one made on first read
- * would go dead when that component unmounted and leave every later reader on the width it stopped
- * at.
+ * A material with an exact blur keeps its fill, edge and outer shadow on the frame and draws its
+ * blur on `look.backdrop`, a layer of its own (`backdropLayerStyle`): the first child, under the
+ * effect and the content, so the mask that makes the blur exact does not clip the shadow. In the
+ * `sample: "content"` branch the layer is the first child of the `ShaderEffect` as well, so the
+ * children keep one parent; the effect then samples the content together with the blur layer.
+ *
+ * The outer node and the children's parent stay put when the theme or GPU changes: only the
+ * effect layer and the backdrop layer, reactive children like the effect's, are redrawn. (Moving a layer-only child between two live parents aborts nsh 0.8.1
+ * on macOS, `view.rs` `compact_leaves`.) Whether the children draw through the effect is chosen
+ * when the frame is made.
  */
-const narrow = computed(() => !terminal && windowSize().width < NARROW);
-
-/**
- * Whether the window is narrow enough for the phone's layout, on every
- * tier: a row's wide control (`plainRow`'s `wide`, a combobox) goes under
- * its label. Never in a terminal, which wraps its rows instead. Reactive:
- * it follows the window's size.
- */
-export const narrowWindow = () => narrow();
-
-/** Options of `plainRow`. */
-export interface PlainRowOptions {
-  /** The first row of its list: no hairline above it. */
-  first?: boolean;
-  /** A row of values (`controlSize.line` high, no padding) rather than a control's. */
-  dense?: boolean;
-  /** Its control is as wide as it can be (a combobox): in a narrow window
-   * (`narrowWindow`: a phone, or a narrow desktop window) the control goes
-   * under its label, across the row, so the control's text is not cut
-   * short. */
-  wide?: boolean;
-}
-
-/**
- * A row of a list that takes no presses (a section's values, a row holding
- * a field): its items on one line, centered, a hairline above all but the
- * first (none in the terminal, whose rows are one row each). A `wide`
- * control goes under its label in a narrow window.
- */
-export function plainRow(o?: PlainRowOptions): ViewStyle {
-  const stacked = !!o?.wide && narrowWindow();
-  return {
-    minHeight: o?.dense ? controlSize.line : controlSize.row,
-    flexDirection: stacked ? "column" : "row",
-    alignItems: stacked ? "stretch" : "center",
-    gap: stacked ? STACKED_GAP : controlSize.gap,
-    paddingVertical: o?.dense ? 0 : controlSize.padding,
-    borderTopWidth: o?.first || terminal ? 0 : 1,
-    borderTopColor: colors.line,
+export function SurfaceFrame(props: SurfaceFrameProps) {
+  const [, rest] = split(props, ["look", "uniforms", "children"]);
+  // Read once in the body (`check:ui`).
+  const kids = props.children;
+  const effect = () => {
+    const e = props.look.effect;
+    return e && shadersAvailable() && !terminal ? e : null;
   };
-}
-
-/** Options of `listRow`. */
-export interface ListRowOptions {
-  /** The first row of its list: no `RowDivider` above it, so no room for one. */
-  first?: boolean;
-  /** More room before the content (a child row under a "Select all"). */
-  start?: number;
-  /** No hover; dimmed to 50% (`disabledStyle`). Pass the same value to the control's `disabled`. */
-  disabled?: Live<boolean | undefined>;
-  /** More style (`flexDirection: "row-reverse"` for a switch at the trailing edge, `alignItems`), over the row's. */
-  style?: Live<ViewStyle | undefined>;
-}
-
-/** The props `listRow` gives a pressable row. */
-export interface ListRowLook {
-  readonly style: ViewStyle;
-  readonly hoverStyle: ViewStyle | undefined;
-  readonly activeStyle: ViewStyle;
-  readonly focusVisibleStyle: ViewStyle;
-  readonly disabledStyle: ViewStyle;
-  readonly android?: AndroidProps;
-}
-
-/**
- * A row that is a control (a `Switch`, `Checkbox`, `Radio` or an accordion's
- * trigger, its label included): spread it (`<Checkbox {...listRow()}>`).
- * At least `controlSize.row` high (40 with a pointer, 44 on a touch screen),
- * its items on one line. Under the pointer the theme's `accent` fills it,
- * reaching `ROW_BLEED` (8) past the content on both sides with rounded
- * corners, so the content stays where the section's padding puts it: put
- * rows on a padded surface (`sectionSurface({ padded: true })`). Pressed it
- * dims to 70%, natively; keyboard focus is `focusRing()`; disabled, 50% and
- * no hover. The hairline above a row that is not the first is a
- * `RowDivider` among its children; the point it takes stays in the padding,
- * so nothing moves.
- */
-export function listRow(o?: ListRowOptions): ListRowLook {
-  return {
-    get style(): ViewStyle {
-      return {
-        minHeight: controlSize.row,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: controlSize.gap,
-        paddingVertical: controlSize.padding,
-        paddingTop: controlSize.padding + (o?.first || terminal ? 0 : 1),
-        marginHorizontal: -ROW_BLEED,
-        paddingStart: ROW_BLEED + (o?.start ?? 0),
-        paddingEnd: ROW_BLEED,
-        borderRadius: ROW_BLEED,
-        ...(read(o?.style) ?? {}),
-      };
-    },
-    get hoverStyle(): ViewStyle | undefined {
-      return read(o?.disabled) ? undefined : { backgroundColor: token("accent") };
-    },
-    get activeStyle(): ViewStyle {
-      return { opacity: dimmed.pressed };
-    },
-    get focusVisibleStyle(): ViewStyle {
-      return focusRing();
-    },
-    get disabledStyle(): ViewStyle {
-      return { opacity: dimmed.disabled };
-    },
-    get android(): AndroidProps | undefined {
-      return pressRipple("foreground", o?.disabled);
-    },
+  // The shader reads the corner the frame draws; a class states its corner too, and `style` wins.
+  const uniforms = (e: NonNullable<ResolvedSurface["effect"]>) =>
+    frameUniforms(
+      e,
+      [classCornerStyle(props.class, props.classList) ?? null, props.style ?? null],
+      props.uniforms,
+    );
+  // The exact blur, under everything else the frame draws.
+  const backdropLayer = () => {
+    const style = backdropLayerStyle(props.look, [
+      classCornerStyle(props.class, props.classList) ?? null,
+      props.style ?? null,
+    ]);
+    return style ? <View style={style} /> : null;
   };
-}
-
-/**
- * The hairline above a `listRow` that is not the first, among its children:
- * as long as the row's content, inset `ROW_BLEED` from the hover fill's
- * edge on both sides (none in the terminal, whose rows are one row each).
- */
-export function RowDivider(props: { show: boolean }) {
+  const initial = untracked(effect);
+  if (initial?.sample === "content") {
+    // Drawn through the effect for the frame's life: the children keep this parent.
+    return (
+      <ShaderEffect
+        source={(effect() ?? initial).source}
+        uniforms={uniforms(effect() ?? initial)}
+        maxSampleOffset={(effect() ?? initial).maxSampleOffset}
+        ios={props.look.platformProps.ios}
+        macos={props.look.platformProps.macos}
+        windows={props.look.platformProps.windows}
+        android={props.look.platformProps.android}
+        {...rest}
+      >
+        {backdropLayer}
+        {kids}
+      </ShaderEffect>
+    );
+  }
   return (
-    <If when={props.show && !terminal}>
-      <View
-        style={{
-          pointerEvents: "none",
+    <View
+      ios={props.look.platformProps.ios}
+      macos={props.look.platformProps.macos}
+      windows={props.look.platformProps.windows}
+      android={props.look.platformProps.android}
+      {...rest}
+    >
+      {backdropLayer}
+      {() => {
+        const e = effect();
+        if (!e) return null;
+        const fill: ViewStyle = {
           position: "absolute",
           top: 0,
-          left: ROW_BLEED,
-          right: ROW_BLEED,
-          height: stroke.hairline,
-          backgroundColor: colors.line,
-        }}
-      />
-    </If>
+          left: 0,
+          right: 0,
+          bottom: 0,
+          pointerEvents: "none",
+        };
+        return e.sample === "backdrop" ? (
+          <ShaderEffect
+            source={e.source}
+            uniforms={uniforms(e)}
+            maxSampleOffset={e.maxSampleOffset}
+            style={fill}
+          />
+        ) : (
+          <Shader source={e.source} uniforms={uniforms(e)} style={fill} />
+        );
+      }}
+      {kids}
+    </View>
   );
 }
 
-/** The terminal's labels' column, so the details after them line up. */
-const LABEL_WIDTH = 16 * TERMINAL_COLUMN;
+/** Props of `MaterialLayer`. */
+export interface MaterialLayerProps {
+  /** The surface whose effect is drawn, or a reactive reader; `null` or no effect draws nothing. */
+  readonly look: ResolvedSurface | null | undefined | (() => ResolvedSurface | null | undefined);
+  /** The host's style (or reader), of which the layer takes the corners. */
+  readonly corner: ViewStyle | (() => ViewStyle);
+  /** Animated uniforms; only those the effect declares are passed on. */
+  readonly uniforms?: DynamicSurfaceUniforms;
+}
 
 /**
- * The least a label keeps, with a pointer, beside a wide control (a
- * combobox, a select), which gives way first in a narrow window. A touch
- * screen's controls take their content's width, so the label takes the rest.
+ * A surface's GPU effect and exact backdrop blur as a layer filling a host that keeps its own native
+ * frame (a button, a sheet's panel): put it first among the host's children. The host's style
+ * carries the fill, edge and shadow only; the blur is drawn here (`ResolvedSurface.backdrop`), so
+ * its mask cannot clip the host's shadow. It takes no presses and is no node at all without an
+ * effect or a backdrop layer, in the terminal or wherever shaders are unavailable.
  */
-const LABEL_MIN = 96;
-
-/** The least a terminal's detail keeps beside its label: narrower, it wraps under it. */
-const DETAIL_WIDTH = 24 * TERMINAL_COLUMN;
-
-/**
- * A row's label and a quieter line under it (after it in the terminal):
- * `controlSize.label` in the text color, regular weight (`strong`: 600, the
- * row that leads others, as a "Select all"), the detail 12 points with a
- * pointer, 13 on a touch screen, muted, wrapping rather than cut short
- * beside a control. `width`: the terminal's label column.
- */
-export function RowLabel(props: {
-  label: string;
-  detail?: string;
-  strong?: boolean;
-  width?: number;
-}) {
+export function MaterialLayer(props: MaterialLayerProps) {
   return (
-    // A terminal's gap is in the label's column: a row's gaps give first
-    // when its detail wraps, which would move the details off their column.
-    <View
-      style={
-        terminal
-          ? { flex: 1, flexDirection: "row", flexWrap: "wrap" }
-          : { flex: 1, minWidth: pointer ? LABEL_MIN : undefined, gap: 2 }
-      }
-    >
-      <Text
-        style={{
-          minWidth: terminal ? (props.width ?? LABEL_WIDTH) + TERMINAL_GAP : undefined,
-          flexShrink: 0,
-          fontSize: controlSize.label,
-          fontWeight: props.strong ? font.weight("title") : font.weight("body"),
-          color: colors.foreground,
-        }}
-      >
-        {props.label}
-      </Text>
-      <If when={props.detail}>
-        {/* It wraps rather than lose its end to `…`. Beside the label in a terminal:
-            with less than DETAIL_WIDTH beside it, it goes under the label, as elsewhere. */}
-        <Text
-          style={{
-            flexShrink: 1,
-            ...(terminal ? { flexGrow: 1, flexBasis: DETAIL_WIDTH } : {}),
-            fontSize: controlSize.detail,
-            color: colors.mutedForeground,
-          }}
-        >
-          {props.detail}
-        </Text>
-      </If>
-    </View>
+    <>
+      {() => {
+        const look = typeof props.look === "function" ? props.look() : props.look;
+        const effect = look?.effect && shadersAvailable() ? look.effect : null;
+        // The frame draws the backdrop layer too, so a surface with only a blur still gets one.
+        if (!look || (!effect && !look.backdrop) || terminal) return null;
+        const corner = typeof props.corner === "function" ? props.corner() : props.corner;
+        const corners = Object.fromEntries(
+          Object.entries(corner).filter(([key]) => /Radius$|^cornerCurve$/.test(key)),
+        ) as ViewStyle;
+        const declared = Object.fromEntries(
+          Object.entries(props.uniforms ?? {}).filter(([key]) => key in (effect?.uniforms ?? {})),
+        ) as DynamicSurfaceUniforms;
+        return (
+          <SurfaceFrame
+            look={look}
+            uniforms={declared}
+            style={[
+              {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                pointerEvents: "none",
+              },
+              corners,
+            ]}
+          />
+        );
+      }}
+    </>
   );
+}
+
+/** Props of `BackdropLayer`. */
+export interface BackdropLayerProps {
+  /** The surface whose exact blur is drawn, or a reactive reader; `null` or no blur draws nothing. */
+  readonly look: ResolvedSurface | null | undefined | (() => ResolvedSurface | null | undefined);
+  /** The host's style (or reader), of which the layer takes the corners. */
+  readonly corner: ViewStyle | (() => ViewStyle);
+}
+
+/**
+ * Only the exact blur of a surface (`ResolvedSurface.backdrop`) as a layer filling a host that
+ * draws its own fill and shadow: put it first among the host's children. `MaterialLayer` draws it
+ * with the effect; this is for a host that wants the blur and nothing else.
+ */
+export function BackdropLayer(props: BackdropLayerProps) {
+  return (
+    <>
+      {() => {
+        const look = typeof props.look === "function" ? props.look() : props.look;
+        const corner = typeof props.corner === "function" ? props.corner() : props.corner;
+        const style = backdropLayerStyle(look, corner);
+        return style ? <View style={style} /> : null;
+      }}
+    </>
+  );
+}
+
+/**
+ * The blur of a surface as a plain `backdropFilter` on a host's own style, for a host that cannot
+ * hold a layer (a base popup or an indicator whose children are not its own). It is the system's
+ * blur of that radius rather than the exact one, and with no mask nothing clips the host's shadow.
+ * Empty for a surface with no exact blur, whose `style` already carries its filter.
+ */
+export function hostBackdrop(look: ResolvedSurface | null | undefined): ViewStyle {
+  const backdropFilter = look?.backdrop?.backdropFilter;
+  return backdropFilter === undefined ? {} : { backdropFilter };
+}
+
+/**
+ * The material a quiet button or toggle wears: the theme's face of its `secondary` or `outline`
+ * variant, or of its selected state. `null` for the filled and destructive variants, a bare one at
+ * rest, a disabled one, and a face with no surface of its own.
+ */
+export function buttonMaterial(
+  variant: string,
+  selected: boolean,
+  disabled: boolean,
+): ResolvedSurface | null {
+  if (disabled || variant === "default" || variant === "destructive") return null;
+  const button = control("button");
+  if (selected) return button.selected.face?.surface ?? null;
+  if (variant === "outline") return button.outline.resolvedFace?.surface ?? null;
+  if (variant === "secondary") return button.secondary.face?.surface ?? null;
+  return null;
+}
+
+/** Props of `ThemedSurface`. */
+export interface ThemedSurfaceProps {
+  /** Semantic surface the view paints (`surface(role)`). */
+  readonly role: SurfaceRole;
+  /**
+   * A decorative material laid over the role (`"frosted"`, `"smoked"`, `"chrome-metal"`, ...): its
+   * fill, edge, sheen and blur replace the role's material; the role keeps its corner, shadow and
+   * elevation. A fixed-ink preset's text colour is `surface(role, { material }).ink`. Library components use roles only; this is for an app's own surfaces.
+   */
+  readonly material?: DecorativeMaterialId;
+  /** Extra classes on the view. */
+  readonly class?: string;
+  /** Tailwind classes toggled on the view. */
+  readonly classList?: Record<string, boolean | null | undefined>;
+  /** Style laid over the surface's own style. */
+  readonly style?: StyleProp<ViewStyle>;
+  /** The view's test id. */
+  readonly testID?: string;
+  /** Content drawn in the surface. Read once and passed to whichever view paints it. */
+  readonly children?: JSX.Element;
+}
+
+/**
+ * A view painted with one semantic surface (`SurfaceFrame`). When that surface asks for a GPU
+ * effect and this device can draw shaders, the effect samples what its `sample` says; otherwise
+ * the same props paint a plain view, including in the terminal and wherever shaders are
+ * unavailable.
+ */
+export function ThemedSurface(props: ThemedSurfaceProps) {
+  // Read once in the body (`check:ui`); the frame follows `surface(role)` across theme switches. The
+  // computed reads it once for the frame's look and its style both.
+  const kids = props.children;
+  const look = computed(() => surface(props.role, { material: props.material }));
+  return (
+    <SurfaceFrame
+      look={look()}
+      testID={props.testID}
+      class={props.class}
+      classList={props.classList}
+      style={[look().style, props.style ?? null]}
+    >
+      {kids}
+    </SurfaceFrame>
+  );
+}
+
+/** Options of `ProgressiveBlur`. */
+export interface ProgressiveBlurOptions {
+  /** Which edge stays sharp. Default `top`. */
+  readonly edge?: "top" | "bottom";
+  /** Backdrop blur radius in points. Default 20. */
+  readonly blur?: number;
+  /** Where the mask reaches transparent, as a fraction of the bar. Default 0.68. */
+  readonly fadeStop?: number;
+}
+
+/**
+ * A backdrop blur that fades off one edge: NSH `backdropFilter: blur()` masked by a linear
+ * gradient. The mask is opaque at the edge and clear by `fadeStop`, so content under the far
+ * side stays sharp. Colors in the gradient are mask coverage, not paint.
+ *
+ * Private: the band below is the one caller; a section that wants the blur alone gets a
+ * `ProgressiveBlur`.
+ */
+function progressiveBlurStyle(options?: ProgressiveBlurOptions): ViewStyle {
+  const edge = options?.edge ?? "top";
+  const blur = options?.blur ?? 20;
+  const fadeStop = Math.round((options?.fadeStop ?? 0.68) * 100);
+  const mask =
+    edge === "bottom"
+      ? `linear-gradient(to top, black 0%, transparent ${fadeStop}%)`
+      : `linear-gradient(to bottom, black 0%, transparent ${fadeStop}%)`;
+  return {
+    backdropFilter: `blur(${blur}px)`,
+    maskImage: mask,
+  };
+}
+
+/** Props of `ProgressiveBlur`. */
+export interface ProgressiveBlurProps extends ProgressiveBlurOptions {
+  readonly class?: string;
+  readonly style?: StyleProp<ViewStyle>;
+  /** The band's test id. */
+  readonly testID?: string;
+}
+
+/**
+ * A non-interactive band of `progressiveBlurStyle` along the top (or bottom) of the nearest
+ * positioned ancestor. The terminal draws nothing: a blur there has no backdrop to sample.
+ * `style` covers the default band (64 points, pinned to `start` and `end`).
+ */
+export function ProgressiveBlur(props: ProgressiveBlurProps) {
+  if (terminal) return null;
+  return (
+    <View
+      class={props.class}
+      testID={props.testID}
+      style={[
+        {
+          pointerEvents: "none",
+          position: "absolute",
+          start: 0,
+          end: 0,
+          height: 64,
+          ...(props.edge === "bottom" ? { bottom: 0 } : { top: 0 }),
+          ...progressiveBlurStyle({ edge: props.edge, blur: props.blur, fadeStop: props.fadeStop }),
+        },
+        props.style ?? null,
+      ]}
+    />
+  );
+}
+
+/** Options of `toolbarTrack`. */
+export interface ToolbarTrackOptions {
+  /** A column of tools (a `Toolbar`'s `axis="vertical"`). */
+  vertical?: boolean;
+}
+
+/**
+ * The inset track a toolbar or a `ToggleGroup` sits in: its tools in a row
+ * (a column when `vertical`) 2 points apart, 3 points inside its edge, on
+ * the inset with a hairline edge. A terminal sets each tool as its label
+ * two columns apart and wraps a row too narrow for them.
+ */
+export function toolbarTrack(o?: ToolbarTrackOptions): ViewStyle {
+  return {
+    flexDirection: o?.vertical ? "column" : "row",
+    alignItems: o?.vertical && terminal ? "flex-start" : "center",
+    gap: terminal ? TERMINAL_GAP : 2,
+    flexWrap: terminal && !o?.vertical ? "wrap" : undefined,
+    padding: 3,
+    ...rounded(control("toolbar").track.corner),
+    ...control("toolbar").track.style,
+  };
 }

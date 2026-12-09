@@ -5,6 +5,8 @@ import { displays, Tray, Window, type TrayClickEvent } from "nsh/desktop";
 
 import trayIcon from "./assets/claw.svg";
 
+import "./lib/ui/appearance";
+
 import { ChatWindow } from "./windows/ChatWindow";
 import { TrayPanel } from "./windows/TrayPanel";
 import { trayPanelPosition, trayPanelSize } from "./windows/tray-placement";

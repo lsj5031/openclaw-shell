@@ -1,10 +1,8 @@
-// An accordion: the disclosure look (`disclosureTriggerLook`, `DisclosureChevron`, `disclosurePanel`)
-// at the top, and the parts that wear it below.
+// An accordion: the parts. The disclosure row and panel it shares with a collapsible live in
+// `lib/disclosure`.
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
-import { colors } from "../../lib/ui/theme";
-import { ChevronDown, ChevronRight } from "../../lib/ui/lucide";
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX } from "nsh";
 import { split, View } from "nsh";
 import {
   Accordion as BaseAccordion,
@@ -19,108 +17,20 @@ import {
   type AccordionTriggerProps as BaseAccordionTriggerProps,
 } from "nsh/base";
 
-import { joinClass } from "../../lib/ui/class-names";
-import { Icon } from "../../lib/ui/icons";
-import { controlSize, listRow, RowLabel, type ListRowOptions } from "../../lib/ui/surface";
-
-/** Options of `disclosureTriggerLook`: a row's (`listRow`). */
-export type DisclosureTriggerOptions = ListRowOptions;
-
-/**
- * A trigger's props (spread them on an `AccordionTrigger`, or on the row
- * that flips a `Collapsible`): the list's row (`listRow`: its height, the
- * `accent` hover fill reaching past the content, pressed, focus and disabled
- * states; a `RowDivider` among its children above all but the first), with
- * the `group` class, so an accordion's `DisclosureChevron` turns with
- * `group-aria-expanded:`.
- */
-export function disclosureTriggerLook(o?: DisclosureTriggerOptions) {
-  const row = listRow(o);
-  return {
-    class: "group",
-    get style(): ViewStyle {
-      return row.style;
-    },
-    get hoverStyle(): ViewStyle | undefined {
-      return row.hoverStyle;
-    },
-    get activeStyle(): ViewStyle {
-      return row.activeStyle;
-    },
-    get focusVisibleStyle(): ViewStyle {
-      return row.focusVisibleStyle;
-    },
-    get disabledStyle(): ViewStyle {
-      return row.disabledStyle;
-    },
-  };
-}
-
-/** The chevron's options. */
-type DisclosureChevronProps = {
-  /** Its own chevron points along the row and turns down as it opens (a collapsible's). */
-  open?: boolean;
-  /** Follow the trigger's `aria-expanded` instead (an accordion's). */
-  accordion?: boolean;
-};
-
-/**
- * The chevron at a trigger's trailing edge, muted, the size of a row's
- * icons (`controlSize.check`). A collapsible's (default) points along the
- * row and turns down as it opens (`open`), in a lane as wide as its stroke
- * (half its box), so it ends where the values below it end. An accordion's
- * (`accordion`) points down and turns up with its trigger's `aria-expanded`
- * (the trigger's `group` class), in its whole box. Both turn on a short
- * transition (200 ms in an accordion, 150 ms in a collapsible), at once with
- * reduced motion.
- */
-export function DisclosureChevron(props: DisclosureChevronProps) {
-  const icon = controlSize.check;
-  return props.accordion ? (
-    <View
-      class="transition-transform duration-200 group-aria-expanded:rotate-180 motion-reduce:transition-none"
-      style={{ width: icon, height: icon, alignItems: "center", justifyContent: "center" }}
-    >
-      <Icon icon={ChevronDown} size={icon} tint={colors.mutedForeground} />
-    </View>
-  ) : (
-    <View
-      class="transition-transform duration-150 motion-reduce:transition-none"
-      style={{ width: icon / 2, alignItems: "center", rotate: props.open ? "90deg" : "0deg" }}
-    >
-      <Icon icon={ChevronRight} size={icon} tint={colors.mutedForeground} />
-    </View>
-  );
-}
-
-/** Options of `disclosurePanel`. */
-export interface DisclosurePanelOptions {
-  /** Room before the content: to line it up with the title, past a leading icon. */
-  start?: number;
-  /** Room after the content: as much as `start` keeps a row's hover fill (`listRow`) off both
-   * edges of the revealed region, which clips what reaches past it. */
-  end?: number;
-  /** The gap between its lines, default 6. */
-  gap?: number;
-}
-
-/**
- * A panel's content under its trigger (a view inside an `AccordionPanel`, or
- * a `Collapsible`'s `content`): padded at the bottom, 12 points with a
- * pointer, 14 on a touch screen. The padding is the content's, not the
- * panel's: a revealed panel is zero high while closed.
- */
-export function disclosurePanel(o?: DisclosurePanelOptions): ViewStyle {
-  return {
-    paddingStart: o?.start ?? 0,
-    paddingEnd: o?.end ?? 0,
-    paddingBottom: controlSize.padding + 6,
-    gap: o?.gap ?? 6,
-  };
-}
+import { motion } from "../../lib/ui/theme";
+import { DisclosureChevron, disclosurePanel, disclosureTriggerLook } from "../../lib/ui/disclosure";
+import { disabledStyle } from "../../lib/ui/feedback";
+import { RowLabel } from "../../lib/ui/rows";
+import { controlSize } from "../../lib/ui/sizes";
+import { baseChange, type ChangeDetails } from "../../lib/ui/state";
+import { joinClass } from "../../lib/ui/utils";
 
 /** `nsh/base`'s Accordion. Every base prop passes through. */
-export type AccordionProps = BaseAccordionProps;
+export type AccordionProps = Omit<BaseAccordionProps, "onChange"> & {
+  /** The open items' `value`s changed: the values now, and `details` (`reason: "none"`:
+   * `nsh/base` carries no reason for a disclosure). */
+  onValueChange?: (value: string[], details: ChangeDetails) => void;
+};
 
 /** One section. */
 export type AccordionItemProps = BaseAccordionItemProps;
@@ -131,7 +41,7 @@ export type AccordionHeaderProps = BaseAccordionHeaderProps;
 /**
  * Expands the item. String children are the title; a trailing chevron is always drawn, and
  * children of the app's own (an icon, a title and a summary, a badge) sit before it in one row.
- * Row options (`first`, `start`) feed `disclosureTriggerLook`.
+ * Row options (`first`, `start`) feed the disclosure row.
  */
 export type AccordionTriggerProps = Omit<BaseAccordionTriggerProps, "children"> & {
   /**
@@ -140,7 +50,9 @@ export type AccordionTriggerProps = Omit<BaseAccordionTriggerProps, "children"> 
    * leading icon, the title and a badge share the row.
    */
   children?: string | JSX.Element | (string | JSX.Element)[];
+  /** The first row of its surface: no divider above it. */
   first?: boolean;
+  /** More room before the title (a child row under a section's title). */
   start?: number;
   /**
    * This trigger takes no presses and dims, without disabling its item (its panel's own controls
@@ -158,12 +70,16 @@ export type AccordionPanelProps = BaseAccordionPanelProps & {
   start?: number;
   /** Room after the content (`disclosurePanel`'s `end`). */
   end?: number;
-  gap?: number;
 };
 
 /** The stack of items. */
 export function Accordion(props: AccordionProps) {
-  return <BaseAccordion {...props} />;
+  return (
+    <BaseAccordion
+      {...props}
+      onChange={(event) => props.onValueChange?.(event.value, baseChange())}
+    />
+  );
 }
 
 /** One section. */
@@ -189,6 +105,7 @@ export function AccordionTrigger(props: AccordionTriggerProps) {
     "start",
     "disabled",
     "class",
+    "classList",
     "style",
     "hoverStyle",
     "activeStyle",
@@ -200,26 +117,22 @@ export function AccordionTrigger(props: AccordionTriggerProps) {
     start: props.start,
     disabled: () => Boolean(props.disabled),
   });
-  const row = (
+  // Read once, here in the body: a string is a `RowLabel` (it takes the room left), anything else
+  // keeps its own width. Each branch below builds its own row from these parts.
+  const kids = props.children;
+  const parts = Array.isArray(kids) ? kids : [kids];
+  const row = () => (
     <View style={{ flexDirection: "row", alignItems: "center", flexGrow: 1, gap: controlSize.gap }}>
-      {(() => {
-        // Read once, here where the title is drawn (`marker.tsx` reads in the same shape): a
-        // string is a `RowLabel` (it takes the room left), anything else keeps its own width.
-        const kids = props.children;
-        const parts = Array.isArray(kids) ? kids : [kids];
-        return (
-          <Each of={parts} key="index">
-            {(part) => {
-              const child = part();
-              return typeof child === "string" ? (
-                <RowLabel label={child} strong />
-              ) : (
-                <If when={child != null}>{child}</If>
-              );
-            }}
-          </Each>
-        );
-      })()}
+      <Each of={parts} key="index">
+        {(part) => {
+          const child = part();
+          return typeof child === "string" ? (
+            <RowLabel label={child} strong />
+          ) : (
+            <If when={child != null}>{child}</If>
+          );
+        }}
+      </Each>
       <DisclosureChevron accordion />
     </View>
   );
@@ -227,48 +140,57 @@ export function AccordionTrigger(props: AccordionTriggerProps) {
   // height is the theme's (`listRow`), so the row follows a theme chosen after it was mounted.
 
   // A trigger of its own disabled is a row, not the item's button: `nsh/base` stops the presses of
-  // a disabled item, and takes nothing from a trigger that only dims.
-  if (props.disabled) {
-    return (
-      <View
-        accessible
-        role="button"
-        accessibilityLabel={props.accessibilityLabel ?? undefined}
-        accessibilityState={{ disabled: true }}
+  // a disabled item, and takes nothing from a trigger that only dims. The branch follows the prop.
+  // The row is a plain view, which has no `disabled` state, so its fade is a style here rather than
+  // a `disabled:` class: the fill and the ink are still classes the app's `class` restyles.
+  return (
+    <If
+      when={!props.disabled}
+      else={
+        <View
+          {...rest}
+          accessible
+          role="button"
+          accessibilityLabel={props.accessibilityLabel ?? undefined}
+          accessibilityState={{ disabled: true }}
+          class={joinClass(look.class, props.class)}
+          classList={props.classList}
+          style={[look.style, disabledStyle(), props.style ?? null]}
+          hoverStyle={[look.hoverStyle ?? null, props.hoverStyle ?? null]}
+          activeStyle={[look.activeStyle, props.activeStyle ?? null]}
+          focusVisibleStyle={[look.focusVisibleStyle, props.focusVisibleStyle ?? null]}
+        >
+          {row()}
+        </View>
+      }
+    >
+      <BaseAccordionTrigger
+        {...rest}
         class={joinClass(look.class, props.class)}
+        classList={props.classList}
         style={[look.style, props.style ?? null]}
         hoverStyle={[look.hoverStyle ?? null, props.hoverStyle ?? null]}
         activeStyle={[look.activeStyle, props.activeStyle ?? null]}
         focusVisibleStyle={[look.focusVisibleStyle, props.focusVisibleStyle ?? null]}
         disabledStyle={[look.disabledStyle, props.disabledStyle ?? null]}
       >
-        {row}
-      </View>
-    );
-  }
-  return (
-    <BaseAccordionTrigger
-      {...rest}
-      class={joinClass(look.class, props.class)}
-      style={[look.style, props.style ?? null]}
-      hoverStyle={[look.hoverStyle ?? null, props.hoverStyle ?? null]}
-      activeStyle={[look.activeStyle, props.activeStyle ?? null]}
-      focusVisibleStyle={[look.focusVisibleStyle, props.focusVisibleStyle ?? null]}
-      disabledStyle={[look.disabledStyle, props.disabledStyle ?? null]}
-    >
-      {row}
-    </BaseAccordionTrigger>
+        {row()}
+      </BaseAccordionTrigger>
+    </If>
   );
 }
 
 /** Revealed content with `disclosurePanel` padding inside. */
 export function AccordionPanel(props: AccordionPanelProps) {
-  const [, rest] = split(props, ["style", "children", "reveal", "start", "end", "gap"]);
+  const [, rest] = split(props, ["style", "children", "reveal", "revealSpring", "start", "end"]);
   return (
-    <BaseAccordionPanel {...rest} reveal={props.reveal ?? true} style={props.style}>
-      <View style={disclosurePanel({ start: props.start, end: props.end, gap: props.gap })}>
-        {props.children}
-      </View>
+    <BaseAccordionPanel
+      {...rest}
+      reveal={props.reveal ?? true}
+      revealSpring={props.revealSpring ?? motion.revealSpring}
+      style={props.style}
+    >
+      <View style={disclosurePanel({ start: props.start, end: props.end })}>{props.children}</View>
     </BaseAccordionPanel>
   );
 }

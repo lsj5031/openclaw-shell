@@ -10,11 +10,11 @@ import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/ti
 import { gatewayHost, needsPlaintextConsent } from "../lib/gateway/setup";
 import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Logo } from "../lib/ui/logo-mark";
-import { enter } from "../lib/ui/motion";
+import { enter } from "../lib/ui/enter";
 import { banner, config, connectGateway, retryProfile, setupBusy, setupDetail } from "../lib/state";
-import { colors, finish, font, fontFamily, fontMono, focusRing, rounded, shape, stroke, tints } from "../lib/ui/theme";
+import { colors, feedback, font, rounded, shape, stroke, surfaceShadow, tints } from "../lib/ui/theme";
 
-const rootFont = { fontFamily } as unknown as ViewStyle;
+const rootFont = () => ({ fontFamily: font.sans }) as unknown as ViewStyle;
 
 function cardStyle(): ViewStyle {
   return {
@@ -26,7 +26,7 @@ function cardStyle(): ViewStyle {
     backgroundColor: colors.card,
     borderWidth: stroke.hairline,
     borderColor: colors.line,
-    boxShadow: finish.modal.boxShadow,
+    boxShadow: surfaceShadow("modal"),
   };
 }
 
@@ -152,25 +152,24 @@ export function Setup() {
           </View>
 
           <If when={!!plaintextHost()}>
-            <Switch
-              accessibilityLabel={`Allow unencrypted ws:// for ${plaintextHost()}`}
-              checked={allowsPlaintext()}
-              disabled={setupBusy()}
-              onChange={({ checked }) => {
-                const host = plaintextHost();
-                if (host) plaintextOverrides.update((current) => new Map(current).set(host, checked));
-              }}
-              style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", minHeight: 34, paddingHorizontal: 4, borderRadius: 6 }}
-              focusVisibleStyle={focusRing()}
-            >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 34, paddingHorizontal: 4 }}>
               <Text style={{ flexShrink: 1, fontSize: 12, color: colors.foreground }}>
                 Allow unencrypted ws:// for {plaintextHost()}
               </Text>
-            </Switch>
+              <Switch
+                accessibilityLabel={`Allow unencrypted ws:// for ${plaintextHost()}`}
+                checked={allowsPlaintext()}
+                disabled={setupBusy()}
+                onCheckedChange={(checked) => {
+                  const host = plaintextHost();
+                  if (host) plaintextOverrides.update((current) => new Map(current).set(host, checked));
+                }}
+              />
+            </View>
           </If>
 
           <If when={!!status()}>
-            <View style={{ padding: 8, borderRadius: 6, backgroundColor: setupBusy() ? tints.warn : tints.destructive }}>
+            <View style={{ padding: 8, borderRadius: 6, backgroundColor: setupBusy() ? tints.warning : tints.destructive }}>
               <Text style={{ fontSize: 12, color: setupBusy() ? colors.foreground : colors.destructive }}>
                 {status()}
               </Text>
@@ -189,7 +188,7 @@ export function Setup() {
           <Text style={{ fontSize: 11, lineHeight: 16, color: colors.mutedForeground }}>
             After connecting, approve “OpenClaw Shell” in the gateway's device pairing view. The device key stays on this PC in:
           </Text>
-          <Text style={{ fontFamily: fontMono, fontSize: 11, color: colors.foreground }}>state\identity.json</Text>
+          <Text style={{ fontFamily: font.mono, fontSize: 11, color: colors.foreground }}>state\identity.json</Text>
         </View>
       </Scroll>
 
