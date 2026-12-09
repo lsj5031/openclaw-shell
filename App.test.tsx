@@ -60,21 +60,43 @@ test("thinking is opt-in", () => {
 });
 
 test("Show thinking reveals and hides summaries in the open conversation", async () => {
-  const app = await open("./tests/ThinkingFixture.tsx", {
+  // The panel reloads the saved config when it opens, and a stand-in function answers a call with a
+  // promise, so the read is the value the stub holds: it is stubbed as well as the write.
+  const appWith = (showThinking: boolean) => open("./tests/ThinkingFixture.tsx", {
     platform: "windows", width: 1040, height: 720,
-    modules: { "openclaw-shell/native": { "Profile.writeState": () => {} } },
+    modules: { "openclaw-shell/native": {
+      "Profile.readState": JSON.stringify({ version: 1, showThinking }),
+      "Profile.writeState": null,
+      "Profile.log": null,
+      "Profile.releaseNodeLock": null,
+    } },
   });
-  for (const visible of [false, true, false]) {
-    if (visible || app.texts().includes("Reply summary")) {
-      await app.press("label:Settings");
-      await app.press("label:Show thinking");
-      await app.press("label:Close settings");
-    }
-    for (const summary of ["Earlier summary", "Reply summary"]) {
-      expect(app.texts().includes(summary)).toBe(visible);
-    }
-    expect(app.texts()).toContain("Visible answer");
+
+  const app = await appWith(false);
+  for (const summary of ["Earlier summary", "Reply summary"]) {
+    expect(app.texts().includes(summary)).toBe(false);
   }
+  expect(app.texts()).toContain("Visible answer");
+
+  await app.press("label:Settings");
+  await app.press("label:Show thinking");
+  await app.press("label:Close settings");
+  for (const summary of ["Earlier summary", "Reply summary"]) {
+    expect(app.texts()).toContain(summary);
+  }
+
+  // The config starts from the defaults; the panel's open reads the saved value.
+  const shown = await appWith(true);
+  await shown.press("label:Settings");
+  await shown.press("label:Close settings");
+  expect(shown.texts()).toContain("Reply summary");
+  await shown.press("label:Settings");
+  await shown.press("label:Show thinking");
+  await shown.press("label:Close settings");
+  for (const summary of ["Earlier summary", "Reply summary"]) {
+    expect(shown.texts().includes(summary)).toBe(false);
+  }
+  expect(shown.texts()).toContain("Visible answer");
 });
 
 test("a streamed delta updates one assistant row, a final closes it", () => {
