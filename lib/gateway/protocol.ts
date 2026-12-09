@@ -26,9 +26,18 @@ export interface ActionPolicy {
   tierB: boolean;
   allowlist: LocalAction[];
   allowAllCommands?: boolean;
+  /** Separate opt-in: all-commands mode refuses raw shells without it. */
+  allowShellInterpreters?: boolean;
 }
 
 const shellPrograms = /^(?:cmd|powershell|pwsh|sh|bash|wsl)\.exe$/i;
+const shellNames = /^(?:cmd|powershell|pwsh|sh|bash|wsl)$/i;
+
+/** True for a shell interpreter, with or without `.exe`, bare name or path. */
+export function isShellInterpreter(program: string): boolean {
+  const name = program.split(/[\\/]/).at(-1) ?? "";
+  return shellNames.test(name.replace(/\.exe$/i, ""));
+}
 
 export function isLocalAction(value: unknown): value is LocalAction {
   if (typeof value !== "object" || value === null) return false;
@@ -137,7 +146,11 @@ export function actionPermission(
       !argv[0].trim() ||
       (timeoutMs != null && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) ||
         timeoutMs <= 0 || timeoutMs > 0xffffffff)) || !validRunMetadata(request, argv, allowAll)) return "INVALID_ARGS";
-  if (allowAll) return null;
+  if (allowAll) {
+    return options.allowShellInterpreters === true || !isShellInterpreter(argv[0])
+      ? null
+      : "PERMISSION_DENIED";
+  }
   return options.allowlist.some(action => action.executable === argv[0] &&
     action.args.length === argv.length - 1 && action.args.every((arg, index) => arg === argv[index + 1]))
     ? null : "PERMISSION_DENIED";

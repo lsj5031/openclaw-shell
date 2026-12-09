@@ -58,8 +58,20 @@ struct Policy {
     node_enabled: bool,
     #[serde(default)]
     allow_all_commands: bool,
+    /// A separate opt-in. All-commands mode refuses raw shells without it.
+    #[serde(default)]
+    allow_shell_interpreters: bool,
     #[serde(default)]
     allowlist: Vec<Action>,
+}
+
+const SHELL_PROGRAMS: [&str; 6] = ["cmd", "powershell", "pwsh", "sh", "bash", "wsl"];
+
+/// True for a shell interpreter, with or without `.exe`, bare name or path.
+fn is_shell_program(program: &str) -> bool {
+    let name = program.rsplit(['\\', '/']).next().unwrap_or(program).to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(name.as_str());
+    SHELL_PROGRAMS.contains(&stem)
 }
 
 fn enabled() -> bool { true }
@@ -298,9 +310,18 @@ fn dispatch(path: &Path, command: &str, params: &str, started: Instant, budget: 
     if !request.valid_metadata(&text, policy.allow_all_commands) { return invalid(); }
     let action = if policy.allow_all_commands {
         if !valid_command(&request.command) { return invalid(); }
+        // Checked before PATH lookup, so an unknown shell is denied, not "not found".
+        if !policy.allow_shell_interpreters && is_shell_program(executable) {
+            return error("PERMISSION_DENIED",
+                "Raw shell interpreters are off. Enable allowShellInterpreters to run cmd, powershell or wsl.");
+        }
         let Some(resolved) = resolve_executable(executable) else {
             return error("NOT_FOUND", "The executable was not found on PATH");
         };
+        if is_shell_program(&resolved) && !policy.allow_shell_interpreters {
+            return error("PERMISSION_DENIED",
+                "Raw shell interpreters are off. Enable allowShellInterpreters to run cmd, powershell or wsl.");
+        }
         Action { executable: resolved, args: args.to_vec() }
     } else {
         let Some(action) = policy.allowlist.iter().find(|action| {
@@ -342,7 +363,12 @@ mod tests {
             "env":{"OPENCLAW_CHANNEL_CONTEXT":r#"{"sender":{"id":"alice"},"chat":{"id":"room:雪"}}"#, "OPENCLAW_SUBAGENT_EXEC":"1"},
             "cwd":std::env::temp_dir(), "agentId":"agent", "sessionKey":"session", "security":"full", "ask":"off"});
         assert_eq!(prepare(&request)["error"]["code"], "PERMISSION_DENIED");
+        // The stock Windows exec client wraps the command in cmd.exe. All-commands
+        // mode now refuses that wrapper unless the user turns shell interpreters on.
         std::fs::write(&config, r#"{"allowAllCommands":true}"#).unwrap();
+        assert_eq!(prepare(&request)["error"]["code"], "PERMISSION_DENIED");
+        assert!(prepare(&request)["error"]["message"].as_str().unwrap().contains("allowShellInterpreters"));
+        std::fs::write(&config, r#"{"allowAllCommands":true,"allowShellInterpreters":true}"#).unwrap();
         let prepared = prepare(&request);
         let plan = &prepared["payload"]["plan"];
         assert_eq!(prepared["payload"]["execPolicy"], json!({"security":"full","ask":"off"}));
@@ -379,6 +405,9 @@ mod tests {
         changed["cwd"] = Value::Null;
         assert_eq!(call("system.run", &changed)["error"]["code"], "INVALID_ARGS");
         std::fs::write(&config, r#"{"allowAllCommands":false}"#).unwrap();
+        assert_eq!(call("system.run", &run)["error"]["code"], "PERMISSION_DENIED");
+        // The separate setting cannot reopen shells on its own.
+        std::fs::write(&config, r#"{"allowAllCommands":true,"allowShellInterpreters":false}"#).unwrap();
         assert_eq!(call("system.run", &run)["error"]["code"], "PERMISSION_DENIED");
         std::fs::remove_file(config).unwrap();
     }
@@ -451,6 +480,15 @@ mod tests {
             Instant::now(), Duration::from_secs(5));
         assert_eq!(yolo["payload"]["success"], true);
         assert_eq!(yolo["payload"]["exitCode"], 0);
+        // All-commands mode still refuses a raw shell until the user opts in.
+        for shell in ["powershell.exe", "cmd.exe", "C:\\Windows\\System32\\cmd.exe", "pwsh"] {
+            let denied = json!({"command": [shell, "-NoProfile", "-Command", "echo shell"]});
+            assert_eq!(prepare(&denied)["error"]["code"], "PERMISSION_DENIED", "{shell}");
+            assert_eq!(call("system.run", &denied)["error"]["code"], "PERMISSION_DENIED", "{shell}");
+            assert_eq!(call("system.run", &json!({"command": [shell]}) )["error"]["code"], "PERMISSION_DENIED");
+        }
+        std::fs::write(&config,
+            json!({"allowAllCommands": true, "allowShellInterpreters": true}).to_string()).unwrap();
         let exec = json!({"command": ["powershell.exe", "-NoProfile", "-Command", "(Get-Location).Path"],
             "cwd": "C:\\Windows", "agentId": "agent", "sessionKey": "session"});
         let prepared = prepare(&exec);

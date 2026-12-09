@@ -274,6 +274,10 @@ as a program plus an argument array; a bare program name is resolved on `PATH`.
 Execution is unsandboxed, runs with the desktop user's permissions, and is capped
 at 30 seconds and 256 KB of output. Keep it on only for a gateway you trust.
 
+All-commands mode refuses a raw shell: `cmd`, `powershell`, `pwsh`, `wsl`, `sh`
+and `bash` are denied. To allow them, add `"allowShellInterpreters": true` to
+`state\config.json` yourself. It is off, and Settings has no switch for it.
+
 On 2026-11-25 the node registered six commands with gateway `2026.10.8`.
 The live `--hostname` check prepared the command, ran the returned plan, and
 received the Windows hostname with exit code 0.
