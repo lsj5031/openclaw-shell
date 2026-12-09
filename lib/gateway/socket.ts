@@ -69,17 +69,34 @@ export class GatewaySocket {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private challengeTimer: ReturnType<typeof setTimeout> | null = null;
 
+  private url: string;
+  private credentials: Credential[];
+  private profile: GatewayProfile;
+  private hooks: SocketHooks;
+  private allowedPlaintext: string[];
+  private commands: readonly string[];
+  private caps: readonly string[];
+
+  // Plain fields, not constructor parameter properties: Node strips types
+  // without transforming them, and only the transform accepts those.
   constructor(
     role: Role,
-    private url: string,
-    private credentials: Credential[],
-    private profile: GatewayProfile,
-    private hooks: SocketHooks,
-    private allowedPlaintext: string[],
-    private commands: readonly string[] = [],
-    private caps: readonly string[] = [],
+    url: string,
+    credentials: Credential[],
+    profile: GatewayProfile,
+    hooks: SocketHooks,
+    allowedPlaintext: string[],
+    commands: readonly string[] = [],
+    caps: readonly string[] = [],
   ) {
     this.role = role;
+    this.url = url;
+    this.credentials = credentials;
+    this.profile = profile;
+    this.hooks = hooks;
+    this.allowedPlaintext = allowedPlaintext;
+    this.commands = commands;
+    this.caps = caps;
   }
 
   get stateDescription(): string {
