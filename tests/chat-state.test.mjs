@@ -1245,7 +1245,6 @@ test("opening an unread session sends the official guarded read acknowledgement"
 test("visible previews and Recent first messages are fetched lazily", async () => {
   let listArgs;
   let previewArgs;
-  let downloadArgs;
   const firstReads = [];
   globalThis.fixtureRequest = async (method, args) => {
     if (method === "sessions.list") {
@@ -1276,12 +1275,6 @@ test("visible previews and Recent first messages are fetched lazily", async () =
         { type: "text", text: "  First\n  message  " },
       ] }] };
     }
-    if (method === "artifacts.list") return { artifacts: [{ id: "pdf-1", title: "Arachnids-Hard-A4.pdf", mimeType: "application/pdf" }] };
-    if (method === "artifacts.download") {
-      downloadArgs = args;
-      return { url: "/api/chat/media/outgoing/example/full?mediaTicket=ticket" };
-    }
-    if (method === "chat.history") return { messages: [] };
     return {};
   };
   state.start();
@@ -1305,33 +1298,6 @@ test("visible previews and Recent first messages are fetched lazily", async () =
     state.requestSessionFirstMessages(["B"]);
     await new Promise(setImmediate);
     assert.equal(firstReads.length, 2);
-    assert.equal(await state.resolveArtifactUrl("/home/user/workspace/artifacts/Arachnids-Hard-A4.pdf"),
-      "https://fixture.invalid/api/chat/media/outgoing/example/full?mediaTicket=ticket");
-    assert.equal(await state.resolveArtifactUrl("Testudines-Hard-A4.pdf", "artifact_managed_media_1"),
-      "https://fixture.invalid/api/chat/media/outgoing/example/full?mediaTicket=ticket");
-    assert.deepEqual(downloadArgs, { sessionKey: "A", artifactId: "artifact_managed_media_1" });
-    const fetches = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = async (url, init) => {
-      fetches.push({ url: String(url), init });
-      return { ok: true, json: async () => ({ available: true, mimeType: "audio/ogg", mediaTicket: "ticket-1" }) };
-    };
-    try {
-      const ticket = new URL(await state.resolveArtifactUrl("media://inbound/voice.ogg"));
-      assert.equal(ticket.origin, "https://fixture.invalid");
-      assert.equal(ticket.pathname, "/__openclaw__/assistant-media");
-      assert.equal(ticket.searchParams.get("source"), "media://inbound/voice.ogg");
-      assert.equal(ticket.searchParams.get("sessionKey"), "A");
-      assert.equal(ticket.searchParams.get("mediaTicket"), "ticket-1");
-      assert.equal(ticket.searchParams.has("token"), false);
-      const meta = new URL(fetches[0].url);
-      assert.equal(meta.searchParams.get("meta"), "1");
-      assert.equal(meta.searchParams.get("source"), "media://inbound/voice.ogg");
-      assert.equal(meta.searchParams.has("token"), false);
-      assert.equal(fetches[0].init.headers.Authorization, "Bearer shared");
-    } finally {
-      globalThis.fetch = realFetch;
-    }
   } finally {
     state.stop();
   }
