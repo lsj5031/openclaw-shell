@@ -33,6 +33,16 @@ visible attention/recent rows come from one bounded `sessions.preview` batch,
 while a Recent row's first message is read from the transcript head with `chat.history`,
 and opening a session acknowledges its read state with `sessions.patch`.
 
+## Screenshots
+
+![The chat window: sessions on the left, the transcript, and the composer](docs/screenshots/chat.png)
+
+The chat window: sessions, the native transcript, and the composer.
+
+![Settings: connection, remote commands, and shell permissions](docs/screenshots/settings.png)
+
+Settings: the gateway connection, remote commands, shell permissions, and the tray start.
+
 ## Requirements
 
 - Windows 10/11
