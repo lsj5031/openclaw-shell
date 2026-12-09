@@ -298,8 +298,9 @@ received the Windows hostname with exit code 0.
 
 - No camera, screen, canvas, STT/TTS, location, browser proxy, Ollama, MCP, or
   file worker; those are not advertised.
-- `device.status` reports OS, CPU, memory, uptime, and a nominal thermal state;
-  disk is reported as not collected.
+- `device.status` reports OS, CPU, memory, uptime, battery level and state,
+  fixed-disk volumes with total and free bytes, network interface kinds, and a
+  nominal thermal state. `collectedAt` is an ISO 8601 timestamp.
 - `nsh.json` grants all hosts so setup can connect to any gateway. Pin a host
   with `tools/configure.ts` if you prefer a narrower build.
 
