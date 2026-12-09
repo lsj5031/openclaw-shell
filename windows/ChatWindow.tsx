@@ -1217,7 +1217,7 @@ function SettingsPanel() {
               </If>
             </View>
           </View>
-          <NodeSettings />
+          <NodeSettings open={showSettings()} />
           <Switch
             accessibilityLabel="Start hidden in tray"
             checked={config().startHidden}

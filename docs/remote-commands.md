@@ -1,1 +1,1 @@
-All-commands mode refuses a raw shell interpreter (`cmd`, `powershell`, `pwsh`, `wsl`, `sh`, `bash`) unless `state\config.json` has `"allowShellInterpreters": true`; `allowAllCommands` alone is not enough, and the setting is off by default.
+**Run shell commands** in Settings allows a raw shell interpreter (`cmd`, `powershell`, `pwsh`, `wsl`, `sh`, `bash`) when remote commands are on; it is off by default, writes `allowShellInterpreters` in `state\config.json`, applies to the next command, and does not stop a running one.

@@ -142,6 +142,11 @@ function saveConfig(next: Config): boolean {
   }
 }
 
+/** Re-reads state\config.json, for example after the file was edited by hand. */
+export function reloadConfig(): void {
+  config.set(loadConfig());
+}
+
 export function patchConfig(patch: Partial<Config>): boolean {
   const current = config();
   const next = { ...current, ...patch };
