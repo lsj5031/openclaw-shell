@@ -15,6 +15,7 @@ use std::sync::Mutex as StdMutex;
 mod actions;
 mod artifacts;
 mod action_process;
+mod sysinfo;
 
 #[native_module("openclaw-shell/native")]
 fn native(registry: &mut Registry) {
@@ -504,7 +505,7 @@ impl Profile {
     /// `device.status`'s payload, limited to sections this shell can collect.
     pub fn device_status(sections: String) -> Result<String, String> {
         let wanted: Vec<String> = serde_json::from_str(&sections).unwrap_or_default();
-        let known = ["os", "cpu", "memory", "disk", "battery"];
+        let known = ["os", "cpu", "memory", "disk", "battery", "network"];
         for section in &wanted {
             if !known.contains(&section.to_lowercase().as_str()) {
                 return Err(format!("Unknown sections: {section}"));
@@ -513,7 +514,10 @@ impl Profile {
         let all = wanted.is_empty();
         let pick = |name: &str| all || wanted.iter().any(|s| s.eq_ignore_ascii_case(name));
         let mut out = serde_json::Map::new();
-        out.insert("collectedAt".into(), json!(current_ms()));
+        out.insert(
+            "collectedAt".into(),
+            json!(sysinfo::iso8601_ms(current_ms() as u128)),
+        );
         if pick("os") {
             out.insert(
                 "os".into(),
@@ -537,13 +541,13 @@ impl Profile {
             out.insert("memory".into(), memory_info());
         }
         if pick("battery") {
-            out.insert(
-                "battery".into(),
-                json!({"level": null, "state": "unknown", "lowPowerModeEnabled": false}),
-            );
+            out.insert("battery".into(), sysinfo::battery());
         }
         if pick("disk") {
-            out.insert("disk".into(), json!({"error": "not collected"}));
+            out.insert("disk".into(), sysinfo::disk());
+        }
+        if pick("network") {
+            out.insert("network".into(), sysinfo::network());
         }
         out.insert("thermal".into(), json!({"state": "nominal"}));
         out.insert("uptimeSeconds".into(), json!(uptime_seconds()));

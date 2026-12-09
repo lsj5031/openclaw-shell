@@ -1,0 +1,1 @@
+`device.status` reads the battery from `GetSystemPowerStatus`, fixed disk volumes with total and free bytes from `GetDiskFreeSpaceExW`, the network section from `GetAdaptersAddresses`, and `collectedAt` as an ISO 8601 timestamp; thermal stays `nominal`.
