@@ -1,0 +1,1 @@
+`node tools/package.ts` keeps `state\` across an upgrade: it copies the folder out, verifies every file by SHA-256, runs `nsh package --target windows`, copies the same bytes back, and refuses to package when a copy does not verify.
