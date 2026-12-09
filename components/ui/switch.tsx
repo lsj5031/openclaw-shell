@@ -1,310 +1,494 @@
 // A switch: the look (`switchLook`) and the `Switch` that wears it.
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
+import type { JSX, ViewStyle } from "nsh";
+import { reduceMotion, signal, split } from "nsh";
+import { Switch as BaseSwitch, type SwitchProps as BaseSwitchProps } from "nsh/base";
+
 import {
+  alpha,
   colors,
   control,
-  finish,
+  feedback,
   hitTarget,
-  iconSize,
   motion,
+  surface,
+  surfaceShadow,
   terminal,
   TERMINAL_COLUMN,
   TERMINAL_ROW,
   stroke,
-  type Tiered,
-  tier,
 } from "../../lib/ui/theme";
-import type { ViewStyle } from "nsh";
-import { reduceMotion, split } from "nsh";
-import { Switch as BaseSwitch, type SwitchProps as BaseSwitchProps } from "nsh/base";
-
-import { joinClass } from "../../lib/ui/class-names";
-import { handleLook } from "../../lib/ui/look";
+import { choiceInvalidFocus } from "../../lib/ui/choice";
+import { disabledFade } from "../../lib/ui/feedback";
+import { joinFieldState, useFieldControl } from "../../lib/ui/field-state";
+import { selectionHaptic } from "../../lib/ui/haptics";
 import { cssMotion } from "../../lib/ui/motion";
-import { type SwitchGeometry, knobTravel, switchSlop } from "../../lib/ui/switch-geometry";
+import { baseChange, type ChangeDetails } from "../../lib/ui/state";
+import { AsText, inkClass, joinClass, lookClasses, read, type Live } from "../../lib/ui/utils";
 
 /**
- * A switch's size: `default` draws the theme's middle icon step as its knob (`icon.md`), `sm` the
- * small one (`icon.sm`); the track is that knob plus 2 points of room on every side. A theme whose
- * form brings its own switch recipe (Material's, WinUI's) draws that at either size.
+ * A switch's size: `default` draws the theme's standard knob and track, `sm` draws the compact
+ * ones in `switch.small.*` (desktop vs touch scales come from the active input `tier`).
  */
 export type SwitchSize = "sm" | "default";
 
+/**
+ * `nsh/base`'s Switch in the look of `switchLook`. Every base prop passes through; `trackClass`,
+ * `trackStyle` and `thumbStyle` go over the look's. A string child is the label.
+ */
+export type SwitchProps = Omit<BaseSwitchProps, "children" | "onChange"> & {
+  /** The id a `Label htmlFor` or a `FieldLabel` uses to activate this switch. */
+  id?: string;
+  /** Compact (`sm`) or standard (`default`) geometry across both pointer and touch tiers.
+   * @default "default"
+   */
+  size?: SwitchSize;
+  /** A string is the label; anything else is drawn as given. */
+  children?: string | JSX.Element;
+  /**
+   * Runs when the switch wants to change: a press, a form reset or a controller. `details.reason`
+   * is `"press"` for the label's own press, and `"none"` when only `nsh/base` reported it.
+   */
+  onCheckedChange?: (checked: boolean, details: ChangeDetails) => void;
+  /** Rejected by the app, or by a wrapping `Field`: the track's edge and focus ring take the danger tone.
+   * @default false
+   */
+  invalid?: boolean;
+};
+
+/**
+ * A switch. Alone (no children) it takes `switchHitSlop`, so a finger gets 44 points; with
+ * children it is a row with its label, and the row is the target. The children are read where the
+ * switch is drawn, so a label that arrives or leaves after mount moves the switch between the two.
+ */
+export function Switch(props: SwitchProps) {
+  const [, rest] = split(props, [
+    "id",
+    "class",
+    "size",
+    "invalid",
+    "checked",
+    "children",
+    "trackClass",
+    "trackStyle",
+    "thumbClass",
+    "thumbStyle",
+    "hitSlop",
+    "focusVisibleStyle",
+    "disabledStyle",
+    "accessibilityLabel",
+  ]);
+  const size = () => props.size ?? "default";
+  const field = joinFieldState({
+    invalid: () => !!props.invalid,
+    disabled: () => !!props.disabled,
+  });
+  // The shell owns the value as well, so an uncontrolled `<Switch />` flips like a controlled one.
+  const own = signal(false);
+  const checked = () => props.checked ?? own();
+  const report = (next: boolean, details: ChangeDetails) => {
+    if (!field.disabled() && checked() !== next) selectionHaptic();
+    if (props.checked == null) own.set(next);
+    props.onCheckedChange?.(next, details);
+  };
+  const change: NonNullable<BaseSwitchProps["onChange"]> = (event) => {
+    report(event.checked, baseChange());
+  };
+  const control = useFieldControl(props, {
+    press: () => {
+      if (field.disabled()) return;
+      report(!checked(), { reason: "press" });
+    },
+  });
+  const look = switchLook(checked, {
+    size: () => props.size,
+    disabled: field.disabled,
+    disabledSurface: props.disabledStyle == null,
+    invalid: field.invalid,
+  });
+  return (
+    <>
+      {(() => {
+        // Read once, here where the switch and its label are drawn (`button.tsx` reads in the same
+        // shape): the read is what the row below is built from, so a label added or dropped after
+        // mount rebuilds it — the hit slop and the ring follow, instead of being fixed at mount.
+        const kids = props.children;
+        const alone = kids == null;
+        const ring = () =>
+          choiceInvalidFocus(
+            field.invalid(),
+            alone ? switchFocusStyle(size()) : feedback.focusRing(),
+          );
+        return (
+          <BaseSwitch
+            {...rest}
+            // The switch is the knob's `group`: the pointer over the label grows it as over the track.
+            class={joinClass(
+              [
+                "group",
+                inkClass(colors.foreground),
+                lookClasses(ring(), "focus-visible").class,
+                lookClasses(look.disabledStyle, "disabled").class,
+              ]
+                .filter(Boolean)
+                .join(" "),
+              props.class,
+            )}
+            checked={checked()}
+            onChange={change}
+            disabled={field.disabled()}
+            accessibilityLabel={control.label()}
+            accessibilityDescribedBy={control.describedBy()}
+            hitSlop={props.hitSlop ?? (alone ? switchHitSlop(size()) : undefined)}
+            focusVisibleStyle={[lookClasses(ring()).rest, props.focusVisibleStyle ?? null]}
+            disabledStyle={props.disabledStyle ?? null}
+            trackClass={joinClass(look.trackClass, props.trackClass)}
+            trackStyle={[look.trackStyle, props.trackStyle ?? null]}
+            thumbClass={joinClass(look.thumbClass, props.thumbClass)}
+            thumbStyle={[look.thumbStyle, props.thumbStyle ?? null]}
+          >
+            {alone ? null : <AsText>{kids}</AsText>}
+          </BaseSwitch>
+        );
+      })()}
+    </>
+  );
+}
+
+/** A switch's track and knob, in points. */
+interface SwitchGeometry {
+  /** The track's outer width. */
+  width: number;
+  /** The track's outer height. */
+  height: number;
+  /** The track's border, on every side. */
+  border: number;
+  /** The track's padding, between its border and the knob, on every side. */
+  inset: number;
+  /** The knob's diameter (or width when oval). */
+  knob: number;
+  /** The knob's height when oval (defaults to `knob` for a circular knob). */
+  knobHeight?: number;
+}
+
+/** Distance from the track's inner border edge to the knob's leading and top edges. */
+const knobOffset = (g: SwitchGeometry, border: number = g.border): number =>
+  (g.height - (g.knobHeight ?? g.knob)) / 2 - border;
+
+/**
+ * How far the knob travels from off to on. Off, it rests at the start of the
+ * track's content box, `border + inset` from the leading edge; on, it must
+ * end the same `border + inset` from the trailing edge. So it travels the
+ * width less the knob and that gap at both ends.
+ */
+const knobTravel = (g: SwitchGeometry): number => g.width - 2 * (g.border + g.inset) - g.knob;
+
+/**
+ * How far presses count past a switch whose track makes up its height, so a
+ * finger gets `size.hit` points on each axis without the track looking
+ * bigger.
+ */
+function switchSlop(
+  g: SwitchGeometry,
+  hit: number,
+): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
+  const v = Math.max(0, (hit - g.height) / 2);
+  const h = Math.max(0, (hit - g.width) / 2);
+  return { top: v, bottom: v, left: h, right: h };
+}
+
+/** Options accepted by {@link switchLook}. */
+interface SwitchLookOptions {
+  /** Switch size (`default` or `sm`, reactive or static). */
+  size?: Live<SwitchSize | undefined>;
+  /** Whether the switch is disabled (either a boolean or reactive getter). */
+  disabled?: Live<boolean>;
+  /**
+   * Whether the theme's disabled surface (`feedback.disabled`) replaces the track and knob when
+   * disabled. Defaults to true; set false when an enclosing row (such as `listRow`) already dims the
+   * whole row.
+   */
+  disabledSurface?: boolean;
+  /** Rejected by the app: the track's edge takes the danger tone. */
+  invalid?: Live<boolean>;
+}
+
 /** The props `switchLook` gives a `Switch`. */
-export interface SwitchLook {
+interface SwitchLook {
   /** Mirrors the track right to left, so the knob rests at the start there. */
   readonly trackClass: string;
   readonly trackStyle: ViewStyle;
   readonly thumbClass: string;
   readonly thumbStyle: ViewStyle;
+  /** Root disabled opacity when the theme dims rather than replacing the disabled surface
+   * (`feedback.disabled`). */
+  readonly disabledStyle: ViewStyle;
 }
 
-/**
- * How much track the library's circle keeps around its knob, on every side: a 1-point border and 1
- * point of padding, so the track stands 4 points taller than the knob and 2 × knob + 4 long
- * (`docs/specs/theme-contract-v2.md` §12 M1).
- */
-const CIRCLE_ROOM = 4;
-
-/** How a family's knob answers a hover, a press and the open state. */
-type KnobFeedback = "none" | "expand" | "stretch";
-
-/**
- * The library's own switch: a circle's knob at the theme's `icon.md` (`icon.sm` for `sm`), and a
- * track that is that knob plus `CIRCLE_ROOM` on every side. Only the outline is the family's.
- */
-interface CircleShape {
-  readonly kind: "circle";
-  /** The track's outline off, and on. */
-  border: number;
-  onBorder: number;
-}
-
-/**
- * A form that brings its own switch: the track and knob in points, the same at either size, so the
- * pixels do not ride on the library's scales at all (a form's official numbers,
- * `docs/specs/theme-contract-v2.md` §4). A form that publishes no desktop density states its
- * numbers once per tier (`Tiered<RecipeShape>`) — WinUI's switch has one, Material's does not.
- */
-interface RecipeShape {
-  readonly kind: "recipe";
-  width: number;
-  height: number;
-  border: number;
-  onBorder: number;
-  knob: number;
-  onKnob: number;
-  knobHover: number;
-  knobPressedWidth: number;
-  knobPressedHeight: number;
-  knobFeedback: KnobFeedback;
-}
-
-type SwitchShape = CircleShape | RecipeShape;
-
-// M3 Switch: 52x32 track, 2dp off / 0dp on outline, the 16dp knob 24dp open and 28dp pressed, no hover growth (_md-comp-switch.scss:47-65 v34.0.21 / SwitchTokens.kt). M3 gives the switch no density, so the desktop numbers are the library's own one step down: 40x24, the knob 16 open 20 and 22 pressed, and a 1-point outline (M3's 2dp against a track a quarter shorter; `docs/decisions/0003-material-desktop-tier.md`).
-const materialSwitch: Tiered<RecipeShape> = {
-  pointer: {
-    kind: "recipe",
-    width: 40,
-    height: 24,
-    border: 1,
-    onBorder: 0,
-    knob: 16,
-    onKnob: 20,
-    knobHover: 16,
-    knobPressedWidth: 22,
-    knobPressedHeight: 22,
-    knobFeedback: "expand",
-  },
-  touch: {
-    kind: "recipe",
-    width: 52,
-    height: 32,
-    border: 2,
-    onBorder: 0,
-    knob: 16,
-    onKnob: 24,
-    knobHover: 16,
-    knobPressedWidth: 28,
-    knobPressedHeight: 28,
-    knobFeedback: "expand",
-  },
-};
-
-// WinUI 3 ToggleSwitch: 40x20 track, 1px off / 0px on stroke, the 12px knob 14px hover and 17x14 pressed (ToggleSwitch_themeresources.xaml:5,6,130,269,312,315 in winui3/release/2.7.0). WinUI 3 publishes one density, so one recipe serves both tiers.
-const winuiSwitch: RecipeShape = {
-  kind: "recipe",
-  width: 40,
-  height: 20,
-  border: 1,
-  onBorder: 0,
-  knob: 12,
-  onKnob: 12,
-  knobHover: 14,
-  knobPressedWidth: 17,
-  knobPressedHeight: 14,
-  knobFeedback: "stretch",
-};
-
-/**
- * A switch's look: a switch is always a circle (the library's disc,
- * `docs/specs/theme-contract-v2.md` §11.4), so the form the theme's `handle` names picks the family
- * whose switch the theme is — the library's own on `circle`, WinUI's stretching one on `ring`.
- * M3's growing knob has no form of its own (material's slider handle is the library's circle, #367):
- * it rides on the `tint` track, the filled M3 track only material paints.
- */
-/** The shape this theme's switch draws on this screen's tier: a recipe stated per tier takes this one. */
-function switchShape(): SwitchShape {
-  if (handleLook(control().handle).form === "ring") return winuiSwitch;
-  if (control().track === "tint") return materialSwitch[tier];
-  return { kind: "circle", border: 1, onBorder: 1 };
-}
-
+/** A switch's geometry with every number its states need, resolved for this tier. */
 interface ResolvedSwitchGeometry extends SwitchGeometry {
-  onBorder: number;
-  onKnob: number;
-  knobHover: number;
-  knobPressedWidth: number;
-  knobPressedHeight: number;
-  knobFeedback: KnobFeedback;
+  /** The knob's height, where a theme states one apart from its width. */
+  readonly knobHeight: number;
+  readonly onBorder: number;
+  readonly onKnobWidth: number;
+  readonly onKnobHeight: number;
+  readonly knobPressedWidth: number;
+  readonly knobPressedHeight: number;
+  readonly knobHoverWidth: number;
+  readonly knobHoverHeight: number;
+  /** The knob's opacity while held (1: it stays opaque). */
+  readonly knobPressedOpacity: number;
 }
 
-/** The track and knob of a size: the library's circle from the icon scale, a recipe from itself (or the terminal). */
+/**
+ * The track and knob of a size: the theme's `switch` recipe at this tier, or the terminal's own —
+ * a shell's switch is its grid's, whatever the theme says. A small switch scales the knob's press
+ * by the knob's own shrink, so a theme whose small knob is its knob keeps its feedback.
+ */
 function geometry(size: SwitchSize): ResolvedSwitchGeometry {
-  if (terminal)
-    return {
-      width: 5 * TERMINAL_COLUMN,
-      height: TERMINAL_ROW,
-      border: 1,
-      inset: 0,
-      knob: TERMINAL_ROW,
-      onBorder: 1,
-      onKnob: TERMINAL_ROW,
-      knobHover: TERMINAL_ROW,
-      knobPressedWidth: TERMINAL_ROW,
-      knobPressedHeight: TERMINAL_ROW,
-      knobFeedback: "none",
-    };
-  const shape = switchShape();
-  if (shape.kind === "recipe")
-    return {
-      width: shape.width,
-      height: shape.height,
-      border: shape.border,
-      inset: Math.max(0, (shape.height - shape.knob) / 2 - shape.border),
-      knob: shape.knob,
-      onBorder: shape.onBorder,
-      onKnob: shape.onKnob,
-      knobHover: shape.knobHover,
-      knobPressedWidth: shape.knobPressedWidth,
-      knobPressedHeight: shape.knobPressedHeight,
-      knobFeedback: shape.knobFeedback,
-    };
-  const knob = size === "sm" ? iconSize.sm : iconSize.md;
-  const height = knob + CIRCLE_ROOM;
+  if (terminal) return terminalGeometry();
+  const look = control("switch");
+  const small = size === "sm";
+  const knob = small ? look.knobSmallWidth : look.knobWidth;
+  const knobHeight = small ? look.knobSmallHeight : look.knobHeight;
+  const ratioW = knob / look.knobWidth;
+  const ratioH = knobHeight / look.knobHeight;
+  const border = look.edge.off;
+  const height = small ? look.smallHeight : look.height;
   return {
-    width: height + knob,
+    width: small ? look.smallWidth : look.width,
     height,
-    border: shape.border,
-    inset: Math.max(0, (height - knob) / 2 - shape.border),
+    border,
+    inset: Math.max(0, (height - knobHeight) / 2 - border),
     knob,
-    onBorder: shape.onBorder,
-    onKnob: knob,
-    knobHover: knob,
-    knobPressedWidth: knob,
-    knobPressedHeight: knob,
-    knobFeedback: "none",
+    knobHeight,
+    onBorder: look.edge.on,
+    onKnobWidth: look.knobOnWidth * ratioW,
+    onKnobHeight: look.knobOnHeight * ratioH,
+    knobPressedWidth: look.knobPressedWidth * ratioW,
+    knobPressedHeight: look.knobPressedHeight * ratioH,
+    knobHoverWidth: look.knobHoverWidth * ratioW,
+    knobHoverHeight: look.knobHoverHeight * ratioH,
+    knobPressedOpacity: look.knobPressedOpacity,
   };
 }
 
 /**
- * A switch's knob: the `knob` layer, and on an open switch its checked state — the fill, the edge
- * and the gradient the theme states in `checked-*`, which a field it leaves out keeps from the
- * unchecked knob.
+ * A switch's knob: the `switch` recipe's knob style, the theme stating an open switch's background,
+ * edge and gradient in its own words (a field it leaves out keeps the unchecked knob's).
  */
 function knobLook(on: boolean): ViewStyle {
-  const checked: ViewStyle = { ...finish.knob };
-  if (!on) return checked;
-  const background = finish.knob.checkedBackground;
-  if (background !== undefined) checked.backgroundColor = background;
-  const border = finish.knob.checkedBorderColor;
-  if (border !== undefined) checked.borderColor = border;
-  const gradient = finish.knob.checkedGradient;
-  if (gradient === null) delete checked.backgroundImage;
-  else if (gradient !== undefined) checked.backgroundImage = gradient;
-  return checked;
+  const look = control("switch");
+  const face = look.knobFace(on);
+  const style = look.knobStyle(on);
+  if (face?.kind !== "surface") return style;
+  // A knob that wears a surface takes the whole of it, and a recipe without a gradient of its own
+  // keeps the surface's.
+  const gradient = style.backgroundImage === "none" ? face.style.backgroundImage : undefined;
+  return { ...face.style, ...style, ...(gradient ? { backgroundImage: gradient } : {}) };
 }
 
 /**
- * The knob's size feedback, as transform classes: the knob's box never takes a new size, so a
- * hover, a press and the open state scale it — built from the geometry, so a family that brings a
- * recipe and the library's circle take the same path.
- * A knob that stretches (WinUI) reaches toward the track's centre as it grows: a `shift` past the
- * box it grew from, and `travel - shift` back once it is open — the same pixels as today's box,
- * without moving `transformOrigin`, which a press would jump.
+ * The knob's feedback, as classes: the knob's box never takes a new size, so the open state, the
+ * pointer over the switch and a press scale it about its centre — built from the geometry, so a
+ * family that brings a recipe and the library's circle take the same path. A size the theme leaves
+ * at rest writes no class. A held knob may also turn clear (`pressedOpacity`), the lift of a
+ * Liquid Glass knob.
+ * A press never moves the knob off its place: on a desktop the press's `active:` ends a frame or
+ * more before the new value arrives, so a knob that reached toward the track's centre would spring
+ * back before it travels — a stall. A grow about the centre leaves the travel one glide.
  */
-function knobFeedbackClasses(g: ResolvedSwitchGeometry, travel: number): string[] {
-  if (g.knobFeedback === "none") return [];
+function knobFeedbackClasses(g: ResolvedSwitchGeometry, disabled: boolean): string[] {
   /** A size as a scale of the knob's box, to four places (a whole number of points fits). */
   const of = (size: number) => Number((size / g.knob).toFixed(4));
-  /** Both axes together as `scale`, apart as `scale-x` and `scale-y`. */
+  /** A height as a scale of the knob's box. */
+  const ofH = (size: number) => Number((size / g.knobHeight).toFixed(4));
+  /** Both axes together as `scale`, apart as `scale-x` and `scale-y`; none at rest. */
   const scale = (w: number, h: number): string[] =>
-    w === h ? [`scale-[${of(w)}]`] : [`scale-x-[${of(w)}]`, `scale-y-[${of(h)}]`];
+    of(w) === 1 && ofH(h) === 1
+      ? []
+      : of(w) === ofH(h)
+        ? [`scale-[${of(w)}]`]
+        : [`scale-x-[${of(w)}]`, `scale-y-[${ofH(h)}]`];
   const under = (variant: string, utilities: string[]): string[] =>
     utilities.map((utility) => `${variant}:${utility}`);
-  const pressed = under("active", scale(g.knobPressedWidth, g.knobPressedHeight));
-  if (g.knobFeedback === "expand") {
-    return [...under("checked", scale(g.onKnob, g.onKnob)), ...pressed];
-  }
-  const shift = (g.knobPressedWidth - g.knobHover) / 2;
-  return [
-    ...under("hover", scale(g.knobHover, g.knobHover)),
-    ...pressed,
-    ...under("active", [`translate-x-[${shift}px]`]),
-    ...under("checked:active", [`translate-x-[${travel - shift}px]`]),
-  ];
+  const live = disabled
+    ? []
+    : [
+        ...under("group-hover", scale(g.knobHoverWidth, g.knobHoverHeight)),
+        ...under("active", scale(g.knobPressedWidth, g.knobPressedHeight)),
+        ...(g.knobPressedOpacity === 1 ? [] : [`active:opacity-[${g.knobPressedOpacity}]`]),
+      ];
+  return [...under("checked", scale(g.onKnobWidth, g.onKnobHeight)), ...live];
 }
 
 /**
- * The gallery's switch, as the props of `Switch`'s parts (spread them:
+ * NSH Gallery's switch, as the props of `Switch`'s parts (spread them:
  * `<Switch {...switchLook(() => on())}>`): track, knob geometry, border, and
- * hover/press knob feedback come from the family the theme's `control()` names (`switchShape`)
- * and from its `track`. `on` is the
+ * hover/press knob feedback come from the theme's `switch.*` slots (`geometry`). `on` is the
  * value the app owns: the knob follows it, from a press or from elsewhere.
  *
  * The knob's box stays one size; its travel and its hover/press growth are CSS classes, so a
- * spring or a timing role in the theme paces them and no layout property moves. NSH animates a
+ * timing role in the theme paces them and no layout property moves. NSH animates a
  * view's translate and scale as one transform, so one transition carries both: `motion.fast`.
  */
-export function switchLook(on: () => boolean, size: SwitchSize = "default"): SwitchLook {
+function switchLook(
+  on: () => boolean,
+  sizeOrOptions: SwitchSize | SwitchLookOptions = "default",
+): SwitchLook {
+  const options: SwitchLookOptions =
+    typeof sizeOrOptions === "string" ? { size: sizeOrOptions } : sizeOrOptions;
+  const resolveSize = (): SwitchSize => read(options.size) ?? "default";
+  const isDisabled = () => !!read(options.disabled);
+  const disabledSurface = options.disabledSurface ?? true;
+  /** What this switch is now: its geometry, value, look and the states that carry no variant. */
+  const face = () => {
+    const g = geometry(resolveSize());
+    const checked = on();
+    const off = feedback.disabled;
+    const offSurface = disabledSurface && isDisabled() && off.replaceFace;
+    // A switch has no invalid variant: its edge turns while invalid, and an open one stays
+    // destructive rather than taking its checked edge.
+    const invalid = !!read(options.invalid) && !offSurface;
+    return { g, checked, off, offSurface, invalid };
+  };
+
   return {
     // The knob sits at the track's physical left (`left`, which keeps its
     // side) and travels right; right to left the whole track is mirrored, so
     // it rests at the start and springs toward the end in either direction.
-    trackClass: "rtl:-scale-x-100",
+    get trackClass(): string {
+      const { g, off, offSurface, invalid } = face();
+      const look = control("switch");
+      const disabledEdge = off.style.borderColor;
+      const classes = [
+        "rtl:-scale-x-100",
+        lookClasses({
+          borderRadius: g.height / 2,
+          backgroundColor: look.trackOffFace,
+          borderWidth: g.border,
+          borderColor: invalid ? colors.destructive : (look.edge.color ?? "transparent"),
+        }).class,
+      ];
+      if (!offSurface && !invalid)
+        classes.push(
+          lookClasses(
+            {
+              backgroundColor: surface("accent").style.backgroundColor,
+              borderWidth: g.onBorder,
+              borderColor: surface("fill").style.borderColor,
+            },
+            "checked",
+          ).class,
+        );
+      if (offSurface)
+        classes.push(
+          lookClasses(
+            {
+              backgroundColor: off.style.backgroundColor ?? colors.muted,
+              borderWidth: g.border,
+              borderColor: alpha(
+                (typeof disabledEdge === "string" ? disabledEdge : undefined) ??
+                  look.edge.color ??
+                  colors.input,
+                off.contentOpacity,
+              ),
+            },
+            "disabled",
+          ).class,
+        );
+      return classes.filter(Boolean).join(" ");
+    },
     get trackStyle(): ViewStyle {
-      const g = geometry(size);
-      const checked = on();
+      const { g, checked, offSurface } = face();
       return {
-        width: g.width,
-        height: g.height,
-        borderRadius: g.height / 2,
-        padding: g.inset,
-        backgroundColor: checked ? finish.fill.backgroundColor : colors.track,
-        borderWidth: checked ? g.onBorder : g.border,
-        borderColor: checked ? finish.fill.borderColor : finish.inset.borderColor,
-        boxShadow: checked ? finish.fill.boxShadow : finish.inset.boxShadow,
+        ...lookClasses({ width: g.width, height: g.height, padding: g.inset }).rest,
+        boxShadow: offSurface ? "none" : checked ? surfaceShadow("fill") : surfaceShadow("inset"),
         transitionProperty: reduceMotion() ? "none" : "background-color, border-color, box-shadow",
         ...cssMotion(motion.fast),
       };
     },
     get thumbClass(): string {
-      const g = geometry(size);
+      const { g, offSurface } = face();
       const travel = knobTravel(g);
-      return [`checked:translate-x-[${travel}px]`, ...knobFeedbackClasses(g, travel)].join(" ");
+      const classes = [
+        `checked:translate-x-[${travel}px]`,
+        ...knobFeedbackClasses(g, isDisabled()),
+      ];
+      const off = knobLook(false);
+      classes.push(
+        lookClasses({
+          borderRadius: Math.min(g.knob, g.knobHeight) / 2,
+          backgroundColor: off.backgroundColor,
+          borderColor: offSurface ? "transparent" : off.borderColor,
+          borderWidth: offSurface
+            ? g.border
+            : off.borderColor !== undefined && off.borderColor !== "transparent"
+              ? stroke.control
+              : 0,
+        }).class,
+      );
+      if (!offSurface) {
+        const on = knobLook(true);
+        classes.push(
+          lookClasses(
+            {
+              backgroundColor: on.backgroundColor,
+              borderColor: on.borderColor,
+              borderWidth:
+                on.borderColor !== undefined && on.borderColor !== "transparent"
+                  ? stroke.control
+                  : 0,
+            },
+            "checked",
+          ).class,
+        );
+      }
+      if (offSurface)
+        classes.push(
+          lookClasses(
+            { backgroundColor: feedback.disabled.ink, borderColor: "transparent" },
+            "disabled",
+          ).class,
+        );
+      return classes.filter(Boolean).join(" ");
     },
     get thumbStyle(): ViewStyle {
-      const g = geometry(size);
-      const checked = on();
-      const border = checked ? g.onBorder : g.border;
-      const offset = g.height / 2 - border - g.knob / 2;
+      const { g, checked, offSurface } = face();
+      const border = offSurface ? g.border : checked ? g.onBorder : g.border;
+      const pad = knobOffset(g, border);
+      const knob = offSurface
+        ? ({ boxShadow: "none", backgroundImage: "none" } as ViewStyle)
+        : knobLook(checked);
       return {
-        position: "absolute",
-        // physical: the knob's travel is a translateX from the track's left edge, and transforms do not mirror.
-        left: offset,
-        top: offset,
-        width: g.knob,
-        height: g.knob,
-        borderRadius: g.knob / 2,
-        borderWidth: stroke.control,
-        ...knobLook(checked),
-        transitionProperty: reduceMotion() ? "none" : "transform",
-        ...cssMotion(motion.fast),
+        ...lookClasses({
+          position: "absolute",
+          left: pad,
+          top: pad,
+          width: g.knob,
+          height: g.knobHeight,
+        }).rest,
+        backgroundImage: knob.backgroundImage,
+        boxShadow: knob.boxShadow,
+        transitionProperty: reduceMotion() ? "none" : "transform, opacity",
+        ...cssMotion(motion.indicatorGlide.timing, motion.indicatorGlide.spring),
       };
     },
+    get disabledStyle(): ViewStyle {
+      return disabledFade();
+    },
   };
+}
+
+/** Capsule focus ring matching the switch track (for a standalone switch). */
+function switchFocusStyle(size: SwitchSize = "default"): ViewStyle {
+  return { borderRadius: geometry(size).height / 2, ...feedback.focusRing() };
 }
 
 /**
@@ -314,45 +498,31 @@ export function switchLook(on: () => boolean, size: SwitchSize = "default"): Swi
  * label: the row is the target, and a slop would reach into the rows next
  * to it, which take presses before it where they overlap.
  */
-export function switchHitSlop(
+function switchHitSlop(
   size: SwitchSize = "default",
 ): { top: number; bottom: number; left: number; right: number } | undefined {
   const hit = hitTarget();
   return terminal || hit <= 0 ? undefined : switchSlop(geometry(size), hit);
 }
 
-/**
- * `nsh/base`'s Switch in the look of `switchLook`. Every base prop passes through; `trackClass`,
- * `trackStyle` and `thumbStyle` go over the look's.
- */
-export type SwitchProps = BaseSwitchProps & {
-  /** Its size on a touch screen (default `default`); read once, as `switchLook` does. */
-  size?: SwitchSize;
-};
+// Terminal
 
-/**
- * A switch. Alone (no children) it takes `switchHitSlop`, so a finger gets 44 points; with
- * children it is a row with its label, and the row is the target.
- */
-export function Switch(props: SwitchProps) {
-  const [, rest] = split(props, [
-    "size",
-    "trackClass",
-    "trackStyle",
-    "thumbClass",
-    "thumbStyle",
-    "hitSlop",
-  ]);
-  const size = props.size ?? "default";
-  const look = switchLook(() => props.checked ?? false, size);
-  return (
-    <BaseSwitch
-      {...rest}
-      hitSlop={props.hitSlop ?? (props.children == null ? switchHitSlop(size) : undefined)}
-      trackClass={joinClass(look.trackClass, props.trackClass)}
-      trackStyle={[look.trackStyle, props.trackStyle ?? null]}
-      thumbClass={joinClass(look.thumbClass, props.thumbClass)}
-      thumbStyle={[look.thumbStyle, props.thumbStyle ?? null]}
-    />
-  );
+/** A shell's switch is the character grid's: five columns by one row, whatever the theme says. */
+function terminalGeometry(): ResolvedSwitchGeometry {
+  return {
+    width: 5 * TERMINAL_COLUMN,
+    height: TERMINAL_ROW,
+    border: 1,
+    inset: 0,
+    knob: TERMINAL_ROW,
+    knobHeight: TERMINAL_ROW,
+    onBorder: 1,
+    onKnobWidth: TERMINAL_ROW,
+    onKnobHeight: TERMINAL_ROW,
+    knobPressedWidth: TERMINAL_ROW,
+    knobPressedHeight: TERMINAL_ROW,
+    knobHoverWidth: TERMINAL_ROW,
+    knobHoverHeight: TERMINAL_ROW,
+    knobPressedOpacity: 1,
+  };
 }

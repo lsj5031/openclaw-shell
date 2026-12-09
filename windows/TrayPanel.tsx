@@ -9,16 +9,16 @@ import { Logo } from "../lib/ui/logo-mark";
 import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import type { ViewStyle } from "nsh";
 
-import { colors, focusRing, font, fontFamily, stroke } from "../lib/ui/theme";
-import { enter } from "../lib/ui/motion";
-import { pressSink, pressTransition } from "../lib/ui/press";
+import { Button } from "../components/ui/button";
+import { colors, font, stroke } from "../lib/ui/theme";
+import { enter } from "../lib/ui/enter";
 import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile, restartNode } from "../lib/state";
 
 function tone(state: string) {
   if (state === "idle" || state === "off") return "neutral" as const;
-  if (state === "ready") return "up" as const;
+  if (state === "ready") return "success" as const;
   if (state === "connecting" || state === "reconnecting" || state === "waiting-approval")
-    return "warn" as const;
+    return "warning" as const;
   return "destructive" as const;
 }
 
@@ -43,39 +43,14 @@ function Row(props: { label: string; detail: string; state: string }) {
 }
 
 function Action(props: { label: string; onPress: () => void; primary?: boolean }) {
-  const sink = pressSink();
   return (
-    <View
-      role="button"
-      accessibilityLabel={props.label}
-      onPress={props.onPress}
-      focusable
-      style={{
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderRadius: 8,
-        alignItems: "center",
-        backgroundColor: props.primary ? colors.foreground : colors.sidebarAccent,
-        ...pressTransition("background-color, opacity"),
-      }}
-      hoverStyle={{ opacity: 0.9 }}
-      activeStyle={[sink.activeStyle, { opacity: 0.78 }]}
-      focusVisibleStyle={focusRing()}
-    >
-      <Text
-        style={{
-          fontSize: 12,
-          fontWeight: font.weight("label"),
-          color: props.primary ? colors.background : colors.foreground,
-        }}
-      >
-        {props.label}
-      </Text>
-    </View>
+    <Button variant={props.primary ? "default" : "secondary"} onPress={props.onPress}>
+      {props.label}
+    </Button>
   );
 }
 
-const rootFont = { fontFamily } as unknown as ViewStyle;
+const rootFont = () => ({ fontFamily: font.sans }) as unknown as ViewStyle;
 
 export function TrayPanel() {
   const win = currentWindow();
@@ -95,7 +70,7 @@ export function TrayPanel() {
           padding: 14,
           gap: 10,
           backgroundColor: colors.background,
-          ...rootFont,
+          ...rootFont(),
           borderWidth: stroke.hairline,
           borderColor: colors.line,
         },
@@ -125,18 +100,9 @@ export function TrayPanel() {
           label={!config().nodeEnabled ? "Turn node on" : nodeState() === "ready" ? "Restart node" : "Retry node"}
           onPress={() => { restartNode(); close(); }}
         />
-        <View
-          role="button"
-          accessibilityLabel="Quit OpenClaw Shell"
-          onPress={() => Application.quit()}
-          focusable
-          style={{ paddingVertical: 9, paddingHorizontal: 10, borderRadius: 6, ...pressTransition("background-color, opacity") }}
-          hoverStyle={{ backgroundColor: colors.sidebarAccent }}
-          activeStyle={{ opacity: 0.7 }}
-          focusVisibleStyle={focusRing()}
-        >
-          <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Quit</Text>
-        </View>
+        <Button size="sm" variant="ghost" accessibilityLabel="Quit OpenClaw Shell" onPress={() => Application.quit()}>
+          Quit
+        </Button>
       </View>
     </View>
   );

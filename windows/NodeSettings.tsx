@@ -1,15 +1,15 @@
 import { Text, View, effect, signal } from "nsh";
 import { Switch } from "../components/ui/switch";
 import { config, patchConfig, reloadConfig } from "../lib/state";
-import { colors, focusRing, font } from "../lib/ui/theme";
+import { colors, font } from "../lib/ui/theme";
 
 const switchRow = {
-  flexDirection: "row-reverse",
+  flexDirection: "row",
   alignItems: "center",
   justifyContent: "space-between",
+  gap: 12,
   minHeight: 36,
   paddingHorizontal: 4,
-  borderRadius: 6,
 } as const;
 
 /** What the node lets a paired gateway do on this PC. */
@@ -21,36 +21,34 @@ export function NodeSettings(props: { open: boolean }) {
   });
   return (
     <View style={{ gap: 4 }}>
-      <Switch
-        accessibilityLabel="Remote commands"
-        checked={config().allowAllCommands}
-        onChange={({ checked }) => {
-          const saved = patchConfig({ allowAllCommands: checked });
-          error.set(saved ? "" : "Couldn’t save the remote commands setting.");
-        }}
-        style={switchRow}
-        focusVisibleStyle={focusRing()}
-      >
+      <View style={switchRow}>
         <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Remote commands</Text>
-      </Switch>
+        <Switch
+          accessibilityLabel="Remote commands"
+          checked={config().allowAllCommands}
+          onCheckedChange={(checked) => {
+            const saved = patchConfig({ allowAllCommands: checked });
+            error.set(saved ? "" : "Couldn’t save the remote commands setting.");
+          }}
+        />
+      </View>
       <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
         Any paired gateway can run commands as your Windows user. Enable only for gateways you trust.
       </Text>
       <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
         {config().tierB ? "When off, your saved executable allowlist applies." : "When off, only device info, status, and notifications are available."}
       </Text>
-      <Switch
-        accessibilityLabel="Run shell commands"
-        checked={config().allowShellInterpreters}
-        onChange={({ checked }) => {
-          const saved = patchConfig({ allowShellInterpreters: checked });
-          error.set(saved ? "" : "Couldn’t save the shell commands setting.");
-        }}
-        style={{ ...switchRow, marginTop: 8 }}
-        focusVisibleStyle={focusRing()}
-      >
+      <View style={{ ...switchRow, marginTop: 8 }}>
         <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Run shell commands</Text>
-      </Switch>
+        <Switch
+          accessibilityLabel="Run shell commands"
+          checked={config().allowShellInterpreters}
+          onCheckedChange={(checked) => {
+            const saved = patchConfig({ allowShellInterpreters: checked });
+            error.set(saved ? "" : "Couldn’t save the shell commands setting.");
+          }}
+        />
+      </View>
       <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
         On, a paired gateway can run cmd.exe, PowerShell or WSL commands as your Windows user. This applies to the next command; a running one is not stopped.
       </Text>
