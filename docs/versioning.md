@@ -1,0 +1,1 @@
+`version.json` is the only version source: `node tools/version.ts --write` copies it into `nsh.json` (version and build), `Cargo.toml` and `package.json`, and `node tools/version.ts` exits 1 and names each file that disagrees.
