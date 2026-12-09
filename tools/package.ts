@@ -97,8 +97,6 @@ export function upgrade(options: UpgradeOptions): UpgradeResult {
   log(`package: keeping ${stateDir}`);
   // Refusal happens here, before anything is built or deleted.
   const kept = copy(stateDir, backupDir);
-  fs.writeFileSync(path.join(backupDir, "..", "openclaw-shell-state-manifest.txt"),
-    [...kept].map(([name, hash]) => `${hash}  ${name}`).join("\n") + "\n");
 
   let code: number | null = null;
   let failure: unknown = null;
@@ -130,13 +128,14 @@ function argument(args: string[], name: string): string | undefined {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   const args = process.argv.slice(2);
   const stateDir = path.resolve(argument(args, "--state") ?? path.join(outputDir, "state"));
-  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-shell-state-"));
   if (args.includes("--dry-run")) {
     const files = fs.existsSync(stateDir) ? manifest(stateDir) : new Map<string, string>();
     console.log(`package: state ${stateDir}`);
     console.log(`package: ${files.size} files would be kept`);
     for (const name of files.keys()) console.log(`  ${name}`);
   } else {
+    // One folder per run, in the temp directory: outside anything nsh rebuilds.
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-shell-state-"));
     try {
       upgrade({
         stateDir,
