@@ -4,6 +4,10 @@
 export const PROTOCOL = 4;
 export const APP_VERSION = "0.1.0";
 
+/** The strings the companion tray sends. The v3 payload lower-cases both. */
+export const PLATFORM = "windows";
+export const PLATFORM_FAMILY = "Windows";
+
 export const OPERATOR_SCOPES = ["operator.admin", "operator.pairing"] as const;
 export const OPERATOR_CAPS = [
   "exec-approvals",
@@ -230,8 +234,8 @@ export function connectParams(opts: {
     client: {
       id: clientId,
       version: APP_VERSION,
-      platform: "win32",
-      deviceFamily: "windows",
+      platform: PLATFORM,
+      deviceFamily: PLATFORM_FAMILY,
       mode,
       displayName: opts.displayName,
     },
@@ -270,8 +274,8 @@ export function payloadFor(
     signedAt: challenge.ts,
     token: credential.value,
     nonce: challenge.nonce,
-    platform: "win32",
-    deviceFamily: "windows",
+    platform: PLATFORM,
+    deviceFamily: PLATFORM_FAMILY,
     v2,
   });
 }

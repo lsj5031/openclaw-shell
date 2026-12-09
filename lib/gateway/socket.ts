@@ -3,7 +3,6 @@
 
 import { Profile } from "openclaw-shell/native";
 import {
-  PROTOCOL,
   connectParams,
   payloadFor,
   transportProblem,
@@ -26,6 +25,8 @@ export interface SocketHooks {
   onHello: (hello: Record<string, unknown>) => void;
   onEvent: (event: string, payload: unknown, socket: GatewaySocket, context: EventContext) => void;
   onIssuedToken: (token: string) => void;
+  /** Answers an inbound `type:"req"`. Without it, the socket returns an error. */
+  onRequest?: (method: string, params: unknown) => unknown;
   onLog?: (line: string) => void;
   sign?: (payload: string) => string;
 }
@@ -55,6 +56,13 @@ interface Pending {
 }
 
 const HANDSHAKE_TIMEOUT_MS = 12000;
+/** A ready socket sends an app-level ping after this much silence. */
+const KEEPALIVE_IDLE_MS = 30000;
+const KEEPALIVE_TIMEOUT_MS = 10000;
+/** Two unanswered pings retire the socket; one is tolerated. */
+const KEEPALIVE_MISSES = 2;
+/** The floor the gateway's own hello check accepts, and newer is fine. */
+export const MIN_PROTOCOL = 3;
 
 export class GatewaySocket {
   readonly role: Role;
@@ -68,6 +76,8 @@ export class GatewaySocket {
   private retriedExpiry = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private challengeTimer: ReturnType<typeof setTimeout> | null = null;
+  private keepaliveTimer: ReturnType<typeof setTimeout> | null = null;
+  private keepaliveMisses = 0;
 
   private url: string;
   private credentials: Credential[];
@@ -234,6 +244,10 @@ export class GatewaySocket {
         );
       return;
     }
+    if (message.type === "req") {
+      this.answerRequest(message);
+      return;
+    }
     if (message.type !== "event") return;
     if (message.event === "connect.challenge") {
       if (this.phase !== "challenge") return;
@@ -267,6 +281,74 @@ export class GatewaySocket {
     }
   }
 
+  /** Sends a reply frame. A closed socket has nothing to answer to. */
+  private reply(frame: Record<string, unknown>): void {
+    try {
+      if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(frame));
+    } catch {
+      /* the link is gone; the reconnect path reports it */
+    }
+  }
+
+  private answerRequest(message: any): void {
+    const id = message.id;
+    const method = message.method;
+    if (typeof id !== "string" || !id) return;
+    if (method === "ping") {
+      this.reply({ type: "res", id, ok: true, payload: { pong: true } });
+      return;
+    }
+    const failure = (code: string, text: string) =>
+      this.reply({ type: "res", id, ok: false, error: { code, message: text } });
+    if (typeof method !== "string" || !this.hooks.onRequest) {
+      failure("UNSUPPORTED_METHOD", `Unsupported request: ${String(method)}`);
+      return;
+    }
+    // Answer asynchronously; the promise always ends in one reply frame.
+    Promise.resolve()
+      .then(() => this.hooks.onRequest?.(method, message.params))
+      .then(
+        (payload) => this.reply({ type: "res", id, ok: true, payload: payload ?? {} }),
+        (error) => failure(
+          typeof error?.code === "string" ? error.code : "INVALID_REQUEST",
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+  }
+
+  private scheduleKeepalive(): void {
+    if (this.keepaliveTimer !== null) clearTimeout(this.keepaliveTimer);
+    this.keepaliveTimer = setTimeout(() => {
+      this.keepaliveTimer = null;
+      this.keepalive();
+    }, KEEPALIVE_IDLE_MS);
+  }
+
+  /** Any reply, including an error reply, proves the link still carries frames. */
+  private keepalive(): void {
+    if (this.phase !== "ready" || this.ws?.readyState !== 1) return;
+    this.sendRequest("ping", {}, KEEPALIVE_TIMEOUT_MS).then(
+      () => {
+        this.keepaliveMisses = 0;
+        this.scheduleKeepalive();
+      },
+      (error) => {
+        if (error instanceof GatewayError) {
+          this.keepaliveMisses = 0;
+          this.scheduleKeepalive();
+          return;
+        }
+        this.keepaliveMisses += 1;
+        this.hooks.onLog?.(`${this.role} keepalive missed (${this.keepaliveMisses})`);
+        if (this.keepaliveMisses >= KEEPALIVE_MISSES) {
+          this.retry("gateway stopped answering keepalives");
+          return;
+        }
+        this.scheduleKeepalive();
+      },
+    );
+  }
+
   private async sendConnect(challenge: Challenge, generation: number): Promise<void> {
     const credential = this.credentials[this.credIndex];
     if (!credential) {
@@ -298,11 +380,15 @@ export class GatewaySocket {
       return;
     }
     if (generation !== this.generation) return;
-    if (hello?.type !== "hello-ok" || hello.protocol !== PROTOCOL || hello.auth?.role !== this.role) {
+    // The gateway accepts its floor and newer versions; only an older hello fails.
+    if (hello?.type !== "hello-ok" || !Number.isSafeInteger(hello.protocol) ||
+        hello.protocol < MIN_PROTOCOL || hello.auth?.role !== this.role) {
       this.failHandshake("invalid hello for the requested protocol or role");
       return;
     }
     this.phase = "ready";
+    this.keepaliveMisses = 0;
+    this.scheduleKeepalive();
     this.attempt = 0;
     this.retriedExpiry = false;
     const issued = hello.auth.deviceToken;
@@ -361,6 +447,8 @@ export class GatewaySocket {
     this.generation += 1;
     this.phase = "closed";
     this.clearChallengeTimer();
+    if (this.keepaliveTimer !== null) clearTimeout(this.keepaliveTimer);
+    this.keepaliveTimer = null;
     if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     const stale = this.ws;
