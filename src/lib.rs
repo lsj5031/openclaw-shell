@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 
+mod acl;
 mod actions;
 mod artifacts;
 mod action_process;
@@ -144,6 +145,14 @@ fn identity_signing_key(identity: &Value) -> Result<ed25519_dalek::SigningKey, S
     Ok(ed25519_dalek::SigningKey::from_bytes(&bytes))
 }
 
+/// Creates the state folder and locks it to this user, SYSTEM and Administrators.
+/// The DACL is best effort: a failure leaves the inherited rules in place.
+fn ensure_state_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let _ = acl::restrict_dir(dir);
+    Ok(())
+}
+
 fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -217,6 +226,8 @@ fn shell_gateway(state_dir: &Path) -> Result<Option<Value>, String> {
 /// written to state and never leaves this module.
 fn load_or_create_shell_identity(state_dir: &Path) -> Result<Value, String> {
     let _guard = SHELL_IDENTITY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Lock the folder before the seed is written into it.
+    ensure_state_dir(state_dir)?;
     let path = state_dir.join("identity.json");
     if path.exists() {
         return read_json(&path);
@@ -590,11 +601,12 @@ impl Profile {
     pub fn log(line: String) {
         use std::io::Write;
         let dir = app_dir().join("state");
-        let _ = std::fs::create_dir_all(&dir);
+        let _ = ensure_state_dir(&dir);
         let path = dir.join("shell.log");
         if std::fs::metadata(&path).map(|m| m.len() > 1024 * 1024).unwrap_or(false) {
             let _ = std::fs::remove_file(&path);
         }
+        let _ = acl::restrict_file(&path);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -612,7 +624,7 @@ impl Profile {
     /// Writes the state atomically (temp file then rename).
     pub fn write_state(contents: String) -> Result<(), String> {
         let dir = app_dir().join("state");
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        ensure_state_dir(&dir)?;
         let tmp = dir.join("config.json.tmp");
         std::fs::write(&tmp, contents).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, dir.join("config.json")).map_err(|e| e.to_string())

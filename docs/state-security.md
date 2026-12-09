@@ -1,0 +1,1 @@
+`state\` and `state\shell.log` get a DACL of the current user, SYSTEM and Administrators with inheritance off (`SetNamedSecurityInfoW` with `PROTECTED_DACL_SECURITY_INFORMATION`), so another Windows account cannot read the Ed25519 seed or the saved tokens; the DACL is best effort and the tokens stay plaintext.

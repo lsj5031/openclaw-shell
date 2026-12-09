@@ -289,6 +289,9 @@ received the Windows hostname with exit code 0.
   rather than falling back.
 - The gateway token is stored in `state\gateway.json`; the Ed25519 seed in
   `state\identity.json`. Keep `state\` with the app when moving the folder.
+- `state\` and `state\shell.log` get a DACL of the current user, SYSTEM and
+  Administrators, with inheritance off. Another Windows account cannot read the
+  seed or the tokens. The tokens stay plaintext, as in the companion tray.
 - Device signature:
   `Ed25519(v3|device|client|mode|role|scopes|signedAt|token|nonce|platform|family)`,
   base64url, signed in Rust.
