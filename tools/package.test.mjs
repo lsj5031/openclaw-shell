@@ -98,6 +98,53 @@ test("an install folder without state gets no state folder", (context) => {
   assert.equal(readFileSync(path.join(installDir, "state", "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
 });
 
+// The staging folder is a `mkdtemp` under the temp folder. The test points
+// `workRoot` at its own folder, so it can see the folder go without naming a
+// real path.
+function stagingRoot(root) {
+  const scratch = path.join(root, "scratch-temp");
+  mkdirSync(scratch, { recursive: true });
+  return scratch;
+}
+
+test("a build that succeeds leaves no staging folder behind", (context) => {
+  const { root, buildDir, installDir } = fixture(context);
+  const workRoot = stagingRoot(root);
+  let stagedDuringBuild = 0;
+  installBuild({
+    buildDir,
+    installDir,
+    entries,
+    workRoot,
+    copyEntry: (from, to) => {
+      stagedDuringBuild = Math.max(stagedDuringBuild, readdirSync(workRoot).length);
+      move(from, to);
+    },
+  });
+  // It really did stage first, so the empty folder is a cleanup, not a no-op.
+  assert.equal(stagedDuringBuild, 1);
+  assert.deepEqual(readdirSync(workRoot), []);
+});
+
+test("a build that fails leaves no staging folder behind", (context) => {
+  const { buildDir, installDir, root } = fixture(context);
+  const workRoot = stagingRoot(root);
+  let calls = 0;
+  assert.throws(() => installBuild({
+    buildDir,
+    installDir,
+    entries,
+    workRoot,
+    copyEntry: (from, to) => {
+      calls += 1;
+      if (calls === 3) throw new Error("disk full");
+      move(from, to);
+    },
+  }), /disk full/);
+  assert.deepEqual(readdirSync(workRoot), []);
+  assert.equal(readFileSync(path.join(installDir, exe), "utf8"), "old exe");
+});
+
 test("a staging copy is reused for the install, not moved out of the build", (context) => {
   const { buildDir, installDir, backupDir } = fixture(context);
   installBuild({ buildDir, installDir, entries, backupDir });
