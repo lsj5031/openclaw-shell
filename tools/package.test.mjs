@@ -64,8 +64,9 @@ test("the state folder can never be an installed entry", (context) => {
   assert.ok(existsSync(path.join(installDir, "state", "identity.json")));
 });
 
-test("a copy that fails halfway puts the replaced files back and leaves state alone", (context) => {
+test("a copy that fails on the second entry leaves the first entry byte-identical", (context) => {
   const { buildDir, installDir, backupDir } = fixture(context);
+  const firstBefore = readFileSync(path.join(installDir, exe));
   let calls = 0;
   assert.throws(() => installBuild({
     buildDir,
@@ -74,18 +75,28 @@ test("a copy that fails halfway puts the replaced files back and leaves state al
     backupDir,
     copyEntry: (from, to) => {
       calls += 1;
-      // exe moves, then the second move of `nsh` fails.
-      if (calls === 3) throw new Error("disk full");
+      // The exe is in place, then the copy of `nsh` fails.
+      if (calls === 2) throw new Error("disk full");
       move(from, to);
     },
   }), /disk full/);
 
-  assert.equal(readFileSync(path.join(installDir, exe), "utf8"), "old exe");
+  // The first entry is the file it was, byte for byte, and the second one is
+  // the old version too, not a half-written copy.
+  assert.deepEqual(readFileSync(path.join(installDir, exe)), firstBefore);
   assert.equal(readFileSync(path.join(installDir, "nsh", "app.json"), "utf8"), '{"new":false}');
   assert.equal(readFileSync(path.join(installDir, "state", "identity.json"), "utf8"), '{"PrivateKeyBase64":"seed"}');
   assert.equal(readFileSync(path.join(installDir, "notes.txt"), "utf8"), "mine");
-  // No staging debris in the install folder.
+  // No kept copy and no staging debris in the install folder.
   assert.deepEqual(readdirSync(installDir).sort(), [exe, "nsh", "notes.txt", "state"].sort());
+});
+
+test("a successful install removes the copies it put aside", (context) => {
+  const { buildDir, installDir, backupDir } = fixture(context);
+  installBuild({ buildDir, installDir, entries, backupDir });
+  // Only the packager's files, the pairing and the user's own file are left.
+  assert.deepEqual(readdirSync(installDir).sort(), [exe, "nsh", "notes.txt", "state"].sort());
+  assert.deepEqual(readdirSync(path.join(installDir, "nsh")).sort(), ["app.json", "assets"]);
 });
 
 test("an install folder without state gets no state folder", (context) => {
