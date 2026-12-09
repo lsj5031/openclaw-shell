@@ -75,7 +75,8 @@ export function installBuild(options: InstallOptions): InstallResult {
   const { buildDir, installDir, backupDir, copyEntry = move } = options;
   const entries = options.entries ?? [];
   checkEntries(entries, buildDir);
-  if (!fs.existsSync(installDir)) throw new PackageError(`the install folder ${installDir} does not exist`);
+  // A first release has no app folder yet; there is nothing there to protect.
+  fs.mkdirSync(installDir, { recursive: true });
 
   const work = backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-shell-install-"));
   const staged = path.join(work, "staged");
