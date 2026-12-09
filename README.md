@@ -46,7 +46,7 @@ Settings: the gateway connection, remote commands, shell permissions, and the tr
 ## Requirements
 
 - Windows 10/11
-- NSH **0.6.1+** (`nsh update`)
+- NSH **0.8.1+** (`nsh update`)
 - Node 24 (for `tools/configure.ts` and the tests)
 - Rust stable with edition 2024 support (Cargo builds the native module)
 - A remote OpenClaw gateway URL and its token. Setup creates this shell's own
@@ -72,7 +72,7 @@ Development state and logs:
 
 ```text
 target/debug/state/config.json   UI preferences, saved tokens, allowlist
-target/debug/state/shell.log     rotating, redacted connection log
+target/debug/state/shell.log     rotating connection log, written as given
 ```
 
 ## Package

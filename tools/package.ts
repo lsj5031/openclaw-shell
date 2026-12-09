@@ -8,7 +8,7 @@
 // only the files the packager produced (<name>.exe and nsh\) over the install
 // folder. state\ is never written, moved or deleted, and a file the packager
 // did not produce is left alone. A copy that fails halfway puts back what it
-// replaced.
+// replaced, and the staging folder is removed on success and on failure.
 //
 // Type annotations only: Node 24 strips them.
 
@@ -31,6 +31,8 @@ export interface InstallOptions {
   entries?: string[];
   /** Where replaced files wait during the swap. A temp folder by default. */
   backupDir?: string;
+  /** Where the staging folder is made when `backupDir` is not given. `os.tmpdir()`. */
+  workRoot?: string;
   /** One file or folder moved into place; a seam for the failure test. */
   copyEntry?: (from: string, to: string) => void;
 }
@@ -78,34 +80,41 @@ export function installBuild(options: InstallOptions): InstallResult {
   // A first release has no app folder yet; there is nothing there to protect.
   fs.mkdirSync(installDir, { recursive: true });
 
-  const work = backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-shell-install-"));
-  const staged = path.join(work, "staged");
-  const replaced = path.join(work, "replaced");
-  fs.mkdirSync(staged, { recursive: true });
-  fs.mkdirSync(replaced, { recursive: true });
-
-  // Stage first: a short read of the new build must not leave a half install.
-  for (const entry of entries) fs.cpSync(path.join(buildDir, entry), path.join(staged, entry), { recursive: true });
-
-  const done: string[] = [];
+  // A folder this call made is this call's to remove; a caller's backup folder is not.
+  const owned = backupDir === undefined;
+  const work = backupDir ?? fs.mkdtempSync(path.join(options.workRoot ?? os.tmpdir(), "openclaw-shell-install-"));
   try {
-    for (const entry of entries) {
-      const target = path.join(installDir, entry);
-      if (fs.existsSync(target)) copyEntry(target, path.join(replaced, entry));
-      copyEntry(path.join(staged, entry), target);
-      done.push(entry);
-    }
-  } catch (error) {
-    for (const entry of done.reverse()) {
-      fs.rmSync(path.join(installDir, entry), { recursive: true, force: true });
-      const previous = path.join(replaced, entry);
-      if (fs.existsSync(previous)) move(previous, path.join(installDir, entry));
-    }
-    throw error;
-  }
+    const staged = path.join(work, "staged");
+    const replaced = path.join(work, "replaced");
+    fs.mkdirSync(staged, { recursive: true });
+    fs.mkdirSync(replaced, { recursive: true });
 
-  const exe = path.join(installDir, entries.find((entry) => entry.toLowerCase().endsWith(".exe")) ?? entries[0]);
-  return { installed: entries, exe, bytes: fs.statSync(exe).size };
+    // Stage first: a short read of the new build must not leave a half install.
+    for (const entry of entries) fs.cpSync(path.join(buildDir, entry), path.join(staged, entry), { recursive: true });
+
+    const done: string[] = [];
+    try {
+      for (const entry of entries) {
+        const target = path.join(installDir, entry);
+        if (fs.existsSync(target)) copyEntry(target, path.join(replaced, entry));
+        copyEntry(path.join(staged, entry), target);
+        done.push(entry);
+      }
+    } catch (error) {
+      for (const entry of done.reverse()) {
+        fs.rmSync(path.join(installDir, entry), { recursive: true, force: true });
+        const previous = path.join(replaced, entry);
+        if (fs.existsSync(previous)) move(previous, path.join(installDir, entry));
+      }
+      throw error;
+    }
+
+    const exe = path.join(installDir, entries.find((entry) => entry.toLowerCase().endsWith(".exe")) ?? entries[0]);
+    return { installed: entries, exe, bytes: fs.statSync(exe).size };
+  } finally {
+    // The staging copy would otherwise sit in %TEMP% after every install.
+    if (owned) fs.rmSync(work, { recursive: true, force: true });
+  }
 }
 
 /** The app name the packager uses for its folder and exe. */
