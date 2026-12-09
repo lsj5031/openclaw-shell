@@ -7,12 +7,16 @@ import test from "node:test";
 
 import { disagreements, writeVersion } from "./version.ts";
 
-const files = ["version.json", "nsh.json", "Cargo.toml", "package.json"];
+const files = ["version.json", "nsh.json", "Cargo.toml", "package.json", "lib/gateway/protocol.ts"];
 
 function fixture(context) {
   const root = mkdtempSync(path.join(tmpdir(), "openclaw-version-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const name of files) copyFileSync(new URL(`../${name}`, import.meta.url), path.join(root, name));
+  for (const name of files) {
+    const target = path.join(root, name);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(new URL(`../${name}`, import.meta.url), target);
+  }
   return root;
 }
 
@@ -38,6 +42,16 @@ test("a stale nsh build number is reported", (context) => {
   assert.match(disagreements(root).join("\n"), /nsh\.json build is 7/);
 });
 
+test("a hand-edited APP_VERSION is reported", (context) => {
+  const root = fixture(context);
+  const file = path.join(root, "lib", "gateway", "protocol.ts");
+  writeFileSync(file, readFileSync(file, "utf8")
+    .replace(/^export const APP_VERSION = "[^"]*";$/m, 'export const APP_VERSION = "9.9.9";'));
+  const found = disagreements(root);
+  assert.equal(found.length, 1);
+  assert.match(found[0], /lib\/gateway\/protocol\.ts APP_VERSION is 9\.9\.9/);
+});
+
 test("a missing package.json version is reported", (context) => {
   const root = fixture(context);
   const file = path.join(root, "package.json");
@@ -47,7 +61,7 @@ test("a missing package.json version is reported", (context) => {
   assert.match(disagreements(root).join("\n"), /package\.json version is missing/);
 });
 
-test("write copies version.json into all three files", (context) => {
+test("write copies version.json into every file", (context) => {
   const root = fixture(context);
   writeFileSync(path.join(root, "version.json"), JSON.stringify({ version: "2.3.4", build: 9 }));
   writeVersion(root);
@@ -61,6 +75,10 @@ test("write copies version.json into all three files", (context) => {
   // Other fields are kept.
   assert.ok(readFileSync(path.join(root, "Cargo.toml"), "utf8").includes('edition = "2024"'));
   assert.equal(pkg.name, "openclaw-shell");
+  const protocol = readFileSync(path.join(root, "lib", "gateway", "protocol.ts"), "utf8");
+  assert.ok(protocol.includes('export const APP_VERSION = "2.3.4";'));
+  // The rest of the contract is untouched.
+  assert.ok(protocol.includes("export const PROTOCOL = 4;"));
 });
 
 test("the command exits 1 when the files disagree", (context) => {
@@ -70,7 +88,7 @@ test("the command exits 1 when the files disagree", (context) => {
   mkdirSync(path.join(root, "tools"));
   copyFileSync(new URL("./version.ts", import.meta.url), tool);
   const run = (args) => execFileSync(process.execPath, [tool, ...args], { cwd: root, stdio: "pipe" });
-  assert.match(run([]).toString(), /in nsh\.json, Cargo\.toml and package\.json/);
+  assert.match(run([]).toString(), /in nsh\.json, Cargo\.toml, package\.json and lib\/gateway\/protocol\.ts/);
   writeFileSync(path.join(root, "version.json"), JSON.stringify({ version: "2.3.4", build: 1 }));
   assert.throws(() => run([]), (error) => error.status === 1 && /version:/.test(String(error.stderr)));
   run(["--write"]);

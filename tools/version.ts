@@ -1,8 +1,9 @@
-// One place for the version. `version.json` feeds nsh.json, Cargo.toml and
-// package.json.
+// One place for the version. `version.json` feeds nsh.json, Cargo.toml,
+// package.json and the APP_VERSION line in lib/gateway/protocol.ts. The Rust
+// side reads Cargo.toml through env!("CARGO_PKG_VERSION"), so it follows too.
 //
 //   node tools/version.ts           check them; exit 1 when they disagree
-//   node tools/version.ts --write   copy version.json into all three
+//   node tools/version.ts --write   copy version.json into every file
 //
 // Type annotations only: Node 24 strips them.
 
@@ -61,28 +62,42 @@ function setCargoPackageVersion(root: string, version: string): void {
   fs.writeFileSync(file, next.join(eol));
 }
 
-/** Reads the three files the version is written into. */
+function protocolPath(root: string): string {
+  return path.join(root, "lib", "gateway", "protocol.ts");
+}
+
+/** `APP_VERSION` in the connect contract, or null when the line is absent. */
+export function protocolVersion(root: string): string | null {
+  const file = protocolPath(root);
+  if (!fs.existsSync(file)) return null;
+  return fs.readFileSync(file, "utf8").match(/^export const APP_VERSION = "([^"]*)";$/m)?.[1] ?? null;
+}
+
+/** Reads the files the version is written into. */
 export function readTargets(root: string): {
   nsh: { version?: string; build?: number };
   cargo: string | null;
   pkg: { version?: string };
+  generated: string | null;
 } {
   return {
     nsh: JSON.parse(fs.readFileSync(path.join(root, "nsh.json"), "utf8")),
     cargo: cargoPackageVersion(root),
     pkg: JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")),
+    generated: protocolVersion(root),
   };
 }
 
 /** Every file that disagrees with version.json, as human-readable lines. */
 export function disagreements(root = appRoot): string[] {
   const wanted = readVersion(root);
-  const { nsh, cargo, pkg } = readTargets(root);
+  const { nsh, cargo, pkg, generated } = readTargets(root);
   const found: string[] = [];
   if (nsh.version !== wanted.version) found.push(`nsh.json version is ${nsh.version ?? "missing"}, version.json says ${wanted.version}`);
   if (nsh.build !== wanted.build) found.push(`nsh.json build is ${nsh.build ?? "missing"}, version.json says ${wanted.build}`);
   if (cargo !== wanted.version) found.push(`Cargo.toml version is ${cargo ?? "missing"}, version.json says ${wanted.version}`);
   if (pkg.version !== wanted.version) found.push(`package.json version is ${pkg.version ?? "missing"}, version.json says ${wanted.version}`);
+  if (generated !== wanted.version) found.push(`lib/gateway/protocol.ts APP_VERSION is ${generated ?? "missing"}, version.json says ${wanted.version}`);
   return found;
 }
 
@@ -100,12 +115,21 @@ export function writeVersion(root = appRoot): void {
   const pkgPath = path.join(root, "package.json");
   const { name, version: _previous, ...rest } = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   fs.writeFileSync(pkgPath, `${JSON.stringify({ name, version, ...rest }, null, 2)}\n`);
+
+  const protocol = protocolPath(root);
+  const text = fs.readFileSync(protocol, "utf8");
+  const rewritten = text.replace(/^export const APP_VERSION = "[^"]*";$/m,
+    `export const APP_VERSION = "${version}";`);
+  if (rewritten === text && !/^export const APP_VERSION = "[^"]*";$/m.test(text)) {
+    throw new Error("lib/gateway/protocol.ts has no APP_VERSION line to write");
+  }
+  fs.writeFileSync(protocol, rewritten);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   if (process.argv.includes("--write")) {
     writeVersion();
-    console.log("version: copied from version.json into nsh.json, Cargo.toml and package.json");
+    console.log("version: copied from version.json into nsh.json, Cargo.toml, package.json and lib/gateway/protocol.ts");
   } else {
     const found = disagreements();
     if (found.length) {
@@ -113,6 +137,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
       process.exit(1);
     }
     const { version, build } = readVersion();
-    console.log(`version: ${version} (build ${build}) in nsh.json, Cargo.toml and package.json`);
+    console.log(`version: ${version} (build ${build}) in nsh.json, Cargo.toml, package.json and lib/gateway/protocol.ts`);
   }
 }
