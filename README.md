@@ -68,8 +68,20 @@ target/debug/state/shell.log     rotating, redacted connection log
 ## Package
 
 ```sh
-nsh package --target windows
+node tools/package.ts
 ```
+
+This runs `nsh package --target windows` and keeps `state\`:
+
+1. It copies `state\` to a temporary folder and checks every file by SHA-256.
+2. If the copy does not match, it stops before packaging and says so. The
+   original is not deleted.
+3. It runs `nsh package --target windows`.
+4. It copies the same bytes back into `state\` and checks them again. If a
+   pairing file is missing, it says so and keeps the copy.
+
+`node tools/package.ts --state <folder>` protects another app folder's `state\`.
+`--dry-run` lists the files it would keep.
 
 Output:
 
@@ -86,10 +98,23 @@ Notes:
 - Windows Firewall asks once. **Allow it**, and keep the folder path stable —
   the rule matches that path, so moving the folder prompts again. The app only
   makes outbound connections to the gateway.
-- Packaging rebuilds the output folder and removes `state\`. Move the folder
-  somewhere permanent before storing tokens or changing settings.
+- `node tools/package.ts` keeps `state\`. A bare `nsh package` rebuilds the
+  output folder and removes `state\`, so the next launch has no device key and
+  asks for a gateway token again. The zip never contains `state\`.
 - `nsh` also writes `OpenClaw Shell.iss`; the installer target needs Inno Setup
   6 separately. The portable folder and zip are complete without it.
+
+## Upgrade
+
+1. Run `node tools/package.ts`. It keeps `state\` (see above).
+2. Quit OpenClaw Shell.
+3. Copy the new package over the old program files. Keep `state\`.
+4. Start the exe.
+
+The zip has no `state\` folder, so unzipping a release over an existing folder
+keeps the device key and the saved tokens. Delete the whole folder and the
+identity is gone; the next launch makes a new device key and the gateway must
+approve it again.
 
 ## Component library
 
