@@ -506,8 +506,9 @@ impl Profile {
             "modelIdentifier": std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default(),
             "systemName": "Windows",
             "systemVersion": std::env::var("OS").unwrap_or_else(|_| "Windows".to_owned()),
-            "appVersion": "0.1.0",
-            "appBuild": "0.1.0",
+            // Cargo.toml carries the version from version.json (tools/version.ts).
+            "appVersion": env!("CARGO_PKG_VERSION"),
+            "appBuild": env!("CARGO_PKG_VERSION"),
             "locale": "en-US"
         })
         .to_string()

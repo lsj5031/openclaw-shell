@@ -2,6 +2,7 @@
 // Verified against the live gateway 2026-11-25; see JOURNAL.md.
 
 export const PROTOCOL = 4;
+// The next line is written from version.json by tools/version.ts. Do not edit it.
 export const APP_VERSION = "0.1.0";
 
 /** The strings the companion tray sends. The v3 payload lower-cases both. */
