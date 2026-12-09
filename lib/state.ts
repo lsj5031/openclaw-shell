@@ -48,6 +48,8 @@ interface Config {
   nodeEnabled: boolean;
   tierB: boolean;
   allowAllCommands: boolean;
+  /** Off unless the user opts in: all-commands mode refuses raw shells without it. */
+  allowShellInterpreters: boolean;
   startHidden: boolean;
   allowlist: Array<{ executable: string; args: string[] }>;
   activeSession: string | null;
@@ -63,6 +65,7 @@ const DEFAULT_CONFIG: Config = {
   nodeEnabled: true,
   tierB: false,
   allowAllCommands: false,
+  allowShellInterpreters: false,
   startHidden: false,
   allowlist: [],
   activeSession: null,
@@ -112,7 +115,8 @@ function loadConfig(): Config {
     const next = { ...DEFAULT_CONFIG, ...parsed, tokens: parsed.tokens ?? {}, allowlist,
       nodeEnabled: parsed.nodeEnabled === undefined || parsed.nodeEnabled === true,
       tierB: parsed.tierB === true && allowlist.length > 0,
-      allowAllCommands: parsed.allowAllCommands === true };
+      allowAllCommands: parsed.allowAllCommands === true,
+      allowShellInterpreters: parsed.allowShellInterpreters === true };
     return next;
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -154,6 +158,7 @@ export function patchConfig(patch: Partial<Config>): boolean {
       entry.executable === existing.executable && JSON.stringify(entry.args) === JSON.stringify(existing.args)));
     config.set({ ...current, nodeEnabled: current.nodeEnabled && next.nodeEnabled,
       tierB: current.tierB && next.tierB, allowAllCommands: current.allowAllCommands && next.allowAllCommands,
+      allowShellInterpreters: current.allowShellInterpreters && next.allowShellInterpreters,
       allowlist: retained });
   }
   if (started && (patch.tierB !== undefined || patch.allowAllCommands !== undefined || patch.allowlist !== undefined)) refreshNode();
@@ -1807,6 +1812,7 @@ async function maybeStartNode(force = false): Promise<void> {
             tierB: config().tierB,
             allowlist: config().allowlist,
             allowAllCommands: config().allowAllCommands,
+            allowShellInterpreters: config().allowShellInterpreters,
           });
         }
       },

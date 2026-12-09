@@ -39,7 +39,7 @@ test("tagged prepare plan is bound to the direct command and session", () => {
 test("allow-all accepts a structured command without a prior allowlist", () => {
   const yolo = { tierB: false, allowlist: [], allowAllCommands: true };
   for (const command of ["system.run", "system.run.prepare"]) {
-    assert.equal(actionPermission(yolo, command, { command: ["cmd.exe", "/c", "exit 0"] }), null);
+    assert.equal(actionPermission(yolo, command, { command: ["C:\\Tools\\status.exe", "summary"] }), null);
   }
   assert.equal(actionPermission(yolo, "system.which", { bins: ["cmd"] }), null);
   for (const bad of [{ command: [] }, { command: ["", "x"] }, { command: ["a", 1] }, { command: ["a\0b"] }]) {
@@ -48,7 +48,7 @@ test("allow-all accepts a structured command without a prior allowlist", () => {
 });
 
 test("stock Windows prepare and its bound run require the local grant", () => {
-  const yolo = { tierB: false, allowlist: [], allowAllCommands: true };
+  const yolo = { tierB: false, allowlist: [], allowAllCommands: true, allowShellInterpreters: true };
   const command = ["cmd.exe", "/d", "/s", "/c", "hostname"];
   const context = { cwd: String.raw`C:\Windows`, agentId: "agent", sessionKey: "session" };
   const env = { OPENCLAW_CHANNEL_CONTEXT: JSON.stringify({ sender: { id: "alice" }, chat: { id: "room" } }),
@@ -92,6 +92,24 @@ test("only explicit allow-all accepts the two validated stock routing hints", ()
       assert.equal(actionPermission(yolo, method, { command: argv, env }), "INVALID_ARGS");
     }
   }
+});
+
+test("allow-all refuses a raw shell interpreter unless the user opts in", () => {
+  const yolo = { tierB: false, allowlist: [], allowAllCommands: true };
+  const shells = ["cmd.exe", "cmd", "powershell.exe", "pwsh", "wsl.exe", "bash.exe",
+    String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, String.raw`C:\WINDOWS\system32\cmd.EXE`];
+  for (const command of ["system.run", "system.run.prepare"]) {
+    for (const program of shells) {
+      assert.equal(actionPermission(yolo, command, { command: [program, "-c", "whoami"] }), "PERMISSION_DENIED", `${command} ${program}`);
+    }
+    assert.equal(actionPermission({ ...yolo, allowShellInterpreters: true }, command,
+      { command: ["cmd.exe", "/c", "exit 0"] }), null);
+    assert.equal(actionPermission({ ...yolo, allowShellInterpreters: true }, command,
+      { command: ["C:\\Tools\\status.exe", "summary"] }), null);
+  }
+  // The allowlist path keeps its own rule: a shell is never a valid entry.
+  const shellEntry = { tierB: true, allowlist: [{ executable: String.raw`C:\Windows\System32\cmd.exe`, args: [] }] };
+  assert.equal(actionPermission(shellEntry, "system.run", { command: [String.raw`C:\Windows\System32\cmd.exe`] }), "PERMISSION_DENIED");
 });
 
 test("legacy, malformed, disabled, and empty policy deny all Tier B commands", () => {

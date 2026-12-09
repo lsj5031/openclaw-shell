@@ -1,0 +1,1 @@
+All-commands mode refuses a raw shell interpreter (`cmd`, `powershell`, `pwsh`, `wsl`, `sh`, `bash`) unless `state\config.json` has `"allowShellInterpreters": true`; `allowAllCommands` alone is not enough, and the setting is off by default.
