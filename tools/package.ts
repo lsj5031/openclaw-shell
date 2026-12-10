@@ -8,7 +8,7 @@
 // only the files the packager produced (<name>.exe and nsh\) over the install
 // folder. state\ is never written, moved or deleted, and a file the packager
 // did not produce is left alone. A copy that fails halfway puts back what it
-// replaced.
+// replaced, and the staging folder is removed on success and on failure.
 //
 // Type annotations only: Node 24 strips them.
 
@@ -34,6 +34,8 @@ export interface InstallOptions {
   entries?: string[];
   /** Where the new build is staged before the swap. A temp folder by default. */
   backupDir?: string;
+  /** Where the staging folder is made when `backupDir` is not given. `os.tmpdir()`. */
+  workRoot?: string;
   /** One file or folder moved into place; a seam for the failure test. */
   copyEntry?: (from: string, to: string) => void;
 }
@@ -98,59 +100,66 @@ export function installBuild(options: InstallOptions): InstallResult {
   // A first release has no app folder yet; there is nothing there to protect.
   fs.mkdirSync(installDir, { recursive: true });
 
-  const work = backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-shell-install-"));
+  // A folder this call made is this call's to remove; a caller's backup folder is not.
+  const owned = backupDir === undefined;
+  const work = backupDir ?? fs.mkdtempSync(path.join(options.workRoot ?? os.tmpdir(), "openclaw-shell-install-"));
   const staged = path.join(work, "staged");
   fs.mkdirSync(staged, { recursive: true });
 
-  // Stage first: a short read of the new build must not leave a half install.
-  for (const entry of entries) fs.cpSync(path.join(buildDir, entry), path.join(staged, entry), { recursive: true });
-
-  // Each old entry waits under a name in the same folder, so putting it back is
-  // one rename on the same volume, never a copy that can stop halfway.
-  const kept: { entry: string; aside: string | null }[] = [];
   try {
-    for (const [index, entry] of entries.entries()) {
-      const target = path.join(installDir, entry);
-      let aside: string | null = null;
-      if (fs.existsSync(target)) {
-        aside = path.join(installDir, `${keptPrefix}${process.pid}-${index}-${entry}`);
-        // A copy left by a run that was killed: it cannot be the current one.
-        fs.rmSync(aside, { recursive: true, force: true });
-        fs.renameSync(target, aside);
+    // Stage first: a short read of the new build must not leave a half install.
+    for (const entry of entries) fs.cpSync(path.join(buildDir, entry), path.join(staged, entry), { recursive: true });
+
+    // Each old entry waits under a name in the same folder, so putting it back is
+    // one rename on the same volume, never a copy that can stop halfway.
+    const kept: { entry: string; aside: string | null }[] = [];
+    try {
+      for (const [index, entry] of entries.entries()) {
+        const target = path.join(installDir, entry);
+        let aside: string | null = null;
+        if (fs.existsSync(target)) {
+          aside = path.join(installDir, `${keptPrefix}${process.pid}-${index}-${entry}`);
+          // A copy left by a run that was killed: it cannot be the current one.
+          fs.rmSync(aside, { recursive: true, force: true });
+          fs.renameSync(target, aside);
+        }
+        // Recorded before the copy, so a copy that fails still has an old copy to
+        // put back.
+        kept.push({ entry, aside });
+        copyEntry(path.join(staged, entry), target);
       }
-      // Recorded before the copy, so a copy that fails still has an old copy to
-      // put back.
-      kept.push({ entry, aside });
-      copyEntry(path.join(staged, entry), target);
-    }
-  } catch (error) {
-    const missing: string[] = [];
-    for (const { entry, aside } of kept.reverse()) {
-      const target = path.join(installDir, entry);
-      try {
-        // Remove the half-written new copy first; the old one cannot land on it.
-        fs.rmSync(target, { recursive: true, force: true });
-        if (aside) fs.renameSync(aside, target);
-      } catch (restoreError) {
-        if (aside) {
-          const detail = restoreError instanceof Error ? restoreError.message : String(restoreError);
-          missing.push(`${entry} (old copy kept at ${aside}; ${detail})`);
+    } catch (error) {
+      const missing: string[] = [];
+      for (const { entry, aside } of kept.reverse()) {
+        const target = path.join(installDir, entry);
+        try {
+          // Remove the half-written new copy first; the old one cannot land on it.
+          fs.rmSync(target, { recursive: true, force: true });
+          if (aside) fs.renameSync(aside, target);
+        } catch (restoreError) {
+          if (aside) {
+            const detail = restoreError instanceof Error ? restoreError.message : String(restoreError);
+            missing.push(`${entry} (old copy kept at ${aside}; ${detail})`);
+          }
         }
       }
+      if (missing.length > 0) {
+        throw new RestoreError(missing, error instanceof Error ? error : new Error(String(error)));
+      }
+      throw error;
     }
-    if (missing.length > 0) {
-      throw new RestoreError(missing, error instanceof Error ? error : new Error(String(error)));
+
+    // The install is whole; the copies that were put aside can go.
+    for (const { aside } of kept) {
+      if (aside) fs.rmSync(aside, { recursive: true, force: true });
     }
-    throw error;
-  }
 
-  // The install is whole; the copies that were put aside can go.
-  for (const { aside } of kept) {
-    if (aside) fs.rmSync(aside, { recursive: true, force: true });
+    const exe = path.join(installDir, entries.find((entry) => entry.toLowerCase().endsWith(".exe")) ?? entries[0]);
+    return { installed: entries, exe, bytes: fs.statSync(exe).size };
+  } finally {
+    // The staging copy would otherwise sit in %TEMP% after every install.
+    if (owned) fs.rmSync(work, { recursive: true, force: true });
   }
-
-  const exe = path.join(installDir, entries.find((entry) => entry.toLowerCase().endsWith(".exe")) ?? entries[0]);
-  return { installed: entries, exe, bytes: fs.statSync(exe).size };
 }
 
 /** The app name the packager uses for its folder and exe. */

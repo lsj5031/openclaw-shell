@@ -598,7 +598,7 @@ impl Profile {
         app_dir().join("state").to_string_lossy().into_owned()
     }
 
-    /// Appends a redacted line to state/shell.log; rotated at 1 MB.
+    /// Appends the line as given to state/shell.log; rotated at 1 MB.
     pub fn log(line: String) {
         use std::io::Write;
         let dir = app_dir().join("state");

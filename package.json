@@ -6,8 +6,5 @@
     "test": "node --test \"lib/gateway/*.test.mjs\" \"tools/*.test.mjs\" \"tests/*.test.mjs\"",
     "version:write": "node tools/version.ts --write",
     "version:check": "node tools/version.ts"
-  },
-  "dependencies": {
-    "lucide": "^1.79.0"
   }
 }
