@@ -22,6 +22,9 @@ const appRoot = path.resolve(import.meta.dirname, "..");
 /** The packager would delete these from the install folder; refuse them. */
 const protectedNames = new Set(["state", "identity.json", "gateway.json", "config.json"]);
 
+/** The old entry waits under this name, in the same folder, during the swap. */
+const keptPrefix = ".openclaw-shell-replaced-";
+
 export interface InstallOptions {
   /** The folder the packager produced, for example `.nsh/build/OpenClaw Shell`. */
   buildDir: string;
@@ -29,7 +32,7 @@ export interface InstallOptions {
   installDir: string;
   /** The entries the packager produced. Defaults to `<name>.exe` and `nsh`. */
   entries?: string[];
-  /** Where replaced files wait during the swap. A temp folder by default. */
+  /** Where the new build is staged before the swap. A temp folder by default. */
   backupDir?: string;
   /** Where the staging folder is made when `backupDir` is not given. `os.tmpdir()`. */
   workRoot?: string;
@@ -44,6 +47,23 @@ export interface InstallResult {
 }
 
 export class PackageError extends Error {}
+
+/** The install failed and an old entry could not be put back. */
+export class RestoreError extends PackageError {
+  /** One line per entry that is missing from the install folder now. */
+  readonly missing: string[];
+  readonly previous: Error;
+
+  constructor(missing: string[], previous: Error) {
+    super(
+      `the install failed and these entries are missing from the install folder: ${missing.join("; ")}. ` +
+        "Put them back by hand before you start the app. " +
+        `The copy failed with: ${previous.message}`,
+    );
+    this.missing = missing;
+    this.previous = previous;
+  }
+}
 
 /** Rename when the volumes match, copy and delete when they do not. */
 export function move(from: string, to: string): void {
@@ -83,30 +103,55 @@ export function installBuild(options: InstallOptions): InstallResult {
   // A folder this call made is this call's to remove; a caller's backup folder is not.
   const owned = backupDir === undefined;
   const work = backupDir ?? fs.mkdtempSync(path.join(options.workRoot ?? os.tmpdir(), "openclaw-shell-install-"));
-  try {
-    const staged = path.join(work, "staged");
-    const replaced = path.join(work, "replaced");
-    fs.mkdirSync(staged, { recursive: true });
-    fs.mkdirSync(replaced, { recursive: true });
+  const staged = path.join(work, "staged");
+  fs.mkdirSync(staged, { recursive: true });
 
+  try {
     // Stage first: a short read of the new build must not leave a half install.
     for (const entry of entries) fs.cpSync(path.join(buildDir, entry), path.join(staged, entry), { recursive: true });
 
-    const done: string[] = [];
+    // Each old entry waits under a name in the same folder, so putting it back is
+    // one rename on the same volume, never a copy that can stop halfway.
+    const kept: { entry: string; aside: string | null }[] = [];
     try {
-      for (const entry of entries) {
+      for (const [index, entry] of entries.entries()) {
         const target = path.join(installDir, entry);
-        if (fs.existsSync(target)) copyEntry(target, path.join(replaced, entry));
+        let aside: string | null = null;
+        if (fs.existsSync(target)) {
+          aside = path.join(installDir, `${keptPrefix}${process.pid}-${index}-${entry}`);
+          // A copy left by a run that was killed: it cannot be the current one.
+          fs.rmSync(aside, { recursive: true, force: true });
+          fs.renameSync(target, aside);
+        }
+        // Recorded before the copy, so a copy that fails still has an old copy to
+        // put back.
+        kept.push({ entry, aside });
         copyEntry(path.join(staged, entry), target);
-        done.push(entry);
       }
     } catch (error) {
-      for (const entry of done.reverse()) {
-        fs.rmSync(path.join(installDir, entry), { recursive: true, force: true });
-        const previous = path.join(replaced, entry);
-        if (fs.existsSync(previous)) move(previous, path.join(installDir, entry));
+      const missing: string[] = [];
+      for (const { entry, aside } of kept.reverse()) {
+        const target = path.join(installDir, entry);
+        try {
+          // Remove the half-written new copy first; the old one cannot land on it.
+          fs.rmSync(target, { recursive: true, force: true });
+          if (aside) fs.renameSync(aside, target);
+        } catch (restoreError) {
+          if (aside) {
+            const detail = restoreError instanceof Error ? restoreError.message : String(restoreError);
+            missing.push(`${entry} (old copy kept at ${aside}; ${detail})`);
+          }
+        }
+      }
+      if (missing.length > 0) {
+        throw new RestoreError(missing, error instanceof Error ? error : new Error(String(error)));
       }
       throw error;
+    }
+
+    // The install is whole; the copies that were put aside can go.
+    for (const { aside } of kept) {
+      if (aside) fs.rmSync(aside, { recursive: true, force: true });
     }
 
     const exe = path.join(installDir, entries.find((entry) => entry.toLowerCase().endsWith(".exe")) ?? entries[0]);
@@ -162,7 +207,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
     console.log("package: state\\ was not read or changed");
   } catch (error) {
     console.error(`package: ${error instanceof Error ? error.message : String(error)}`);
-    console.error("package: the install folder is back as it was");
+    // A restore that failed already said the folder is not whole; do not
+    // contradict it with the success line.
+    if (!(error instanceof RestoreError)) {
+      console.error("package: the install folder is back as it was");
+    }
     process.exit(2);
   }
 }
