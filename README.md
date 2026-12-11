@@ -6,6 +6,10 @@ A portable Windows client for a remote [OpenClaw](https://github.com/openclaw/op
 gateway. One window, one tray icon, one folder: native chat UI, no WebView2, no
 installer, no setup wizard, no gateway install.
 
+**Build it:** `nsh update && nsh run` for a development build, or `node tools/package.ts` for a portable Windows build in `.nsh\build\OpenClaw Shell.zip` (see [Package](#package)). It runs on Windows 10 and 11, x64 only.
+
+OpenClaw Shell is only the desktop client. The OpenClaw gateway is a separate product that you install and run yourself.
+
 The UI is TSX rendered by NSH (Direct2D/DirectWrite on Windows). A Rust module
 beside it handles the device identity, Ed25519 signing, portable state, and
 optional remote command execution for the gateway. On first run it connects to
