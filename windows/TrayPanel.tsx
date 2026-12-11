@@ -11,7 +11,6 @@ import type { ViewStyle } from "nsh";
 
 import { Button } from "../components/ui/button";
 import { colors, font, stroke } from "../lib/ui/theme";
-import { enter } from "../lib/ui/enter";
 import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile, restartNode } from "../lib/state";
 
 function tone(state: string) {
@@ -61,7 +60,6 @@ export function TrayPanel() {
       /* already closing */
     }
   };
-  const entrance = enter("fadeInUp");
   return (
     <View
       style={[
@@ -74,7 +72,6 @@ export function TrayPanel() {
           borderWidth: stroke.hairline,
           borderColor: colors.line,
         },
-        entrance,
       ]}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

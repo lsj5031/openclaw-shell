@@ -340,8 +340,9 @@ export const winui = defineTheme({
       bouncy: { stiffness: 360, damping: 40 },
     },
     presets: {
-      popoverEnter: { fromScale: 0.98, fromY: -6, spring: "smooth" },
-      dialogEnter: { fromScale: 1.05, spring: "bouncy" },
+      // A leaving surface is gone faster than it arrived.
+      popoverEnter: { fromScale: 0.98, fromY: -6, spring: "smooth", exitTiming: "fast" },
+      dialogEnter: { fromScale: 1.05, spring: "bouncy", exitTiming: "fast" },
       indicatorGlide: { spring: "snappy" },
       reveal: { spring: "smooth" },
       themeSwitch: { duration: 167 },

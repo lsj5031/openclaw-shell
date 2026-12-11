@@ -12,7 +12,7 @@ import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Logo } from "../lib/ui/logo-mark";
 import { enter } from "../lib/ui/enter";
 import { banner, config, connectGateway, retryProfile, setupBusy, setupDetail } from "../lib/state";
-import { colors, feedback, font, rounded, shape, stroke, surfaceShadow, tints } from "../lib/ui/theme";
+import { colors, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
 
 const rootFont = () => ({ fontFamily: font.sans }) as unknown as ViewStyle;
 
@@ -26,7 +26,6 @@ function cardStyle(): ViewStyle {
     backgroundColor: colors.card,
     borderWidth: stroke.hairline,
     borderColor: colors.line,
-    boxShadow: surfaceShadow("modal"),
   };
 }
 

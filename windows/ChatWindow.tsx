@@ -777,10 +777,12 @@ function Turn(props: { message: ChatMessage; day?: string }) {
                 {mine() ? "You" : "OpenClaw"}
               </Text>
               <If when={!!props.message.ts}>
-                <Text style={{ fontSize: 11, color: colors.faint }}>{clock(props.message.ts)}</Text>
+                <Text style={{ fontSize: 11, color: colors.mutedForeground, fontVariant: ["tabular-nums"] }}>
+                  {clock(props.message.ts)}
+                </Text>
               </If>
               <If when={props.message.streaming === true}>
-                <Text style={{ fontSize: 10, color: colors.brand }}>responding</Text>
+                <Text style={{ fontSize: 11, color: colors.brand }}>responding</Text>
               </If>
             </View>
             <If when={!!body()}>
@@ -819,13 +821,6 @@ function Turn(props: { message: ChatMessage; day?: string }) {
       </Message>
     </View>
   );
-}
-
-function TimelineMotion() {
-  // Mounted with the message list: history's first page is already there, so
-  // only later insertions and the rows they push animate.
-  animateLayoutOn(() => timelineRows().length, 160);
-  return null;
 }
 
 function TimelineRowView(props: { row: TimelineRow }) {
@@ -896,7 +891,8 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
         backgroundColor: selected() ? colors.accent : "transparent",
         ...pressTransition("background-color, opacity"),
       }}
-      hoverStyle={{ backgroundColor: colors.accent }}
+      // The accent fill means selected; a lighter wash marks the row under the pointer.
+      hoverStyle={{ backgroundColor: alpha(colors.foreground, 0.035) }}
       activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
       focusVisibleStyle={feedback.focusRing()}
     >
@@ -929,16 +925,18 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
           {line()}
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ fontSize: 10, color: colors.faint }}>{sessionTime(props.session.updatedAt)}</Text>
+          <Text style={{ fontSize: 11, color: colors.mutedForeground, fontVariant: ["tabular-nums"] }}>
+            {sessionTime(props.session.updatedAt)}
+          </Text>
           <If when={!!reason()}>
-            <Text style={{ fontSize: 10, color: colors.warning, fontWeight: font.weight("label"), numberOfLines: 1 }}>
+            <Text style={{ fontSize: 11, color: colors.warning, fontWeight: font.weight("label"), numberOfLines: 1 }}>
               {reason()}
             </Text>
           </If>
           <If when={props.session.hasActiveRun && !reason()}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: LOGO_REEF }} />
-              <Text style={{ fontSize: 10, color: colors.mutedForeground }}>Running</Text>
+              <Text style={{ fontSize: 11, color: colors.mutedForeground }}>Running</Text>
             </View>
           </If>
         </View>
@@ -955,7 +953,7 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
             backgroundColor: LOGO_CLAW,
           }}
         >
-          <Text style={{ fontSize: 10, fontWeight: font.weight("label"), color: LOGO_INK }}>
+          <Text style={{ fontSize: 11, fontWeight: font.weight("label"), color: LOGO_INK, fontVariant: ["tabular-nums"] }}>
             {props.session.unread > 99 ? "99+" : props.session.unread}
           </Text>
         </View>
@@ -1090,11 +1088,11 @@ function SidebarEntryView(props: { entry: () => SidebarEntry }) {
     <>
       <If when={heading()}>
         {(entry) => <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingTop: 12, paddingBottom: 4 }}>
-        <Text style={{ fontSize: 10, fontWeight: font.weight("label"), letterSpacing: 0.4, color: colors.faint }}>
+        <Text style={{ fontSize: 11, fontWeight: font.weight("label"), letterSpacing: 0.4, color: colors.mutedForeground }}>
           {entry().group.label.toUpperCase()}
         </Text>
         <If when={entry().group.key === "recent"} else={
-          <Text style={{ fontSize: 10, color: colors.faint }}>
+          <Text style={{ fontSize: 11, color: colors.mutedForeground, fontVariant: ["tabular-nums"] }}>
             {entry().shown < entry().group.rows.length ? `${entry().shown} of ${entry().group.rows.length}` : entry().shown}
           </Text>
         }>
@@ -1219,7 +1217,6 @@ export function ChatWindow(props: ChatWindowProps = {}) {
 
 function ChatContent(props: ChatWindowProps) {
   animateLayoutOn(() => sidebarOpen());
-  animateLayoutOn(() => sidebarEntries().map((entry) => entry.key).join("|"), 160);
   const rootEnter = enter("fadeIn");
   const endpoint = () => {
     const url = profile()?.gatewayUrl;
@@ -1478,7 +1475,6 @@ function ChatContent(props: ChatWindowProps) {
               style={{ flex: 1, minHeight: 0 }}
               onLayout={props.onChatLayout ? ({ bounds }) => props.onChatLayout?.("timeline", bounds) : undefined}
             >
-              <TimelineMotion />
               <MessageScrollerViewport
                 testID="chat-timeline"
                 each={timelineRows()}
