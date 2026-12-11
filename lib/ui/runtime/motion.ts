@@ -116,7 +116,8 @@ function presetSpec(
 export const motion = {
   fast: motionRole(() => activeSpec().motion.fast),
   default: motionRole(() => activeSpec().motion.default),
-  slow: motionRole(() => activeSpec().motion.slow),
+  /** The theme's slow role, or its default when the theme states none. */
+  slow: motionRole(() => activeSpec().motion.slow ?? activeSpec().motion.default),
   state: motionRole(() => activeSpec().motion.state),
   get spring(): MotionSpringSpec | undefined {
     return activeSpec().motion.spring;
@@ -216,7 +217,7 @@ export const motion = {
         transitionTimingFunction: motion.springCss(spring),
       };
     } else {
-      const spec = activeSpec().motion[role];
+      const spec = activeSpec().motion[role] ?? activeSpec().motion.default;
       const [x1, y1, x2, y2] = EASING_BEZIERS[spec.easing];
       out = {
         transitionProperty: properties,

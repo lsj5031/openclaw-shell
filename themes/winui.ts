@@ -45,7 +45,7 @@ export const winui = defineTheme({
     light: {
       background: "oklch(0.96415 0 0)",
       card: "oklch(0.98809 0 0)",
-      popover: "oklch(0.98212 0 0)",
+      popover: "oklch(0.98809 0 0)",
       muted: "oklch(0.94912 0 0)",
       surface: "oklch(0.98809 0 0)",
       foreground: "oklch(0.21779 0 0)",
@@ -60,7 +60,8 @@ export const winui = defineTheme({
       line: "oklch(0.89 0 0)",
       input: "oklch(0.62006 0 0)",
       ring: "oklch(0.21779 0 0)",
-      info: "oklch(0.49147 0.15959 254.594)",
+      // One accent for both roles: info reads the primary fill.
+      info: "var(--primary)",
       success: "oklch(0.50725 0.16489 142.658)",
       warning: "oklch(0.53885 0.12069 65.216)",
       destructive: "oklch(0.53615 0.19119 30.071)",
@@ -68,22 +69,22 @@ export const winui = defineTheme({
     dark: {
       background: "oklch(0.24353 0 0)",
       card: "oklch(0.28908 0 0)",
-      popover: "oklch(0.29313 0 0)",
+      popover: "oklch(0.28908 0 0)",
       muted: "oklch(0.22645 0 0)",
-      surface: "oklch(0.29716 0 0)",
+      surface: "oklch(0.28908 0 0)",
       foreground: "oklch(1 0 0)",
       "muted-foreground": "oklch(0.84522 0 0)",
       faint: "oklch(0.67312 0 0)",
       primary: "oklch(0.80403 0.12199 230.822)",
       "primary-foreground": "oklch(0 0 0)",
-      secondary: "oklch(0.29716 0 0)",
+      secondary: "oklch(0.28908 0 0)",
       accent: "oklch(0.31714 0 0)",
       brand: "oklch(0.8943 0.08425 214.859)",
       border: "oklch(0.30919 0 0)",
       line: "oklch(0.36 0 0)",
       input: "oklch(0.68622 0 0)",
       ring: "oklch(1 0 0)",
-      info: "oklch(0.80403 0.12199 230.822)",
+      info: "var(--primary)",
       success: "oklch(0.75934 0.17155 141.348)",
       warning: "oklch(0.90397 0.18827 100.526)",
       destructive: "oklch(0.79111 0.12251 13.299)",
@@ -331,7 +332,6 @@ export const winui = defineTheme({
     state: { duration: 83, easing: "decelerate" },
     fast: { duration: 167, easing: "point-to-point" },
     default: { duration: 250, easing: "decelerate" },
-    slow: { duration: 333, easing: "decelerate" },
     // zeta = damping / (2 * sqrt(stiffness * mass)) stays at or above 1: no overshoot.
     spring: { stiffness: 500, damping: 46 },
     springs: {
@@ -451,7 +451,7 @@ export const winui = defineTheme({
   },
   meta: {
     overview:
-      "Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250/333 ms, zeta >= 1, no press spring).",
+      "Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250 ms, zeta >= 1, no press spring).",
     elevationNote:
       "WinUI 3 soft ambient elevation (`md`, `lg`, `xl`) and beveled 1px strokes on raised controls. `fluent-acrylic` layers: `overlay` regular blur 30 saturate 1.25 fallbackOpacity 0.85 (noise 0.04), `glass` thin blur 32 saturate 1.3 fallbackOpacity 0.78 (noise 0.045), `inverse` regular blur 24 saturate 1.2 fallbackOpacity 0.85 (noise 0.03), `modal` regular blur 24 saturate 1.15 fallbackOpacity 0.9 (noise 0.025). Each fallback opacity keeps reading text legible without the GPU. Motion uses critically damped snappy, smooth, and bouncy springs; press stays a color change.",
     dos: [

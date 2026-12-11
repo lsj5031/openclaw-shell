@@ -610,7 +610,8 @@ export interface MotionSpec {
   readonly state: TimingSpec;
   readonly fast: TimingSpec;
   readonly default: TimingSpec;
-  readonly slow: TimingSpec;
+  /** The slow role, for a theme that needs one; no shared component asks for it. */
+  readonly slow?: TimingSpec;
   readonly spring?: MotionSpringSpec;
   /** Named springs. Each role replaces as a whole (`MotionSpringSpec` is atomic). */
   readonly springs?: MotionSpringsSpec;

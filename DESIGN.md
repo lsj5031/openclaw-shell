@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: "WinUI 3"
-description: "Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250/333 ms, zeta >= 1, no press spring)."
+description: "Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250 ms, zeta >= 1, no press spring)."
 colors:
   scrim: "#0000004d"
   media: "#10131a"
@@ -9,7 +9,7 @@ colors:
   light:
     background: "#f3f3f3"
     card: "#fbfbfb"
-    popover: "#f9f9f9"
+    popover: "#fbfbfb"
     muted: "#eeeeee"
     surface: "#fbfbfb"
     foreground: "#1a1a1a"
@@ -31,15 +31,15 @@ colors:
   dark:
     background: "#202020"
     card: "#2b2b2b"
-    popover: "#2c2c2c"
+    popover: "#2b2b2b"
     muted: "#1c1c1c"
-    surface: "#2d2d2d"
+    surface: "#2b2b2b"
     foreground: "#ffffff"
     muted-foreground: "#cccccc"
     faint: "#969696"
     primary: "#60cdff"
     primary-foreground: "#000000"
-    secondary: "#2d2d2d"
+    secondary: "#2b2b2b"
     accent: "#323232"
     brand: "#99ebff"
     border: "#303030"
@@ -125,10 +125,6 @@ motion:
     duration: 250ms
     delay: 0ms
     timingFunction: "cubic-bezier(0, 0, 0, 1)"
-  slow:
-    duration: 333ms
-    delay: 0ms
-    timingFunction: "cubic-bezier(0, 0, 0, 1)"
   state:
     duration: 83ms
     delay: 0ms
@@ -184,21 +180,21 @@ components:
 
 ## Overview
 
-Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250/333 ms, zeta >= 1, no press spring).
+Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250 ms, zeta >= 1, no press spring).
 
 ## Colors
 
 - **`background`**: light `#f3f3f3`, dark `#202020`
 - **`card`**: light `#fbfbfb`, dark `#2b2b2b`
-- **`popover`**: light `#f9f9f9`, dark `#2c2c2c`
+- **`popover`**: light `#fbfbfb`, dark `#2b2b2b`
 - **`muted`**: light `#eeeeee`, dark `#1c1c1c`
-- **`surface`**: light `#fbfbfb`, dark `#2d2d2d`
+- **`surface`**: light `#fbfbfb`, dark `#2b2b2b`
 - **`foreground`**: light `#1a1a1a`, dark `#ffffff`
 - **`muted-foreground`**: light `#5c5c5c`, dark `#cccccc`
 - **`faint`**: light `#868686`, dark `#969696`
 - **`primary`**: light `#005fb8`, dark `#60cdff`
 - **`primary-foreground`**: light `#ffffff`, dark `#000000`
-- **`secondary`**: light `#fbfbfb`, dark `#2d2d2d`
+- **`secondary`**: light `#fbfbfb`, dark `#2b2b2b`
 - **`accent`**: light `#eaeaea`, dark `#323232`
 - **`brand`**: light `#003e92`, dark `#99ebff`
 - **`border`**: light `#e5e5e5`, dark `#303030`

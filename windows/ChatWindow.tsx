@@ -1670,7 +1670,7 @@ function ChatContent(props: ChatWindowProps) {
                     paddingHorizontal: 14,
                     paddingVertical: 9,
                     borderRadius: 8,
-                    backgroundColor: colors.foreground,
+                    backgroundColor: colors.primary,
                     opacity: canSend() ? 1 : 0.4,
                     transitionProperty: "opacity",
                     transitionDuration: 100,

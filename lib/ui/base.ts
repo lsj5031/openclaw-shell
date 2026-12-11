@@ -307,7 +307,6 @@ export const baseSpec: ThemeSpec = {
     state: { duration: 120, easing: "out-cubic" },
     fast: { duration: 150, easing: "out-cubic" },
     default: { duration: 250, easing: "out-cubic" },
-    slow: { duration: 350, easing: "out-cubic" },
     presets: {
       popoverEnter: { fromScale: 0.96, fromY: 0, timing: "fast" },
       dialogEnter: { fromScale: 0.96, fromY: 0, timing: "default" },
