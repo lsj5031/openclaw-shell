@@ -5,19 +5,22 @@
 #   scripts/visual.sh running     # one flow (a file name in test/.visual)
 #
 # It starts the scripted demo window (`nsh run tests/VisualConsoleFixture.tsx
-# --target windows`), waits until it is up, then drives that window with
-# `nsh test test/.visual/<flow>.test.tsx --attach`, one file per flow. Every
-# picture is a full-window capture at 1440 x 900 points, 2880 x 1800 pixels at
-# this machine's 2x scale: the size of the existing README images. A failed run
-# puts the previous pictures back, so docs/screenshots never holds half a set.
+# --target windows`) on port 8797, waits until it is up, then drives that window
+# with `nsh test test/.visual/<flow>.test.tsx --attach=8797`, one file per flow.
+# The fixed port keeps other apps' development sessions from taking the steps.
+# Every picture is a full-window capture at 1440 x 900 points, 2880 x 1800
+# pixels at this machine's 2x scale. A failed run puts the previous pictures
+# back, so docs/screenshots never holds half a set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-FLOWS=(chat running settings setup)
+FLOWS=(console running settings setup)
 if [ $# -gt 0 ]; then FLOWS=("$@"); fi
 
 OUT=docs/screenshots
-NAMES=(chat.png running-session.png settings.png first-run.png)
+NAMES=(01-console.png 02-running-session.png 03-settings.png 04-first-run.png)
+# A session of its own: other apps' development sessions must not steal the steps.
+PORT=8797
 TEMP_ROOT="${TEMP:-${TMPDIR:-/tmp}}/openclaw-shell-visual"
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
@@ -36,7 +39,7 @@ START=$(date +%s)
 LOG="$TEMP_ROOT/run.log"
 
 echo "[visual] starting the demo window (the first run also builds it)"
-nsh run tests/VisualConsoleFixture.tsx --target windows -v >"$LOG" 2>&1 &
+nsh run tests/VisualConsoleFixture.tsx --target windows --port "$PORT" -v >"$LOG" 2>&1 &
 RUN_PID=$!
 trap 'kill $RUN_PID 2>/dev/null || true' EXIT
 
@@ -57,7 +60,7 @@ fi
 
 for flow in "${FLOWS[@]}"; do
   echo "[visual] $flow"
-  if ! nsh test "test/.visual/$flow.test.tsx" --attach; then
+  if ! nsh test "test/.visual/$flow.test.tsx" --attach="$PORT"; then
     restore
     echo "[visual] $flow failed; the previous pictures are back in $OUT" >&2
     exit 1

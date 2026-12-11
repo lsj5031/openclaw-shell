@@ -1,11 +1,15 @@
-// The window the README's screenshots show: one scripted operator gateway with
+// The window the README's pictures show: one scripted operator gateway with
 // fixed demo data. No real gateway, no real shell, no state folder, and no
-// network: the socket is an object in this file. `scripts/visual.sh` starts it
-// in a window and drives that window with the flows in `test/.visual/`.
+// network: the socket is an object in this file.
+//
+// The fixture starts with no chat open, so `01-console` is the app at rest.
+// `02-running-session` opens "Packaging", types a demo message and sends it;
+// the scripted gateway starts a run it can stop, so the picture shows the
+// normal Stop button and no busy notice.
 
 import { effect, mount, setColorScheme } from "nsh";
 import { Window } from "nsh/desktop";
-import { activeKey, profile, startScriptedChat } from "../lib/state";
+import { profile, startScriptedChat } from "../lib/state";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
 import "../lib/ui/appearance";
@@ -17,49 +21,30 @@ function at(hour: number, minute: number): number {
   return date.getTime();
 }
 
-const tour = [
+type DemoMessage = { id: string; role: "user" | "assistant"; timestamp: number; content: string };
+
+const tour: DemoMessage[] = [
+  { id: "tour-1", role: "user", timestamp: at(9, 12), content: "Give me the short tour of this window." },
   {
-    id: "tour-1",
-    role: "user",
-    content: "Give me the short tour of this window.",
-    timestamp: at(9, 12),
-  },
-  {
-    id: "tour-2",
-    role: "assistant",
+    id: "tour-2", role: "assistant", timestamp: at(9, 13),
     content:
       "Everything for a gateway chat lives in this one window.\n\n" +
       "- **Sessions** on the left, grouped by what needs you.\n" +
       "- The transcript in the middle, as native text.\n" +
       "- The composer at the bottom: Enter sends, Shift+Enter adds a line.\n\n" +
       "Settings holds the connection and the remote-command switches.",
-    timestamp: at(9, 13),
   },
+  { id: "tour-3", role: "user", timestamp: at(9, 17), content: "What happens when I close it?" },
   {
-    id: "tour-3",
-    role: "user",
-    content: "What happens when I close it?",
-    timestamp: at(9, 17),
-  },
-  {
-    id: "tour-4",
-    role: "assistant",
-    content:
-      "It hides to the tray and keeps the chat connected. Quit is in the tray menu.",
-    timestamp: at(9, 18),
+    id: "tour-4", role: "assistant", timestamp: at(9, 18),
+    content: "It hides to the tray and keeps the chat connected. Quit is in the tray menu.",
   },
 ];
 
-const packaging = [
+const packaging: DemoMessage[] = [
+  { id: "pack-1", role: "user", timestamp: at(8, 50), content: "Write the short note for the desktop build." },
   {
-    id: "pack-1",
-    role: "user",
-    content: "Write the short note for the desktop build.",
-    timestamp: at(8, 50),
-  },
-  {
-    id: "pack-2",
-    role: "assistant",
+    id: "pack-2", role: "assistant", timestamp: at(8, 53),
     content:
       "## Desktop build\n\n" +
       "The portable folder is ready:\n\n" +
@@ -67,76 +52,77 @@ const packaging = [
       "2. The same folder zips for another PC.\n" +
       "3. No installer and no setup wizard.\n\n" +
       "The device key stays in the app folder, so an upgrade keeps it.",
-    timestamp: at(8, 53),
   },
+  { id: "pack-3", role: "user", timestamp: at(8, 54), content: "Keep it to the three lines." },
   {
-    id: "pack-3",
-    role: "user",
-    content: "Keep it to the three lines.",
-    timestamp: at(8, 54),
-  },
-  {
-    id: "pack-4",
-    role: "assistant",
+    id: "pack-4", role: "assistant", timestamp: at(8, 55),
     content: "Done. Three lines, no paths, and the folder stays portable.",
-    timestamp: at(8, 55),
   },
 ];
 
-const sessions = [
+type DemoSession = {
+  key: string;
+  sessionId: string;
+  displayName: string;
+  unread: number;
+  updatedAt: number;
+  preview: string;
+  history: DemoMessage[];
+};
+
+const sessions: DemoSession[] = [
   {
-    key: "release-brief",
-    displayName: "Release brief",
-    unread: 2,
-    updatedAt: at(9, 42),
+    key: "release-brief", sessionId: "session-release-brief", displayName: "Release brief",
+    unread: 2, updatedAt: at(9, 42),
     preview: "The release brief is ready for your read.",
-    history: [
-      { id: "brief-1", role: "assistant", content: "The release brief is ready for your read.", timestamp: at(9, 42) },
-    ],
+    history: [{ id: "brief-1", role: "assistant" as const, content: "The release brief is ready for your read.", timestamp: at(9, 42) }],
   },
   {
-    key: "window-tour",
-    displayName: "Window tour",
-    unread: 0,
-    updatedAt: at(9, 18),
+    key: "window-tour", sessionId: "session-window-tour", displayName: "Window tour",
+    unread: 0, updatedAt: at(9, 18),
     preview: "It hides to the tray and keeps the chat connected.",
     history: tour,
   },
   {
-    key: "packaging",
-    displayName: "Packaging",
-    unread: 0,
-    updatedAt: at(8, 55),
-    hasActiveRun: true,
+    key: "packaging", sessionId: "session-packaging", displayName: "Packaging",
+    unread: 0, updatedAt: at(8, 55),
     preview: "Done. Three lines, no paths, and the folder stays portable.",
     history: packaging,
   },
   {
-    key: "changelog",
-    displayName: "Changelog draft",
-    unread: 0,
-    updatedAt: at(8, 12),
-    preview: "The changelog draft follows the same order as the notes.",
-    history: [
-      { id: "log-1", role: "assistant", content: "The changelog draft follows the same order as the notes.", timestamp: at(8, 12) },
-    ],
+    key: "scratchpad", sessionId: "session-scratchpad", displayName: "Scratchpad",
+    unread: 0, updatedAt: at(9, 5), preview: "", history: [],
   },
   {
-    key: "keyboard-audit",
-    displayName: "Keyboard audit",
-    unread: 0,
-    updatedAt: at(7, 50),
+    key: "changelog", sessionId: "session-changelog", displayName: "Changelog draft",
+    unread: 0, updatedAt: at(8, 12),
+    preview: "The changelog draft follows the same order as the notes.",
+    history: [{ id: "log-1", role: "assistant" as const, content: "The changelog draft follows the same order as the notes.", timestamp: at(8, 12) }],
+  },
+  {
+    key: "keyboard-audit", sessionId: "session-keyboard-audit", displayName: "Keyboard audit",
+    unread: 0, updatedAt: at(7, 50),
     preview: "Tab reaches every control in the header.",
-    history: [
-      { id: "key-1", role: "assistant", content: "Tab reaches every control in the header.", timestamp: at(7, 50) },
-    ],
+    history: [{ id: "key-1", role: "assistant" as const, content: "Tab reaches every control in the header.", timestamp: at(7, 50) }],
   },
 ];
+
+/** The demo session a run happens in. */
+const RUNNING = "packaging";
+/** What the sent message and the streamed reply say, both fixed. */
+const SENT = "Check the release notes before I send them.";
+const STREAMED =
+  "The note reads:\n\n" +
+  "The portable folder is ready. The exe sits beside its `nsh` folder, and the same folder zips for another PC.\n\n" +
+  "I am checking the zip for a state folder now.";
 
 /** The fixture's endpoint. `startScriptedChat` accepts this one only. */
 const endpoint = "ws://127.0.0.1:1";
 /** What the header and Settings show instead: a reserved demo name. */
 const demoUrl = "wss://gateway.example.invalid";
+
+let activeRun = "";
+let runText = "";
 
 class FixtureSocket {
   readyState = 1;
@@ -169,14 +155,16 @@ class FixtureSocket {
       respond({
         type: "hello-ok",
         protocol: 4,
-        server: { version: "2026.11.8" },
-        auth: { role: "operator", scopes: ["operator.admin"] },
-        features: { methods: ["chat.history", "chat.send"] },
+        server: { version: "shell-scripted", namespace: "visual-demo" },
+        controlUiBasePath: "/demo",
+        auth: { role: "operator", scopes: ["operator.admin"], principal: "demo-operator" },
+        features: { methods: ["chat.history", "chat.send", "chat.abort", "sessions.messages.subscribe"] },
       });
     } else if (method === "sessions.list") {
       respond({
-        sessions: sessions.map(({ key, displayName, unread, updatedAt, hasActiveRun }) => ({
-          key, displayName, unread, updatedAt, hasActiveRun,
+        sessions: sessions.map(({ key, displayName, unread, updatedAt }) => ({
+          key, displayName, unread, updatedAt, sessionId: `session-${key}`,
+          hasActiveRun: key === RUNNING && !!activeRun,
         })),
         hasMore: false,
       });
@@ -194,16 +182,57 @@ class FixtureSocket {
       });
     } else if (method === "chat.history") {
       const messages = row?.history ?? [];
-      // A one-message first read asks for the head with `offset`: `totalMessages` says where.
+      const shared = {
+        sessionKey: params.sessionKey,
+        sessionId: row?.sessionId,
+        ...(row?.key === RUNNING && activeRun
+          ? { inFlightRun: { runId: activeRun, text: runText, sessionAbortable: false } }
+          : {}),
+      };
+      // A one-message first read asks for the head with an offset that counts
+      // back from the end: `total - 1` is the first row.
       if (params?.limit === 1 && params?.offset === undefined) {
-        respond({ sessionKey: params.sessionKey, messages: messages.slice(-1), totalMessages: messages.length });
+        respond({ ...shared, messages: messages.slice(-1), totalMessages: messages.length });
       } else if (params?.offset !== undefined) {
-        // The gateway's offset counts back from the end: `total - 1` is the first row.
         const index = Math.max(0, messages.length - 1 - Number(params.offset));
-        respond({ sessionKey: params.sessionKey, messages: messages.slice(index, index + 1), totalMessages: messages.length });
+        respond({ ...shared, messages: messages.slice(index, index + 1), totalMessages: messages.length });
       } else {
-        respond({ sessionKey: params.sessionKey, messages });
+        respond({ ...shared, messages });
       }
+    } else if (method === "chat.send") {
+      activeRun = String(params?.idempotencyKey ?? "");
+      runText = "";
+      const sent = {
+        id: "pack-sent", role: "user" as const, timestamp: at(9, 0),
+        content: [{ type: "text", text: String(params?.message ?? SENT) }],
+      };
+      if (row) row.history.push({ id: sent.id, role: "user", timestamp: sent.timestamp, content: SENT });
+      respond({ runId: activeRun, status: "started" });
+      this.frame({ type: "event", event: "session.message", payload: {
+        sessionKey: RUNNING, sessionId: row?.sessionId, message: sent,
+      } });
+      // The run answers after the send is accepted, as a live gateway would.
+      setTimeout(() => {
+        if (!activeRun) return;
+        runText = STREAMED;
+        this.frame({ type: "event", event: "chat", payload: {
+          sessionKey: RUNNING, sessionId: row?.sessionId, runId: activeRun, state: "delta", seq: 1,
+          deltaText: STREAMED,
+          message: {
+            id: "pack-reply", role: "assistant", timestamp: at(9, 1),
+            content: [{ type: "text", text: STREAMED }],
+          },
+        } });
+        this.frame({ type: "event", event: "sessions.changed", payload: { key: RUNNING } });
+      }, 350);
+    } else if (method === "chat.abort") {
+      const stopped = activeRun;
+      activeRun = "";
+      respond({ ok: true, aborted: true, runIds: stopped ? [stopped] : [] });
+      this.frame({ type: "event", event: "chat", payload: {
+        sessionKey: RUNNING, sessionId: row?.sessionId, runId: stopped, state: "aborted",
+      } });
+      this.frame({ type: "event", event: "sessions.changed", payload: { key: RUNNING } });
     } else {
       respond({});
     }
@@ -211,9 +240,8 @@ class FixtureSocket {
 }
 
 Object.assign(globalThis, { WebSocket: FixtureSocket });
-// The README's pictures are the dark WinUI 3 look, as the earlier hand shots were.
+// The README's pictures are the dark WinUI 3 look, as the hand shots were.
 setColorScheme("dark");
-activeKey.set("window-tour");
 startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "visual-fixture");
 // The socket keeps the loopback endpoint; the window shows the demo name only.
 profile.set({ ...fixtureProfile, gatewayUrl: demoUrl, friendlyName: "Demo gateway" });

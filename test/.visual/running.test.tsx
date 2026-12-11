@@ -1,9 +1,16 @@
-// A session with an active run: the Running group in the sidebar and its output.
+// A session mid-run: the reply streams in, Stop sits beside the composer.
 import { test } from "nsh/test";
-import { openApp, openChat, RUNNING, shot } from "./lib";
+import { EDITOR, openApp, openChat, RUNNING, shot } from "./lib";
 
-test("a session with a run in progress", async () => {
+test("a session mid-run", async () => {
   const app = await openApp();
-  await openChat(app, RUNNING, "The portable folder is ready:");
-  await shot(app, "running-session.png");
+  await openChat(app, RUNNING, "Desktop build");
+  await app.type(EDITOR, "Check the release notes before I send them.");
+  await app.press("label:Send");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("I am checking the zip")), { timeout: 60_000 });
+  // The gateway now reports the run in its history. Re-opening the same chat
+  // reads that report, which makes the app's Stop target real.
+  await app.press(`label:Open ${RUNNING}`);
+  await app.waitFor("label:Stop", { timeout: 60_000 });
+  await shot(app, "02-running-session.png");
 }, 240_000);

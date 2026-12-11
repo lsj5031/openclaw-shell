@@ -39,21 +39,21 @@ and opening a session acknowledges its read state with `sessions.patch`.
 
 ## Screenshots
 
-![The chat window: sessions on the left, the transcript, and the composer](docs/screenshots/chat.png)
+![The console: sessions on the left, the chat pane at rest](docs/screenshots/01-console.png)
 
-The chat window: sessions, the native transcript, and the composer.
+The console. Sessions sit on the left, and the pane waits for a chat.
 
-![A running session: the Running group and its output](docs/screenshots/running-session.png)
+![A run in progress: the reply streams in, with Stop beside the composer](docs/screenshots/02-running-session.png)
 
-A session with a run in progress, and its output.
+A run in progress. The reply arrives as native text, and **Stop** sits beside the composer.
 
-![Settings: connection, remote commands, and shell permissions](docs/screenshots/settings.png)
+![Settings: the gateway connection, remote commands, and the shell-access switch](docs/screenshots/03-settings.png)
 
-Settings: the gateway connection, remote commands, shell permissions, and the tray start.
+Settings. The gateway connection, remote commands, and the switch that lets the gateway run shell commands on this PC.
 
-![First run: connect to your gateway](docs/screenshots/first-run.png)
+![First run: connect to your gateway](docs/screenshots/04-first-run.png)
 
-First run: the one card that stores the gateway and this shell's device key.
+First run. Enter the gateway address and token once; this PC keeps its own device key.
 
 These pictures come from the app itself, on fixed demo data. `scripts/visual.sh`
 takes the whole set in a window; see `docs/screenshots/README.md`.

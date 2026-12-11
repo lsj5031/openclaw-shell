@@ -4,10 +4,10 @@
 // test files and never enters a hidden folder, so the normal run stays headless
 // and needs no gateway. `scripts/visual.sh` starts
 // `tests/VisualConsoleFixture.tsx` in a window and drives it with
-// `nsh test test/.visual/<flow>.test.tsx --attach`.
+// `nsh test test/.visual/<flow>.test.tsx --attach=8797`.
 //
-// The window is 1440 x 900 points, the size of the existing hand shots: 2880 x
-// 1800 pixels at this machine's 2x scale.
+// The window is 1440 x 900 points, the size the README uses: 2880 x 1800
+// pixels at this machine's 2x scale.
 import { open } from "nsh/test";
 
 export type App = Awaited<ReturnType<typeof open>>;
@@ -18,8 +18,11 @@ export const SHOTS = "docs/screenshots";
 /** The entry `scripts/visual.sh` runs in a window. */
 const ENTRY = "../../tests/VisualConsoleFixture.tsx";
 
-/** The demo session the main picture shows. */
+/** The demo session the settings picture shows behind the sheet. */
 export const CHAT = "Window tour";
+
+/** The composer, by its accessibility label. */
+export const EDITOR = "label:Message OpenClaw";
 
 /** The session with an active run: the README's running-session picture. */
 export const RUNNING = "Packaging";

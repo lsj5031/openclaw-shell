@@ -11,5 +11,5 @@ test("the first-run card", async () => {
   await app.waitFor("id:settings-content", { timeout: 30_000 });
   await app.press("text:Change gateway");
   await app.waitFor("text:Connect to your gateway", { timeout: 30_000 });
-  await shot(app, "first-run.png");
+  await shot(app, "04-first-run.png");
 }, 240_000);
