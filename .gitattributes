@@ -1,0 +1,2 @@
+# The screenshot script runs in bash on this machine and on CI: keep its lines LF.
+*.sh text eol=lf

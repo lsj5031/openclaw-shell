@@ -43,9 +43,20 @@ and opening a session acknowledges its read state with `sessions.patch`.
 
 The chat window: sessions, the native transcript, and the composer.
 
+![A running session: the Running group and its output](docs/screenshots/running-session.png)
+
+A session with a run in progress, and its output.
+
 ![Settings: connection, remote commands, and shell permissions](docs/screenshots/settings.png)
 
 Settings: the gateway connection, remote commands, shell permissions, and the tray start.
+
+![First run: connect to your gateway](docs/screenshots/first-run.png)
+
+First run: the one card that stores the gateway and this shell's device key.
+
+These pictures come from the app itself, on fixed demo data. `scripts/visual.sh`
+takes the whole set in a window; see `docs/screenshots/README.md`.
 
 ## Requirements
 
