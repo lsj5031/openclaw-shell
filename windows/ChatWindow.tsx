@@ -50,6 +50,7 @@ import { useCopied } from "../lib/ui/copied";
 import { backdrop } from "../lib/ui/popup";
 import { alpha, animate, colors, feedback, font, motion, stroke, surface, surfaceShadow, tints } from "../lib/ui/theme";
 import { animateLayoutOn, enter } from "../lib/ui/enter";
+import { fieldTextClass } from "../lib/ui/field-look";
 import { pressSink, pressTransition } from "../lib/ui/motion";
 import { isHistoryImageMime } from "../lib/model/history-image";
 import { attentionReason, filterSessions, groupSessions, type SessionGroup } from "../lib/model/session-list";
@@ -1648,6 +1649,9 @@ function ChatContent(props: ChatWindowProps) {
                 accessibilityHint="Enter to send. Shift+Enter for a new line."
                 multiline
                 submitBehavior="submit"
+                // The typed text, its placeholder and the caret come from the tokens the transcript
+                // uses (`fieldTextClass` is the field's ink, as on every other field).
+                class={fieldTextClass({ multiline: true })}
                 style={{
                   maxHeight: 140,
                   paddingHorizontal: 10,
@@ -1656,6 +1660,9 @@ function ChatContent(props: ChatWindowProps) {
                   borderWidth: stroke.control,
                   borderColor: colors.input,
                   borderRadius: 4,
+                  placeholderColor: colors.mutedForeground,
+                  caretColor: colors.brand,
+                  selectionColor: colors.brand,
                 }}
               />
             </View>

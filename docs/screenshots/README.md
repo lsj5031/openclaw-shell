@@ -1,25 +1,31 @@
 # Screenshots
 
-The README's four pictures come from the app itself, on fixed demo data. One
+The README's five pictures come from the app itself, on fixed demo data. One
 command takes the whole set:
 
 ```sh
 scripts/visual.sh
 ```
 
-It starts `tests/VisualConsoleFixture.tsx` in a window, waits until it is ready,
-then runs the flows in `test/.visual/` against that window, in order. Each flow
-writes one full-window PNG at 1440 x 900 points (2880 x 1800 pixels at 2x):
+It starts the demo window in `tests/VisualConsoleFixture.tsx`, waits until it is
+ready, then runs the flows in `test/.visual/` against that window, in order. Each
+flow writes one full-window PNG at 1440 x 900 points (2880 x 1800 pixels at 2x):
 
 ```text
 01-console.png           the app at rest, with the chat pane waiting
 02-running-session.png   a session mid-run, its reply, and Stop
 03-settings.png          the connection, remote commands, and shell access
 04-first-run.png         the card that connects a gateway once
+05-console-light.png     the app at rest again, in the light appearance
 ```
 
-`scripts/visual.sh running` takes one flow. If a flow fails, the script puts the
-previous set back and prints which flow stopped.
+The fixture pins its appearance, so a picture never follows the machine's own
+look: `tests/VisualConsoleFixture.tsx` starts the window dark, and
+`tests/VisualConsoleLight.tsx` starts the same window light on port 8798.
+
+`scripts/visual.sh running` takes one flow, and `scripts/visual.sh light` takes
+the light picture. If a flow fails, the script puts the previous set back and
+prints which flow stopped.
 
 The fixture is a scripted operator socket in the test file: no gateway, no real
 shell, no real names or paths, and no network. `test/.visual/` starts with a dot

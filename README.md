@@ -55,6 +55,10 @@ Settings. The gateway connection, remote commands, and the switch that lets the 
 
 First run. Enter the gateway address and token once; this PC keeps its own device key.
 
+![The console in the light appearance: the same window, light](docs/screenshots/05-console-light.png)
+
+The console in light. The same window and the same place, in the app's light appearance.
+
 These pictures come from the app itself, on fixed demo data. `scripts/visual.sh`
 takes the whole set in a window; see `docs/screenshots/README.md`.
 

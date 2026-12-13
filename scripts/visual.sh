@@ -7,25 +7,51 @@
 # It starts the scripted demo window (`nsh run tests/VisualConsoleFixture.tsx
 # --target windows`) on port 8797, waits until it is up, then drives that window
 # with `nsh test test/.visual/<flow>.test.tsx --attach=8797`, one file per flow.
-# The fixed port keeps other apps' development sessions from taking the steps.
+# `05-console-light.png` is the same window in the light appearance, so it runs
+# in a window of its own (`tests/VisualConsoleLight.tsx`, port 8798): the fixture
+# pins the appearance and the pictures never follow the machine's own look.
+# The fixed ports keep other apps' development sessions from taking the steps.
 # Every picture is a full-window capture at 1440 x 900 points, 2880 x 1800
 # pixels at this machine's 2x scale. A failed run puts the previous pictures
 # back, so docs/screenshots never holds half a set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-FLOWS=(console running settings setup)
-if [ $# -gt 0 ]; then FLOWS=("$@"); fi
+DARK_FLOWS=(console running settings setup)
+LIGHT_FLOWS=(light)
+if [ $# -gt 0 ]; then
+  DARK_FLOWS=()
+  LIGHT_FLOWS=()
+  for flow in "$@"; do
+    case "$flow" in
+      light) LIGHT_FLOWS+=("$flow") ;;
+      *) DARK_FLOWS+=("$flow") ;;
+    esac
+  done
+fi
 
 OUT=docs/screenshots
-NAMES=(01-console.png 02-running-session.png 03-settings.png 04-first-run.png)
 # A session of its own: other apps' development sessions must not steal the steps.
-PORT=8797
+DARK_PORT=8797
+LIGHT_PORT=8798
 TEMP_ROOT="${TEMP:-${TMPDIR:-/tmp}}/openclaw-shell-visual"
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
-for name in "${NAMES[@]}"; do
-  if [ -f "$OUT/$name.png" ]; then cp "$OUT/$name.png" "$TEMP_ROOT/backup/"; fi
+
+# The picture each flow writes.
+name_of() {
+  case "$1" in
+    console) echo 01-console.png ;;
+    running) echo 02-running-session.png ;;
+    settings) echo 03-settings.png ;;
+    setup) echo 04-first-run.png ;;
+    light) echo 05-console-light.png ;;
+  esac
+}
+
+for flow in "${DARK_FLOWS[@]}" "${LIGHT_FLOWS[@]}"; do
+  name=$(name_of "$flow")
+  if [ -f "$OUT/$name" ]; then cp "$OUT/$name" "$TEMP_ROOT/backup/"; fi
 done
 
 restore() {
@@ -36,35 +62,60 @@ restore() {
 }
 
 START=$(date +%s)
-LOG="$TEMP_ROOT/run.log"
+WINDOW_PID=""
 
-echo "[visual] starting the demo window (the first run also builds it)"
-nsh run tests/VisualConsoleFixture.tsx --target windows --port "$PORT" -v >"$LOG" 2>&1 &
-RUN_PID=$!
-trap 'kill $RUN_PID 2>/dev/null || true' EXIT
+stop_window() {
+  [ -n "$WINDOW_PID" ] || return 0
+  kill "$WINDOW_PID" 2>/dev/null || true
+  wait "$WINDOW_PID" 2>/dev/null || true
+  WINDOW_PID=""
+}
+trap stop_window EXIT
 
-READY=""
-# A first run builds the Rust crate and the development host: allow for that.
-for _ in $(seq 1 900); do
-  if grep -q "\[visual\] window ready" "$LOG" 2>/dev/null; then READY=1; break; fi
-  if ! kill -0 "$RUN_PID" 2>/dev/null; then
-    echo "[visual] the window did not start; see $LOG" >&2
-    exit 1
-  fi
-  sleep 1
-done
-if [ -z "$READY" ]; then
-  echo "[visual] the window did not become ready; see $LOG" >&2
+# Starts one demo window and waits for it to show itself.
+start_window() { # entry, port, log
+  nsh run "$1" --target windows --port "$2" -v >"$3" 2>&1 &
+  WINDOW_PID=$!
+  # A first run builds the Rust crate and the development host: allow for that.
+  for _ in $(seq 1 900); do
+    if grep -q "\[visual\] window ready" "$3" 2>/dev/null; then return 0; fi
+    if ! kill -0 "$WINDOW_PID" 2>/dev/null; then
+      echo "[visual] the window did not start; see $3" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "[visual] the window did not become ready; see $3" >&2
   exit 1
+}
+
+run_flows() { # port, then the flows
+  local port=$1
+  shift
+  for flow in "$@"; do
+    echo "[visual] $flow"
+    if ! nsh test "test/.visual/$flow.test.tsx" --attach="$port"; then
+      restore
+      echo "[visual] $flow failed; the previous pictures are back in $OUT" >&2
+      exit 1
+    fi
+  done
+}
+
+if [ "${#DARK_FLOWS[@]}" -gt 0 ]; then
+  PORT="$DARK_PORT"
+  echo "[visual] starting the demo window (the first run also builds it)"
+  start_window tests/VisualConsoleFixture.tsx "$PORT" "$TEMP_ROOT/dark.log"
+  run_flows "$PORT" "${DARK_FLOWS[@]}"
+  stop_window
 fi
 
-for flow in "${FLOWS[@]}"; do
-  echo "[visual] $flow"
-  if ! nsh test "test/.visual/$flow.test.tsx" --attach="$PORT"; then
-    restore
-    echo "[visual] $flow failed; the previous pictures are back in $OUT" >&2
-    exit 1
-  fi
-done
+if [ "${#LIGHT_FLOWS[@]}" -gt 0 ]; then
+  PORT="$LIGHT_PORT"
+  echo "[visual] starting the demo window in the light appearance"
+  start_window tests/VisualConsoleLight.tsx "$PORT" "$TEMP_ROOT/light.log"
+  run_flows "$PORT" "${LIGHT_FLOWS[@]}"
+  stop_window
+fi
 
-echo "[visual] $(( $(date +%s) - START )) s for ${#FLOWS[@]} flows"
+echo "[visual] $(( $(date +%s) - START )) s for $(( ${#DARK_FLOWS[@]} + ${#LIGHT_FLOWS[@]} )) flows"
