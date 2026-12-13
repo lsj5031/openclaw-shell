@@ -239,3 +239,21 @@ needs outbound access to the gateway.
   single-instance guard otherwise leaves the isolated copy with no window.
 - The portable package and zip are current; the `.iss` is written but the
   installer was not built because Inno Setup 6 is not installed.
+
+## 2026-12-13 — Gateway release support follows the handshake
+
+The chat gate was a hardcoded allowlist of Gateway releases, so each new release
+needed a code change before the shell could send at all. `chatCapabilities` now
+decides from `hello-ok` alone: protocol 4, an operator role, a named server
+version, and an advertised `chat.send` under `operator.admin`, `operator.write`
+or `operator.sessions.write`. The release string is a note. The probed builds are
+2026.10.8, 2026.11.8 and 2026.12.10; the last is the registry `latest` and the
+newest GitHub release, published 2026-12-12. A build that drops `chat.send` or
+narrows the scopes still fails closed, and the scripted fixture keeps its own
+rule: only the `shell-scripted` version with the explicit scripted flag
+qualifies.
+
+### Verified
+
+- `npm test` 117/117; `cargo test` 24 passed, 4 ignored; `nsh check` and
+  `nsh build` passed.

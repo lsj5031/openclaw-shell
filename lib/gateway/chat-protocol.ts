@@ -1,7 +1,9 @@
 import { Buffer } from "buffer";
 import { PROTOCOL } from "./protocol";
 
-const releases = new Set(["2026.10.8", "2026.11.8"]);
+// The Gateway release string is a note, not a gate: protocol 4, an operator
+// role and an advertised chat.send carry the decision. Probed builds are
+// 2026.10.8, 2026.11.8 and 2026.12.10.
 const requestLimit = 8 * 1024 * 1024;
 export const chatPngLimit = 2 * 1024 * 1024;
 const pngSignature = "89504e470d0a1a0a";
@@ -21,7 +23,9 @@ export type SendParams = Readonly<{
 export type ChatCapabilities = ReturnType<typeof chatCapabilities>;
 
 export function chatCapabilities(hello: any, scripted = false) {
-  const valid = hello?.protocol === PROTOCOL && hello?.auth?.role === "operator";
+  const version = hello?.server?.version;
+  const valid = hello?.protocol === PROTOCOL && hello?.auth?.role === "operator" && nonempty(version) &&
+    (version !== "shell-scripted" || scripted);
   const scopes: unknown[] = valid && Array.isArray(hello.auth.scopes) ? hello.auth.scopes : [];
   const methods: unknown[] = valid && Array.isArray(hello.features?.methods) ? hello.features.methods : [];
   const write = scopes.includes("operator.admin") || scopes.includes("operator.write");
@@ -31,14 +35,14 @@ export function chatCapabilities(hello: any, scripted = false) {
     ? JSON.stringify([hello.server.namespace, hello.auth.principal]) : null;
   const fixture = fixtureOwner !== null && methods.includes("chat.history") && methods.includes("sessions.messages.subscribe");
   const send = methods.includes("chat.send") &&
-    (fixture || (releases.has(hello?.server?.version) && (write || scopes.includes("operator.sessions.write"))));
+    (fixture || write || scopes.includes("operator.sessions.write"));
   const basePath = hello?.controlUiBasePath;
   return {
     text: send,
     images: send,
     recoveryOwner: fixture ? fixtureOwner : null,
     stop: fixture && methods.includes("chat.abort"),
-    mediaBasePath: valid && (read || write) && (fixture || releases.has(hello?.server?.version)) &&
+    mediaBasePath: valid && (read || write) &&
       (basePath === undefined || (typeof basePath === "string" &&
         /^(?:\/[\w.-]+)+$/.test(basePath) && !basePath.split("/").some(part => part === "." || part === "..")))
       ? basePath ?? "" : null,
