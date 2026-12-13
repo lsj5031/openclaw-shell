@@ -6,6 +6,7 @@ import { displays, Tray, Window, type TrayClickEvent } from "nsh/desktop";
 import trayIcon from "./assets/claw.svg";
 
 import "./lib/ui/appearance";
+import { applyWindowChrome } from "./lib/ui/window-chrome";
 
 import { ChatWindow } from "./windows/ChatWindow";
 import { TrayPanel } from "./windows/TrayPanel";
@@ -41,7 +42,10 @@ function App() {
   effect(() => {
     untracked(start);
     const timer = setTimeout(() => {
+      // Once the window exists: its header has laid out, so the chrome the app sets stays clear of
+      // the buttons the header takes presses for.
       if (!config().startHidden) showMain();
+      applyWindowChrome();
     }, 350);
     return () => {
       clearTimeout(timer);

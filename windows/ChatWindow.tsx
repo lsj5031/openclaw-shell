@@ -897,6 +897,21 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
       activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
       focusVisibleStyle={feedback.focusRing()}
     >
+      {/* The selected row keeps WinUI's leading indicator: the accent fill alone is 1.2:1 on the
+          card, below the 3:1 a selected state needs, and the 3-point accent bar clears it. */}
+      <If when={selected()}>
+        <View
+          style={{
+            position: "absolute",
+            left: 2,
+            top: 7,
+            bottom: 7,
+            width: 3,
+            borderRadius: 1.5,
+            backgroundColor: colors.brand,
+          }}
+        />
+      </If>
       <View
         style={{
           width: 28,
@@ -1318,7 +1333,12 @@ function ChatContent(props: ChatWindowProps) {
           </View>
           <View style={{ flex: 1, minWidth: 24 }} />
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: 10, flexShrink: 0 }}>
+        <View
+          // The buttons in the header take their own presses: without this the bar's drag region
+          // covers them, and a press on Settings or a window button would start a window drag.
+          desktop={{ windowDrag: false }}
+          style={{ flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: 10, flexShrink: 0 }}
+        >
           <Button
             variant="ghost"
             size="sm"

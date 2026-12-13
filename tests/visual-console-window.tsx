@@ -10,6 +10,7 @@
 import { effect, mount, setColorScheme } from "nsh";
 import { Window } from "nsh/desktop";
 import { profile, startScriptedChat } from "../lib/state";
+import { applyWindowChrome } from "../lib/ui/window-chrome";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
 import "../lib/ui/appearance";
@@ -257,6 +258,7 @@ export function startVisualWindow(scheme: "light" | "dark"): void {
   function FixtureWindow() {
     effect(() => {
       const timer = setTimeout(() => {
+        applyWindowChrome();
         const main = Window.get("main");
         main?.show();
         main?.focus();

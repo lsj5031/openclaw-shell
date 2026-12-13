@@ -50,7 +50,9 @@ export const winui = defineTheme({
       surface: "oklch(0.98809 0 0)",
       foreground: "oklch(0.21779 0 0)",
       "muted-foreground": "oklch(0.47478 0 0)",
-      faint: "oklch(0.62006 0 0)",
+      // WCAG: the 10-point "Thinking" label is normal text, so the faint grey reads 4.5:1 on the
+      // page (4.96) and still sits above `muted-foreground` on the scale.
+      faint: "oklch(0.52 0 0)",
       primary: "oklch(0.49147 0.15959 254.594)",
       "primary-foreground": "oklch(1 0 0)",
       secondary: "oklch(0.98809 0 0)",
@@ -63,7 +65,8 @@ export const winui = defineTheme({
       // One accent for both roles: info reads the primary fill.
       info: "var(--primary)",
       success: "oklch(0.50725 0.16489 142.658)",
-      warning: "oklch(0.53885 0.12069 65.216)",
+      // WCAG: the status word is 12-point text on the inset header (4.65:1; it was 4.49).
+      warning: "oklch(0.53 0.12069 65.216)",
       destructive: "oklch(0.53615 0.19119 30.071)",
     },
     dark: {
@@ -294,13 +297,15 @@ export const winui = defineTheme({
       },
       accent: {
         opacity: 1,
+        // WCAG: the label keeps the accent's own white (light) or black (dark) at 4.5:1 while pressed;
+        // WinUI's secondary on-tertiary pair read 2.95 and 3.10.
         background: {
-          light: "oklch(0.5773 0.13223 250.006)",
+          light: "oklch(0.56 0.13223 250.006)",
           dark: "oklch(0.70029 0.10192 230.522)",
         },
         foreground: {
-          light: "oklch(0.87245 0.03754 247.003)",
-          dark: "oklch(0.42706 0.05878 229.834)",
+          light: "oklch(1 0 0)",
+          dark: "oklch(0 0 0)",
         },
       },
     },
@@ -361,7 +366,9 @@ export const winui = defineTheme({
       // TextBox draws no inner shadow.
       shade: "none",
       hover: { ground: { light: "oklch(0.98211 0 0 / 0.502)", dark: "oklch(1 0 0 / 0.082)" } },
-      edge: { color: "line" },
+      // WCAG: a field's edge is a boundary a user finds the field by, so it takes `input` (3.5:1
+      // light, 5.0:1 dark on the card) rather than the 1.3:1 hairline `line`.
+      edge: { color: "input" },
       focus: {
         line: true,
         width: 2,
@@ -458,19 +465,9 @@ export const winui = defineTheme({
       'Use `focus.style: "double"` (2px outer ring + 1px inner separator) and WinUI decelerate motion.',
     ],
     donts: ["Do not substitute continuous squircle corners for WinUI 3's circular corners."],
-    contrastWaivers: [
-      {
-        fg: "field.edge",
-        bg: "card",
-        source:
-          "WinUI ControlStrokeColorDefault / TextControlBorderBrush: a 1px stroke; the field fill does not separate from a card, so the stroke stays below 3:1",
-      },
-      {
-        fg: "feedback.press.accent.foreground",
-        bg: "feedback.press.accent.background",
-        source: "WinUI TextOnAccentFillColorSecondary on AccentFillColorTertiary while pressed",
-      },
-    ],
+    // No pair is waived: the field edge takes `input` and the pressed accent its own accent ink, so
+    // both clear the WCAG target instead of relying on an exception.
+    contrastWaivers: [],
     scaleCitations: {
       "metrics.control.pointer.padding":
         "WinUI 3 button padding 6px (`Button_themeresources.xaml`)",

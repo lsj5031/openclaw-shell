@@ -87,7 +87,12 @@ export function Setup() {
             OpenClaw Shell
           </Text>
         </View>
-        <WindowControls variant="caption" />
+        {/* The window buttons sit where Windows puts them, as in the chat header: at the bar's end. */}
+        <View style={{ flex: 1, minWidth: 8 }} />
+        {/* The bar drags the window; the buttons in it take their own presses. */}
+        <View desktop={{ windowDrag: false }}>
+          <WindowControls variant="caption" />
+        </View>
       </TitleBar>
 
       <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
