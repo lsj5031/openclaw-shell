@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PackageError, installBuild, move } from "./package.ts";
+import { PackageError, installBuild, move, removeInstallerScripts } from "./package.ts";
 
 const exe = "OpenClaw Shell.exe";
 
@@ -154,6 +154,25 @@ test("a build that fails leaves no staging folder behind", (context) => {
   }), /disk full/);
   assert.deepEqual(readdirSync(workRoot), []);
   assert.equal(readFileSync(path.join(installDir, exe), "utf8"), "old exe");
+});
+
+test("the output folder keeps no Inno Setup script after packaging", (context) => {
+  const root = mkdtempSync(path.join(tmpdir(), "openclaw-package-iss-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const out = path.join(root, "dist");
+  mkdirSync(path.join(out, "OpenClaw Shell"), { recursive: true });
+  writeFileSync(path.join(out, "OpenClaw Shell", exe), "new exe");
+  writeFileSync(path.join(out, "OpenClaw Shell.zip"), "zip bytes");
+  // What the packager leaves beside the portable package, in both spellings.
+  writeFileSync(path.join(out, "OpenClaw Shell.iss"), "[Setup]");
+  writeFileSync(path.join(out, "Other Installer.ISS"), "[Setup]");
+
+  assert.deepEqual(removeInstallerScripts(out).sort(), ["OpenClaw Shell.iss", "Other Installer.ISS"].sort());
+  assert.deepEqual(readdirSync(out).sort(), ["OpenClaw Shell", "OpenClaw Shell.zip"].sort());
+  assert.deepEqual(readdirSync(path.join(out, "OpenClaw Shell")), [exe]);
+  // A second run has nothing to remove and does not fail.
+  assert.deepEqual(removeInstallerScripts(out), []);
+  assert.deepEqual(removeInstallerScripts(path.join(root, "gone")), []);
 });
 
 test("a staging copy is reused for the install, not moved out of the build", (context) => {

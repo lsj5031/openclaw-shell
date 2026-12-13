@@ -162,6 +162,22 @@ export function installBuild(options: InstallOptions): InstallResult {
   }
 }
 
+/**
+ * Removes the Inno Setup scripts the packager wrote into `dir`, and nothing else. A folder with no
+ * script is fine: the packager only writes one when it builds for an installer. Returns the names
+ * it removed.
+ */
+export function removeInstallerScripts(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const removed: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".iss")) continue;
+    fs.rmSync(path.join(dir, entry.name), { force: true });
+    removed.push(entry.name);
+  }
+  return removed;
+}
+
 /** The app name the packager uses for its folder and exe. */
 export function appName(root = appRoot): string {
   const config = JSON.parse(fs.readFileSync(path.join(root, "nsh.json"), "utf8")) as { name?: string };
@@ -195,6 +211,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
     console.error(`package: nsh package exited with code ${build.status}; nothing was installed`);
     process.exit(2);
   }
+
+  // The packager also writes an Inno Setup script: this app ships a portable zip only, no installer.
+  removeInstallerScripts(buildRoot);
 
   try {
     const result = installBuild({
