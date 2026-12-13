@@ -44,8 +44,13 @@ function App() {
     const timer = setTimeout(() => {
       // Once the window exists: its header has laid out, so the chrome the app sets stays clear of
       // the buttons the header takes presses for.
-      if (!config().startHidden) showMain();
+      //
+      // 0.9 retired `window.defaultVisible`, so the main window is visible as it is created: set the
+      // chrome first (a `set` call brings the window up), then show it for an app that starts
+      // visible and hide it for one that starts in the tray.
       applyWindowChrome();
+      if (!config().startHidden) showMain();
+      else Window.get("main")?.hide();
     }, 350);
     return () => {
       clearTimeout(timer);

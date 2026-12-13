@@ -82,10 +82,14 @@ test("the narrow sidebar keeps icon-only New chat visible and gated by the conne
   await app.type(search, "");
   await app.keyboard.press("tab");
   await app.waitFor(hint);
+  // 0.9: a shown tooltip binds no key, so Escape goes to the app and the hint stays until the
+  // focus leaves or the control is pressed (nsh#4163).
   await app.keyboard.press("escape");
-  await app.waitFor(hint, { state: "gone" });
+  await app.wait(300);
+  expect(app.shows(hint)).toBe(true);
   await app.keyboard.press("enter");
   await app.waitFor("text:Send your first message");
+  await app.waitFor(hint, { state: "gone" });
 
   await app.host.send("offline");
   await app.waitFor("text:Offline");

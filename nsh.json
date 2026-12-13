@@ -23,7 +23,6 @@
     },
     "frame": "none",
     "backdrop": "window",
-    "defaultVisible": false,
     "closeOnPress": false
   },
   "capabilities": {

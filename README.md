@@ -6,7 +6,7 @@ A portable Windows client for a remote [OpenClaw](https://github.com/openclaw/op
 gateway. One window, one tray icon, one folder: native chat UI, no WebView2, no
 installer, no setup wizard, no gateway install.
 
-**Build it:** `nsh update && nsh run` for a development build, or `node tools/package.ts` for a portable Windows build in `.nsh\build\OpenClaw Shell.zip` (see [Package](#package)). It runs on Windows 10 and 11, x64 only.
+**Build it:** `nsh upgrade && nsh run` for a development build, or `node tools/package.ts` for a portable Windows build in `.nsh\build\OpenClaw Shell.zip` (see [Package](#package)). It runs on Windows 10 and 11, x64 only.
 
 OpenClaw Shell is only the desktop client. The OpenClaw gateway is a separate product that you install and run yourself.
 
@@ -65,7 +65,7 @@ takes the whole set in a window; see `docs/screenshots/README.md`.
 ## Requirements
 
 - Windows 10/11
-- NSH **0.8.1+** (`nsh update`)
+- NSH **0.9.0+** (`nsh upgrade`)
 - Node 24 (for `tools/configure.ts` and the tests)
 - Rust stable with edition 2024 support (Cargo builds the native module)
 - A remote OpenClaw gateway URL and its token. Setup creates this shell's own
@@ -75,7 +75,7 @@ takes the whole set in a window; see `docs/screenshots/README.md`.
 ## Run from source
 
 ```sh
-nsh update                 # once
+nsh upgrade                # once
 nsh run
 ```
 
