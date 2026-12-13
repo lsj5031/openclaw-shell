@@ -441,6 +441,11 @@ impl Profile {
             return shell_profile(&app_dir, &gateway, &identity);
         }
         let root = profile_root()?;
+        // A machine that never had the companion is a first run, not a failure: setup
+        // writes this shell's own gateway, so there is nothing to load yet.
+        if !root.join("settings.json").is_file() {
+            return Ok(String::new());
+        }
         let (settings, gateways, identity) = load_identity(&root)?;
         let active_id = gateways["activeId"].as_str().unwrap_or_default();
         let entry = gateways["gateways"]

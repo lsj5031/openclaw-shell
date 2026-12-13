@@ -1,6 +1,10 @@
 // The window the README's pictures show: one scripted operator gateway with
-// fixed demo data. No real gateway, no real shell, no state folder, and no
-// network: the socket is an object in this file.
+// fixed demo data. No real gateway, no real shell, and no network: the socket
+// is an object in this file.
+//
+// The first-run window is the app's own launch: `start()` with no saved gateway
+// and an empty %APPDATA% (no companion profile), so its picture is a clean
+// machine's first run.
 //
 // The window starts with no chat open, so `01-console` is the app at rest.
 // `02-running-session` opens "Packaging", types a demo message and sends it;
@@ -9,7 +13,7 @@
 
 import { effect, mount, setColorScheme } from "nsh";
 import { Window } from "nsh/desktop";
-import { profile, startScriptedChat } from "../lib/state";
+import { profile, start, startScriptedChat } from "../lib/state";
 import { applyWindowChrome } from "../lib/ui/window-chrome";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
@@ -254,6 +258,9 @@ export function startVisualWindow(scheme: "light" | "dark", options: { firstRun?
     startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "visual-fixture");
     // The socket keeps the loopback endpoint; the window shows the demo name only.
     profile.set({ ...fixtureProfile, gatewayUrl: demoUrl, friendlyName: "Demo gateway" });
+  } else {
+    // The first launch itself: no saved gateway and no companion profile, as on a clean machine.
+    start();
   }
 
   // `nsh.json` opens the main window hidden: the tray shows it after a moment.

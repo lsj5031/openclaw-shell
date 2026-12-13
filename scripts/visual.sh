@@ -112,6 +112,10 @@ fi
 if [ "${#SETUP_FLOWS[@]}" -gt 0 ]; then
   PORT="$SETUP_PORT"
   echo "[visual] starting a window with no saved profile"
+  # A clean machine's first run: no companion profile under %APPDATA% either.
+  APPDATA="$TEMP_ROOT/empty-appdata"
+  export APPDATA
+  mkdir -p "$APPDATA"
   start_window tests/VisualSetupFixture.tsx "$PORT" "$TEMP_ROOT/setup.log"
   run_flows "$PORT" "${SETUP_FLOWS[@]}"
   stop_window

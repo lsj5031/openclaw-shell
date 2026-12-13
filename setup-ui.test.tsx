@@ -12,7 +12,7 @@ const storedConsent = `label:Allow unencrypted ws:// for ${storedHost}`;
 const otherConsent = `label:Allow unencrypted ws:// for ${otherHost}`;
 const pairing = "Approve this device in the gateway, then it connects on its own.";
 
-function openFixture() {
+function openFixture(load = JSON.stringify({ ...fixtureProfile, gatewayUrl: "ws://127.0.0.1:1", sharedGatewayToken: "fixture-token" })) {
   return open("./tests/SetupBoundaryFixture.tsx", {
     platform: "windows", width: 1040, height: 720, reducedMotion: true,
     host: {},
@@ -20,7 +20,7 @@ function openFixture() {
       "Profile.previewGateway": JSON.stringify({ ...fixtureProfile, gatewayId: "candidate" }),
       "Profile.signShell": "fixture-signature",
       "Profile.sign": "fixture-signature",
-      "Profile.load": JSON.stringify({ ...fixtureProfile, gatewayUrl: "ws://127.0.0.1:1", sharedGatewayToken: "fixture-token" }),
+      "Profile.load": load,
       "Profile.readState": JSON.stringify({ nodeEnabled: false, allowPlaintext: [storedHost] }),
       "Profile.log": null,
       "Profile.releaseNodeLock": null,
@@ -54,6 +54,13 @@ test("setup hides chat with a retained profile and can cancel pairing or show re
   await app.press("text:Cancel and retry existing profile");
   expect(app.count("label:Message OpenClaw")).toBe(1);
   expect(app.shows(address)).toBe(false);
+});
+
+test("a first run with no saved profile opens the card without a warning", async () => {
+  const app = await openFixture("");
+  expect(app.shows(address)).toBe(true);
+  expect(app.shows(connect)).toBe(true);
+  expect(app.texts()).not.toContain("OpenClaw profile not found. Start the OpenClaw desktop app once, finish pairing, then reopen OpenClaw Shell.");
 });
 
 test("plaintext consent follows the hostname and an explicit off overrides stored consent", async () => {

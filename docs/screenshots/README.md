@@ -20,7 +20,9 @@ flow writes one full-window PNG at 1440 x 900 points (2880 x 1800 pixels at 2x):
 
 `04-first-run.png` is the card of a window with **no saved profile**, so it needs
 a window of its own: `tests/VisualSetupFixture.tsx`, which `scripts/visual.sh`
-starts on port 8798. A setup card reached by **Change gateway** keeps its saved
+starts on port 8798 with an empty `%APPDATA%`. That window runs the app's normal
+first launch, so the picture shows what a clean machine shows: the card alone,
+with no warning. A setup card reached by **Change gateway** keeps its saved
 profile and its retry button, so it is not this picture.
 
 The fixture pins its appearance, so a picture never follows the machine's own

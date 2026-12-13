@@ -198,7 +198,15 @@ export function configure(): string | null {
   const loaded = loadConfig();
   config.set(loaded);
   try {
-    const p = JSON.parse(Profile.load()) as GatewayProfile;
+    const loaded = Profile.load();
+    // No saved gateway and no companion profile: a first run. Setup is the way in, not an error.
+    if (!loaded) {
+      profile.set(null);
+      setupOpen.set(true);
+      log("no profile yet · setup");
+      return null;
+    }
+    const p = JSON.parse(loaded) as GatewayProfile;
     if (!p.gatewayUrl) throw new Error("The profile has no gateway URL.");
     profile.set(p);
     setupOpen.set(false);
