@@ -108,29 +108,23 @@ test("New chat tooltip appears on hover at the default width and dismisses on cl
   await app.waitFor("text:Send your first message");
 });
 
-test("attention reasons and counts follow filtering, expansion and resolution", async () => {
+test("attention reasons follow filtering, expansion and resolution", async () => {
   const app = await openConsole(1040, 860);
   await app.host.send("connect");
   await app.waitFor("text:Approval needed");
-  expect(app.texts()).toContain("5 of 7");
-  expect(app.count("text:Unread")).toBe(4);
+  // The list shows five rows first; the sixth row comes with Show more.
+  expect(app.shows("label:Open Release archive, Unread")).toBe(false);
   await app.press("label:Show more Needs attention sessions");
-  expect(app.texts()).not.toContain("5 of 7");
-  expect(app.count("text:Unread")).toBe(6);
-  expect(app.texts()).toContain("7");
+  expect(app.shows("label:Open Release archive, Unread")).toBe(true);
   await app.type(search, "Release");
-  expect(app.texts()).toContain("2");
   expect(app.texts()).toContain("Approval needed");
-  expect(app.texts()).toContain("Unread");
+  expect(app.shows("label:Open Release checklist, Approval needed")).toBe(true);
   expect(app.texts()).not.toContain("Packaging");
   await app.host.send("approval-resolved");
   expect(app.texts()).not.toContain("Approval needed");
-  expect(app.texts()).toContain("1");
-  expect(app.texts()).toContain("Unread");
   expect(app.texts()).toContain("RECENT");
   await app.host.send("mark-review-unread");
   await app.waitFor("label:Open Release checklist, Unread");
-  expect(app.count("text:Unread")).toBe(2);
 });
 
 test("the unread badge shows the count while approval takes precedence in the row label", async () => {

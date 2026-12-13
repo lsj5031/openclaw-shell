@@ -7,9 +7,9 @@
 # It starts the scripted demo window (`nsh run tests/VisualConsoleFixture.tsx
 # --target windows`) on port 8797, waits until it is up, then drives that window
 # with `nsh test test/.visual/<flow>.test.tsx --attach=8797`, one file per flow.
-# `05-console-light.png` is the same window in the light appearance, so it runs
-# in a window of its own (`tests/VisualConsoleLight.tsx`, port 8798): the fixture
-# pins the appearance and the pictures never follow the machine's own look.
+# `04-first-run.png` is the card of a window with no saved profile, so it runs
+# in a window of its own (`tests/VisualSetupFixture.tsx`, port 8798): the setup
+# picture must not come from a gateway change.
 # The fixed ports keep other apps' development sessions from taking the steps.
 # Every picture is a full-window capture at 1440 x 900 points, 2880 x 1800
 # pixels at this machine's 2x scale. A failed run puts the previous pictures
@@ -17,14 +17,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DARK_FLOWS=(console running settings setup)
-LIGHT_FLOWS=(light)
+DARK_FLOWS=(console running settings)
+SETUP_FLOWS=(setup)
 if [ $# -gt 0 ]; then
   DARK_FLOWS=()
-  LIGHT_FLOWS=()
+  SETUP_FLOWS=()
   for flow in "$@"; do
     case "$flow" in
-      light) LIGHT_FLOWS+=("$flow") ;;
+      setup) SETUP_FLOWS+=("$flow") ;;
       *) DARK_FLOWS+=("$flow") ;;
     esac
   done
@@ -33,7 +33,7 @@ fi
 OUT=docs/screenshots
 # A session of its own: other apps' development sessions must not steal the steps.
 DARK_PORT=8797
-LIGHT_PORT=8798
+SETUP_PORT=8798
 TEMP_ROOT="${TEMP:-${TMPDIR:-/tmp}}/openclaw-shell-visual"
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
@@ -45,11 +45,10 @@ name_of() {
     running) echo 02-running-session.png ;;
     settings) echo 03-settings.png ;;
     setup) echo 04-first-run.png ;;
-    light) echo 05-console-light.png ;;
   esac
 }
 
-for flow in "${DARK_FLOWS[@]}" "${LIGHT_FLOWS[@]}"; do
+for flow in "${DARK_FLOWS[@]}" "${SETUP_FLOWS[@]}"; do
   name=$(name_of "$flow")
   if [ -f "$OUT/$name" ]; then cp "$OUT/$name" "$TEMP_ROOT/backup/"; fi
 done
@@ -110,12 +109,12 @@ if [ "${#DARK_FLOWS[@]}" -gt 0 ]; then
   stop_window
 fi
 
-if [ "${#LIGHT_FLOWS[@]}" -gt 0 ]; then
-  PORT="$LIGHT_PORT"
-  echo "[visual] starting the demo window in the light appearance"
-  start_window tests/VisualConsoleLight.tsx "$PORT" "$TEMP_ROOT/light.log"
-  run_flows "$PORT" "${LIGHT_FLOWS[@]}"
+if [ "${#SETUP_FLOWS[@]}" -gt 0 ]; then
+  PORT="$SETUP_PORT"
+  echo "[visual] starting a window with no saved profile"
+  start_window tests/VisualSetupFixture.tsx "$PORT" "$TEMP_ROOT/setup.log"
+  run_flows "$PORT" "${SETUP_FLOWS[@]}"
   stop_window
 fi
 
-echo "[visual] $(( $(date +%s) - START )) s for $(( ${#DARK_FLOWS[@]} + ${#LIGHT_FLOWS[@]} )) flows"
+echo "[visual] $(( $(date +%s) - START )) s for $(( ${#DARK_FLOWS[@]} + ${#SETUP_FLOWS[@]} )) flows"

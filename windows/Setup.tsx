@@ -11,7 +11,7 @@ import { gatewayHost, needsPlaintextConsent } from "../lib/gateway/setup";
 import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Logo } from "../lib/ui/logo-mark";
 import { enter } from "../lib/ui/enter";
-import { banner, config, connectGateway, retryProfile, setupBusy, setupDetail } from "../lib/state";
+import { banner, config, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
 import { colors, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
 
 const rootFont = () => ({ fontFamily: font.sans }) as unknown as ViewStyle;
@@ -106,7 +106,7 @@ export function Setup() {
                 Connect to your gateway
               </Text>
               <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-                Enter the address and token once. This PC keeps its own device key.
+                Enter the address and token once.
               </Text>
             </View>
           </View>
@@ -130,7 +130,6 @@ export function Setup() {
               value={token()}
               onChange={(event) => token.set(event.value)}
               onSubmit={() => void connect()}
-              placeholder="Shared gateway token"
               accessibilityLabel="Gateway token"
               masked
               autoComplete="off"
@@ -138,7 +137,7 @@ export function Setup() {
               style={{ width: "100%" }}
             />
             <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-              Found in the gateway's setup output. It is stored in this app's state folder, not in the companion profile.
+              Found in the gateway's setup output.
             </Text>
           </View>
 
@@ -181,18 +180,20 @@ export function Setup() {
           </If>
 
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
-            <Button variant="secondary" onPress={retry}>
-              {setupBusy() ? "Cancel and retry existing profile" : "Retry existing profile"}
-            </Button>
+            {/* A first run has no saved profile to return to; a gateway change does. */}
+            <If when={!!profile()}>
+              <Button variant="secondary" onPress={retry}>
+                {setupBusy() ? "Cancel and retry existing profile" : "Retry existing profile"}
+              </Button>
+            </If>
             <Button onPress={() => void connect()} disabled={setupBusy()}>
               {setupBusy() ? "Connecting…" : "Connect"}
             </Button>
           </View>
 
           <Text style={{ fontSize: 11, lineHeight: 16, color: colors.mutedForeground }}>
-            After connecting, approve “OpenClaw Shell” in the gateway's device pairing view. The device key stays on this PC in:
+            After connecting, approve “OpenClaw Shell” in the gateway's device pairing view.
           </Text>
-          <Text style={{ fontFamily: font.mono, fontSize: 11, color: colors.foreground }}>state\identity.json</Text>
         </View>
       </Scroll>
 

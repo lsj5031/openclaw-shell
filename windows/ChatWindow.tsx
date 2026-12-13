@@ -30,7 +30,7 @@ import { Toast } from "../components/ui/toast";
 import { Toolbar } from "../components/ui/toolbar";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
-import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";
@@ -782,9 +782,6 @@ function Turn(props: { message: ChatMessage; day?: string }) {
                   {clock(props.message.ts)}
                 </Text>
               </If>
-              <If when={props.message.streaming === true}>
-                <Text style={{ fontSize: 11, color: colors.brand }}>responding</Text>
-              </If>
             </View>
             <If when={!!body()}>
               <View
@@ -944,7 +941,8 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
           <Text style={{ fontSize: 11, color: colors.mutedForeground, fontVariant: ["tabular-nums"] }}>
             {sessionTime(props.session.updatedAt)}
           </Text>
-          <If when={!!reason()}>
+          {/* The unread badge already says "Unread"; only an approval needs words. */}
+          <If when={!!reason() && reason() !== "Unread"}>
             <Text style={{ fontSize: 11, color: colors.warning, fontWeight: font.weight("label"), numberOfLines: 1 }}>
               {reason()}
             </Text>
@@ -1107,20 +1105,19 @@ function SidebarEntryView(props: { entry: () => SidebarEntry }) {
         <Text style={{ fontSize: 11, fontWeight: font.weight("label"), letterSpacing: 0.4, color: colors.mutedForeground }}>
           {entry().group.label.toUpperCase()}
         </Text>
-        <If when={entry().group.key === "recent"} else={
-          <Text style={{ fontSize: 11, color: colors.mutedForeground, fontVariant: ["tabular-nums"] }}>
-            {entry().shown < entry().group.rows.length ? `${entry().shown} of ${entry().group.rows.length}` : entry().shown}
-          </Text>
-        }>
-          <Button
+        <If when={entry().group.key === "recent"}>
+          <IconButton
             size="sm"
             variant="ghost"
             icon={oldestFirst() ? ArrowUp : ArrowDown}
             accessibilityLabel={`Sort recent chats, ${oldestFirst() ? "oldest first" : "newest first"}`}
+            tooltip={
+              <TooltipContent side="bottom" align="end">
+                {oldestFirst() ? "Oldest first" : "Newest first"}
+              </TooltipContent>
+            }
             onPress={() => oldestFirst.update((value) => !value)}
-          >
-            {oldestFirst() ? "Oldest first" : "Newest first"}
-          </Button>
+          />
         </If>
         </View>}
       </If>
@@ -1181,14 +1178,24 @@ function SettingsPanel() {
         <View style={{ gap: 8, padding: 2 }}>
           <View style={{ gap: 2 }}>
             <View style={switchRow}>
-              <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Show thinking</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Show thinking</Text>
+                {/* The hint is about a control, not a paragraph of its own. */}
+                <View
+                  focusable
+                  accessibilityLabel="About thinking text"
+                  tooltip={<TooltipContent>{thinkingHint()}</TooltipContent>}
+                  style={{ padding: 2 }}
+                >
+                  <Icon icon={Info} size={13} tint={colors.faint} />
+                </View>
+              </View>
               <Switch
                 accessibilityLabel="Show thinking"
                 checked={config().showThinking}
                 onCheckedChange={(checked) => patchConfig({ showThinking: checked })}
               />
             </View>
-            <Text style={{ fontSize: 12, color: colors.mutedForeground }}>{thinkingHint()}</Text>
           </View>
           <View style={{ gap: 2 }}>
             <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Connection</Text>
@@ -1325,11 +1332,9 @@ function ChatContent(props: ChatWindowProps) {
             onPress={() => sidebarOpen.set(!sidebarOpen())}
             style={{ flexShrink: 0 }}
           />
-          <View style={{ flexShrink: 0 }}>
+          {/* The endpoint stays at hand in the status line's tooltip, not as a second label. */}
+          <View style={{ flexShrink: 0 }} tooltip={<TooltipContent>{endpoint()}</TooltipContent>}>
             <Status label={connectionLabel()} tone={tone(operatorState())} />
-          </View>
-          <View style={{ flexShrink: 1, minWidth: 0, maxWidth: 280 }} tooltip={<TooltipContent>{endpoint()}</TooltipContent>}>
-            <Text style={{ fontSize: 11, color: colors.mutedForeground, numberOfLines: 1 }}>{endpoint()}</Text>
           </View>
           <View style={{ flex: 1, minWidth: 24 }} />
         </View>
@@ -1339,14 +1344,15 @@ function ChatContent(props: ChatWindowProps) {
           desktop={{ windowDrag: false }}
           style={{ flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: 10, flexShrink: 0 }}
         >
-          <Button
+          <IconButton
             variant="ghost"
-            size="sm"
+            size="lg"
             icon={SettingsIcon}
             accessibilityLabel="Settings"
+            tooltip={<TooltipContent side="bottom" align="end">Settings</TooltipContent>}
             selected={showSettings()}
             onPress={() => showSettings.set(!showSettings())}
-          >Settings</Button>
+          />
           <WindowControls variant="caption" style={{ borderLeftWidth: stroke.hairline, borderLeftColor: colors.line }} />
         </View>
       </TitleBar>
@@ -1636,21 +1642,37 @@ function ChatContent(props: ChatWindowProps) {
             </View>
           </If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={Paperclip}
-              accessibilityLabel="Attach images"
-              disabled={draftImageAvailability() !== "available"}
-              tooltip={<TooltipContent>{
-                draftImageAvailability() === "available" ? "Attach up to four PNG images"
-                  : draftImageAvailability() === "offline" ? "Connect to attach images"
-                  : "This gateway does not support PNG attachments"
-              }</TooltipContent>}
-              ref={(ref) => { attachButton = ref; }}
-              onPress={() => void pickImages()}
-            >Attach</Button>
-            <View style={{ flex: 1, minWidth: 0 }}>
+            {/* The field carries its own image button: one control, one border. */}
+            <View
+              style={{
+                flex: 1,
+                minWidth: 0,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 2,
+                paddingLeft: 3,
+                paddingRight: 4,
+                backgroundColor: colors.surface,
+                borderWidth: stroke.control,
+                borderColor: colors.input,
+                borderRadius: 4,
+              }}
+              focusWithinStyle={feedback.focusRing()}
+            >
+              <IconButton
+                size="xs"
+                variant="ghost"
+                icon={Plus}
+                accessibilityLabel="Attach images"
+                disabled={draftImageAvailability() !== "available"}
+                tooltip={<TooltipContent>{
+                  draftImageAvailability() === "available" ? "Attach up to four PNG images"
+                    : draftImageAvailability() === "offline" ? "Connect to attach images"
+                    : "This gateway does not support PNG attachments"
+                }</TooltipContent>}
+                ref={(ref) => { attachButton = ref; }}
+                onPress={() => void pickImages()}
+              />
               <Input
                 ref={(ref) => { editor = ref; }}
                 value={draft()}
@@ -1664,7 +1686,8 @@ function ChatContent(props: ChatWindowProps) {
                 onPaste={(event) => {
                   if (event.files.length > 0) void readDraftImages(event.files, captureAttachmentScope());
                 }}
-                placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : "Message OpenClaw…"}
+                // The empty pane above already asks for the first message.
+                placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : ""}
                 accessibilityLabel="Message OpenClaw"
                 accessibilityHint="Enter to send. Shift+Enter for a new line."
                 multiline
@@ -1673,13 +1696,13 @@ function ChatContent(props: ChatWindowProps) {
                 // uses (`fieldTextClass` is the field's ink, as on every other field).
                 class={fieldTextClass({ multiline: true })}
                 style={{
+                  flex: 1,
+                  minWidth: 0,
                   maxHeight: 140,
-                  paddingHorizontal: 10,
+                  paddingHorizontal: 6,
                   paddingVertical: 6,
-                  backgroundColor: colors.surface,
-                  borderWidth: stroke.control,
-                  borderColor: colors.input,
-                  borderRadius: 4,
+                  borderWidth: 0,
+                  backgroundColor: "transparent",
                   placeholderColor: colors.mutedForeground,
                   caretColor: colors.brand,
                   selectionColor: colors.brand,

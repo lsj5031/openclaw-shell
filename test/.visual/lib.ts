@@ -18,9 +18,6 @@ export const SHOTS = "docs/screenshots";
 /** The entry `scripts/visual.sh` runs in a window. */
 const ENTRY = "../../tests/VisualConsoleFixture.tsx";
 
-/** The demo session the settings picture shows behind the sheet. */
-export const CHAT = "Window tour";
-
 /** The composer, by its accessibility label. */
 export const EDITOR = "label:Message OpenClaw";
 
@@ -44,7 +41,6 @@ export async function openApp(): Promise<App> {
   await app.setViewport(1440, 900);
   await settle(app);
   await closeSettings(app);
-  await leaveSetup(app);
   return app;
 }
 
@@ -53,14 +49,6 @@ export async function closeSettings(app: App): Promise<void> {
   if (!app.shows("label:Close settings")) return;
   await app.press("label:Close settings");
   await app.waitUntil(() => !app.shows("label:Close settings"), { timeout: 10_000 });
-  await settle(app);
-}
-
-/** Setup is the last flow's picture; a run that starts there goes back to the chat first. */
-async function leaveSetup(app: App): Promise<void> {
-  if (!app.shows("text:Connect to your gateway")) return;
-  await app.press("text:Retry existing profile");
-  await app.waitUntil(() => !app.shows("text:Connect to your gateway"), { timeout: 30_000 });
   await settle(app);
 }
 

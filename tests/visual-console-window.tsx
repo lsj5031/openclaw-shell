@@ -112,8 +112,8 @@ const sessions: DemoSession[] = [
 const RUNNING = "packaging";
 /** What the sent message and the streamed reply say, both fixed. */
 const SENT = "Check the release notes before I send them.";
+// Short enough to fit the window whole: the running picture cuts no bubble at the edge.
 const STREAMED =
-  "The note reads:\n\n" +
   "The portable folder is ready. The exe sits beside its `nsh` folder, and the same folder zips for another PC.\n\n" +
   "I am checking the zip for a state folder now.";
 
@@ -245,13 +245,16 @@ Object.assign(globalThis, { WebSocket: FixtureSocket });
 /**
  * Starts the demo window with its appearance pinned to `scheme`, before it mounts: a picture must
  * not follow the machine's own look. `tests/VisualConsoleFixture.tsx` passes `"dark"` (the WinUI 3
- * look the hand shots had) and `tests/VisualConsoleLight.tsx` passes `"light"`.
+ * look the hand shots had) and `tests/VisualSetupFixture.tsx` passes `"dark"` with `firstRun`, which
+ * keeps the profile empty so the window opens on the first-run card.
  */
-export function startVisualWindow(scheme: "light" | "dark"): void {
+export function startVisualWindow(scheme: "light" | "dark", options: { firstRun?: boolean } = {}): void {
   setColorScheme(scheme);
-  startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "visual-fixture");
-  // The socket keeps the loopback endpoint; the window shows the demo name only.
-  profile.set({ ...fixtureProfile, gatewayUrl: demoUrl, friendlyName: "Demo gateway" });
+  if (!options.firstRun) {
+    startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "visual-fixture");
+    // The socket keeps the loopback endpoint; the window shows the demo name only.
+    profile.set({ ...fixtureProfile, gatewayUrl: demoUrl, friendlyName: "Demo gateway" });
+  }
 
   // `nsh.json` opens the main window hidden: the tray shows it after a moment.
   // The script waits for this line before it attaches.

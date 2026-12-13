@@ -33,9 +33,7 @@ export function NodeSettings(props: { open: boolean }) {
         />
       </View>
       <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-        Any paired gateway can run commands as your Windows user. Enable only for gateways you trust.
-      </Text>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+        Any paired gateway can run commands as your Windows user. Enable only for gateways you trust.{" "}
         {config().tierB ? "When off, your saved executable allowlist applies." : "When off, only device info, status, and notifications are available."}
       </Text>
       <View style={{ ...switchRow, marginTop: 8 }}>
@@ -49,9 +47,6 @@ export function NodeSettings(props: { open: boolean }) {
           }}
         />
       </View>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-        On, a paired gateway can run cmd.exe, PowerShell or WSL commands as your Windows user. This applies to the next command; a running one is not stopped.
-      </Text>
       <If when={!!error()}>
         <Text style={{ fontSize: 11, color: colors.destructive }}>{error()}</Text>
       </If>
