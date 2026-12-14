@@ -23,7 +23,8 @@ This repository has no tags and no release workflow. Build the zip yourself:
 
 1. Install Node.js 24 or later.
 2. Install the Rust toolchain. The build needs `cargo`.
-3. Install the `nsh` command, version 0.9.0.
+3. Install the `nsh` command: in PowerShell, run
+   `irm https://nsh.dev/install.ps1 | iex`. This repository builds with 0.9.0.
 4. Open a terminal in the repository folder and run `node tools/package.ts`.
 5. The build writes `.nsh\build\OpenClaw Shell.zip`. Use this file; it is the
    only package the app has.
