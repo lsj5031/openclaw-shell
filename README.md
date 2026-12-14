@@ -2,344 +2,176 @@
 
 <img src="assets/icon.png" alt="The OpenClaw claw on Space Dark" width="72" align="right">
 
-A portable Windows client for a remote [OpenClaw](https://github.com/openclaw/openclaw)
-gateway. One window, one tray icon, one folder: native chat UI, no WebView2, no
-installer, no setup wizard, no gateway install.
-
-**Build it:** `nsh upgrade && nsh run` for a development build, or `node tools/package.ts` for a portable Windows build in `.nsh\build\OpenClaw Shell.zip` (see [Package](#package)). It runs on Windows 10 and 11, x64 only.
-
-OpenClaw Shell is only the desktop client. The OpenClaw gateway is a separate product that you install and run yourself.
-
-The UI is TSX rendered by NSH (Direct2D/DirectWrite on Windows). A Rust module
-beside it handles the device identity, Ed25519 signing, portable state, and
-optional remote command execution for the gateway. On first run it connects to
-the gateway you enter and creates this shell's own device key; an existing
-OpenClaw desktop profile is still read in place when present. It joins the
-gateway as both an operator (chat) and a node.
-
-The mark is the bounded real oval of the elliptic curve `y² = x(x−1)(x−2)`,
-rebuilt from a 21-term Fourier series and cut into a lobster claw. Claw Red on
-Space Dark is OpenClaw's identity; the same geometry is the header and tray
-panel mark, the notification-area icon (`assets/claw.svg`), and the app icon
-(`assets/icon.png`).
-
-Replies are rendered by NSH's native `TextView`: headings, emphasis, lists,
-tables, links, and fenced code all arrive as real text. PNG and JPEG previews
-appear inline when available. Select an image to enlarge it, and press Escape
-to return to the preview. Other attachments, `MEDIA:` lines, and file paths
-reported by tools appear as file cards. Opening
-a gateway-hosted PDF downloads it to `state/artifacts/` and opens it in your
-Windows PDF reader. Inline PDFs use the same reader. The card shows the saved
-path if Windows cannot open it.
-Tool-only turns stay out of the transcript. Session rows come from the gateway's official
-`sessions.list` shape (pinned, unread, active run, archived); previews for the
-visible attention/recent rows come from one bounded `sessions.preview` batch,
-while a Recent row's first message is read from the transcript head with `chat.history`,
-and opening a session acknowledges its read state with `sessions.patch`.
-
-## Screenshots
+OpenClaw Shell is a chat window for an OpenClaw gateway on Windows. It runs from
+a folder you can copy or move: one window, one tray icon, and a native chat view
+with no browser engine inside. You type a message, OpenClaw answers in the same
+window, and the files it produces appear in the reply. The gateway is a separate
+program that you install and run yourself.
 
 ![The console: sessions on the left, the chat pane at rest](docs/screenshots/01-console.png)
 
-The console. Sessions sit on the left, and the pane waits for a chat.
+## What you need
 
-![A run in progress: the reply streams in, with Stop beside the composer](docs/screenshots/02-running-session.png)
+- Windows 10 or 11.
+- A gateway address and its token. The gateway prints the token when it starts.
+- The portable zip, `OpenClaw Shell.zip`. Unzip it and start `OpenClaw Shell.exe`.
+  There is no installer and no setup wizard.
 
-A run in progress. The reply arrives as native text, and **Stop** sits beside the composer.
+This app is built for Windows only. No other system has a package.
 
-![Settings: the gateway connection, remote commands, and the shell-access switch](docs/screenshots/03-settings.png)
+This repository has no tags and no release workflow. The zip is built locally
+with `node tools/package.ts`, and it is the only package the app has.
 
-Settings. The gateway connection, remote commands, and the switch that lets the gateway run shell commands on this PC.
+## First run
+
+1. Unzip `OpenClaw Shell.zip` into a folder you can write to, for example
+   `C:\Users\<you>\OpenClaw Shell`. Keep the `nsh` folder next to the exe.
+2. Start `OpenClaw Shell.exe`.
+3. The window opens on **Connect to your gateway**. Enter the gateway address
+   (`wss://gateway.example.com:18789`), the token, and a name if you like.
+4. Press **Connect**.
+5. Approve **OpenClaw Shell** in the gateway's device pairing view.
+6. The header says **Connected**.
+7. Press **New chat** and type your first message. Press Enter to send it.
 
 ![First run: connect to your gateway](docs/screenshots/04-first-run.png)
 
-First run. Enter the gateway address and token once; this PC keeps its own device key.
+The shell makes its own device key in `state\identity.json` beside the exe. If
+the OpenClaw desktop app already ran on this PC, the shell reads that profile in
+`%APPDATA%\OpenClawTray` and connects without the setup card.
 
-These pictures come from the app itself, on fixed demo data. `scripts/visual.sh`
-takes the whole set in a window; see `docs/screenshots/README.md`. The app also
-has a light appearance; these pictures use the dark one.
+## Everyday use
 
-## Requirements
+**The chat window.** The session list is on the left and the conversation is on
+the right. The header shows the connection state, a button to hide the list, and
+Settings.
 
-- Windows 10/11
-- NSH **0.9.0+** (`nsh upgrade`)
-- Node 24 (for `tools/configure.ts` and the tests)
-- Rust stable with edition 2024 support (Cargo builds the native module)
-- A remote OpenClaw gateway URL and its token. Setup creates this shell's own
-  Ed25519 device key in `state\identity.json`. If `%APPDATA%\OpenClawTray`
-  exists, the shell reuses that profile instead and never rewrites it
+**The session list.** Chats are grouped under **Pinned**, **Needs attention**,
+**Running** and **Recent**. The search box above the list filters by title and by
+message text. **New chat** starts a session. The arrow beside **Recent** flips
+the order between newest and oldest. A right-click on a chat copies its session
+ID, its title or its latest message, or deletes the chat.
 
-## Run from source
+**The conversation.** Replies come as real text: headings, lists, tables, links
+and code blocks, with a copy button on each code block. A picture appears inline;
+select it to enlarge it, and press Escape to return. A file the agent reports
+shows as a card: select it to open it, use the down arrow to save it, and the copy
+button to copy its path. A PDF from the gateway is saved to `state\artifacts\`
+and opened in your PDF reader.
 
-```sh
-nsh upgrade                # once
-nsh run
-```
+**A run in progress.** The reply streams in and **Stop** replaces **Send** beside
+the composer.
 
-When no OpenClaw profile exists, first launch opens **Connect to your gateway**:
-enter the gateway address (`wss://…`, or `ws://…` on a trusted LAN) and its token. `nsh.json` grants any
-host, so a packaged build can reach the gateway you choose at runtime; `ws://`
-off loopback still asks for explicit consent.
+![A run in progress: the reply streams in, with Stop beside the composer](docs/screenshots/02-running-session.png)
 
-To restrict a build to the active companion gateway, run `node tools/configure.ts`
-before building. It replaces the entire host list in `nsh.json` with that hostname.
+**The composer.** Type a message and press Enter to send. The plus button
+attaches up to four PNG images, and a paste of an image file works the same way.
+Each image shows as a chip you can remove. The draft text and its images stay
+with that chat when you switch chats or reopen the window.
 
-Development state and logs:
+**Approvals.** When the gateway asks to run an action, a card above the composer
+shows the details with **Deny** and **Allow once**.
+
+**The tray icon.** A click opens a small panel with the state of the chat
+connection and of the node, the buttons **Open chat** and **Restart node** (or
+**Retry node**, or **Turn node on**), and **Quit**. The window's close button
+hides the window and the app keeps running in the tray. Use **Quit** in the tray
+menu or the panel to stop it.
+
+## Settings
+
+The gear in the header opens Settings on the right side.
+
+- **Show thinking** — shows the thinking text the model sends, when it sends any.
+- **Connection** — the saved gateway address, **Change gateway** to open the
+  setup card again, and **Forget gateway** to remove the address and token you
+  entered here.
+- **Remote commands** — lets the paired gateway run a program on this PC as your
+  Windows user. Off by default.
+- **Run shell commands** — lets remote commands use `cmd`, `powershell`, `pwsh`,
+  `wsl`, `sh` or `bash`. Off by default.
+- **Start hidden in tray** — starts the app with no window.
+
+![Settings: the gateway connection, remote commands, and the shell-access switch](docs/screenshots/03-settings.png)
+
+The app follows the Windows light or dark appearance; there is no separate
+appearance switch.
+
+## Keyboard shortcuts
+
+- **Enter** — send the message.
+- **Shift+Enter** — add a line to the message.
+- **Escape** — close the open dialog, menu or enlarged image.
+
+## Troubleshooting
+
+**The exe does not start, or a message says something is missing.** Unzip the
+whole archive. `OpenClaw Shell.exe` needs the `nsh` folder from the same zip
+beside it. Do not run the exe from inside the zip viewer.
+
+**Windows says "Windows protected your PC".** The exe is not code-signed. Choose
+**More info**, then **Run anyway**, if you trust where the zip came from.
+
+**Antivirus holds or removes the exe.** An unsigned program that runs from a
+folder is often flagged. Add the app folder as an exclusion, or restore the file
+from quarantine, then start the exe again.
+
+**Windows Firewall asks about the app.** Allow it. Keep the folder path the
+same: the rule matches that path, so a moved folder asks again. The app only
+makes outgoing connections to the gateway.
+
+**The header says "Approval required".** Open the gateway's device pairing view
+and approve **OpenClaw Shell**. The app connects by itself after that.
+
+**The header says "Connection failed".** Check the address and the token. Use
+`wss://` and the gateway's port. Remove any username or password from the
+address, and enter the token in its own field. A `ws://` address works only on
+this PC (loopback) or after you allow that host: the warning bar offers **Allow
+this host**.
+
+**"Permission denied" or the app cannot save its state.** Move the app folder to
+a place you own, such as your user folder or Documents. A folder under
+`Program Files` needs administrator rights to write.
+
+**The window is empty.** **No chats yet** means the gateway has no session for
+this device: press **New chat**. **Choose a chat** means the list is waiting for
+a selection. **Waiting for the gateway…** means the connection is not ready yet.
+
+**Nothing opens on a second start.** One copy runs at a time. Look for the tray
+icon, or the window that is already open.
+
+**The tray shows the node as off or idle.** Another OpenClaw app on this PC, such
+as the desktop tray app, has the node. Chat stays connected. Close that app, then
+press **Restart node**.
+
+**The connection keeps dropping.** Open `state\shell.log` beside the exe. It
+holds the connection messages and is replaced when it passes 1 MB.
+
+## Where the app keeps its data
+
+Everything the app saves is in one folder beside the exe:
 
 ```text
-target/debug/state/config.json   UI preferences, saved tokens, allowlist
-target/debug/state/shell.log     rotating connection log, written as given
+<app folder>\state\config.json     settings, saved tokens, allowed hosts, active chat
+<app folder>\state\gateway.json    the gateway address and its token
+<app folder>\state\identity.json   this PC's device key
+<app folder>\state\shell.log       connection messages, replaced at 1 MB
+<app folder>\state\artifacts\      PDFs saved from a reply
 ```
 
-## Package
+On Windows, `%APPDATA%\OpenClawTray` may also hold the profile of the OpenClaw
+desktop app. The shell reads that profile when it exists and never writes to it.
 
-```sh
-node tools/package.ts
+The `state` folder belongs to your Windows account, SYSTEM and Administrators.
+Keep it when you move the app folder: it holds the device key and the saved
+token.
 
-# Do not run this for a release: it wipes its output folder, state\ included.
-nsh package --target windows
-```
+**Update.** Quit the app. Unzip the new package into the same folder and replace
+the files it asks about. Start the exe. The `state` folder stays as it is, so the
+device key and the saved token still work.
 
-`node tools/package.ts` packages into `.nsh\build\OpenClaw Shell\` and copies
-only the files the packager produces — `OpenClaw Shell.exe` and `nsh\` — over
-the app folder `.nsh\out\OpenClaw Shell\`:
-
-1. It never writes, moves or deletes `state\`.
-2. It leaves every other file in the folder alone.
-3. If the copy fails halfway, it puts back the files it replaced.
-
-`--install <folder>` and `--build <folder>` choose other folders.
-
-Output:
-
-```text
-.nsh\build\OpenClaw Shell\        the new package: exe and nsh\
-.nsh\build\OpenClaw Shell.zip     the same folder, zipped, for other PCs
-.nsh\out\OpenClaw Shell\          the app folder you run
-```
-
-`OpenClaw Shell.exe` sits beside `nsh\`, `capabilities.json`, and resources.
-Unzip anywhere and run the exe; `state\` is created next to it.
-
-Notes:
-
-- Windows Firewall asks once. **Allow it**, and keep the folder path stable —
-  the rule matches that path, so moving the folder prompts again. The app only
-  makes outbound connections to the gateway.
-- `node tools/package.ts` keeps `state\`. A bare `nsh package` wipes its output
-  folder, so packaging into the folder you run has no device key afterwards and
-  asks for a gateway token again. The zip never contains `state\`.
-- `nsh` also writes `OpenClaw Shell.iss`; the installer target needs Inno Setup
-  6 separately. The portable folder and zip are complete without it.
-
-## Upgrade
-
-1. Quit OpenClaw Shell.
-2. `node tools/package.ts` — it builds in `.nsh\build\` and copies the new exe
-   and `nsh\` over the app folder. `state\` is not touched.
-3. Start the exe.
-
-The zip has no `state\` folder, so unzipping a release over an existing folder
-keeps the device key and the saved tokens. Delete the whole folder and the
-identity is gone; the next launch makes a new device key and the gateway must
-approve it again.
-
-## Component library
-
-`components/ui/` holds the shadcn-nsh registry components this app installs on
-demand: `nsh-ui.json` names the registry and its aliases, and `shadcn-nsh add
-<name>` installs or refreshes a component (`shadcn-nsh add theme-*` a theme —
-`themes/winui/` is the WinUI 3 one). Part of them is not wired into `App.tsx`
-yet. That is a design-system choice, not dead code: nothing imports them, so a
-build tree-shakes them out and they cost nothing at runtime, and deleting one
-only means installing it again before it can be used. Keep them, and keep
-`themes/winui/`, which is the theme the app can switch to while it runs, when
-looking for code to remove.
-
-## Tests
-
-```sh
-npm test                        # Node: protocol, state, and logo geometry
-cargo test                      # native action and profile tests
-nsh test sidebar-ui.test.tsx    # headless window: grouped sessions and search
-nsh test daily-console-ui.test.tsx # connection, attention, recent, Copy and Attach
-nsh test timeline-ui.test.tsx   # headless window: Markdown and artifacts
-nsh test attachment-viewer-ui.test.tsx --target windows
-node tools/tier-b-check.mjs     # live Tier B round-trip (approved exe, shell running)
-node tools/tier-b-check.mjs --hostname  # prepare and run hostname with unrestricted access enabled
-```
-
-The Node tests cover the handshake and reconnect state machine, token rotation,
-timeline reduction, Tier B policy, session orchestration and guarded read
-acknowledgements, and the Fourier mark.
-`cargo test` exercises the native action and profile code.
-The window tests open `tests/SidebarFixture.tsx` and `tests/TimelineFixture.tsx`
-with the native module attached.
-
-`nsh test chat-recovery-ui.test.tsx` opens the native composer with an in-memory
-scripted operator Gateway. It checks a PNG send interrupted before the ACK,
-recovery of one user turn, Stop before the first token, and a follow-up with a
-fresh key. It also checks an indistinguishable drop with no admission. Neither
-case automatically resends. The fixture uses disposable storage and a simulated
-socket, with no Gateway installation required.
-The Windows attachment test uses the same synthetic histories and writes the
-inline and enlarged JPEG screenshots in order to `target/`.
-
-The composer keeps text and completed PNG chips in memory for each chat.
-Switching chats or reopening the window restores that draft. Entering Setup
-discards unsubmitted images, and returning to the same gateway restores draft
-text. Picker and paste share PNG validation and keep valid files from mixed
-batches. Enter sends and Shift+Enter inserts a newline. A local submission
-clears the captured draft, so a delayed acknowledgment cannot clear later edits.
-
-For any Gateway that speaks protocol 4, Shell enables text and PNG submission
-when the authenticated operator advertises `chat.send` with write authorization.
-The release string is a note, not a gate: the builds probed so far are
-`2026.10.8`, `2026.11.8` and `2026.12.10`. The Gateway still enforces upload and
-session policy. Cross-connection receipt adoption and targeted Stop remain
-fixture-only pending live qualification.
-The composer keeps unsupported images editable. **Delivery unconfirmed** offers review while the original
-input is retained in memory. A replacement is a separate send and can duplicate
-a turn that the Gateway already accepted. See `JOURNAL.md` for the wire evidence
-behind that decision.
-
-## Verify the window chrome
-
-Content screenshots do not prove the system caption is gone, so the repository
-ships a hidden-HWND check:
-
-```sh
-nsh package --target windows
-cargo run --manifest-path tools/hwnd-check/Cargo.toml -- ".nsh/out/OpenClaw Shell"
-```
-
-The check starts an isolated copy of the packaged exe with an empty profile and
-inspects the real window without moving the pointer:
-
-- `WS_CAPTION` is clear and non-client height is borders only
-- corners hit-test as resize edges; the header is `HTCAPTION`
-- the trailing cells are the OS's own min/max/close buttons
-- Settings still hit-tests as client area
-- caption double-click maximizes; `WM_CLOSE` hides to the tray
-
-It captures `hwnd.png` in the current directory and leaves the supplied package
-untouched. Add `capture` as a second argument to screenshot a live gateway with
-the paired profile instead of an empty one.
-
-Latest run against the packaged build (2026-11-25, 200% DPI): **PASS** —
-`WS_CAPTION false`, frame height 0, `HTTOPLEFT` corner, `HTMINBUTTON` /
-`HTMAXBUTTON` / `HTCLOSE` cells, maximize toggled, close hid the window.
-
-## How it works
-
-- **Operator socket** — `gateway-client` / mode `ui`, scopes
-  `operator.admin`, `operator.pairing`. Chat history, send, abort, sessions,
-  read acknowledgements (`sessions.patch`), and execution approvals. Session
-  state follows the gateway's `sessions.changed`, `session.message`, and `chat`
-  events rather than a private model.
-- **Node socket** — `node-host` / mode `node`, scopes `[]`. Advertises six
-  commands: `device.info`, `device.status`, `system.notify`, plus
-  `system.which`, `system.run.prepare`, `system.run`. Remote commands are on by
-  default and can be switched off in Settings, which drops the last three.
-- **Tray** — connection state in the tooltip, a popover, retry / turn node off,
-  open chat, quit. Closing the window hides it to the tray; Quit is in the tray
-  menu.
-- **Window chrome** — an integrated header with branding, status, Settings, and
-  native minimize/maximize/close; no system caption
-  (`window.titleBar.style: "hidden"`). The header stays a real Win32 caption for
-  drag, double-click maximize, and snap layouts.
-
-```
-App.tsx                     tray + window routing
-windows/                    ChatWindow, Setup, NodeSettings, TrayPanel
-lib/state.ts                signals, sockets, sessions, config
-lib/gateway/setup.ts        gateway URL rules for first-run setup
-lib/gateway/                transport, handshake, operator/node dispatch
-lib/model/                  timeline reducer
-lib/ui/, components/ui/     theme, motion, vendored shadcn-nsh components
-src/                        Rust profile, signing, state, Tier B actions
-tools/                      configure, probe, node check, hwnd-check
-tests/                      reducer and state tests
-```
-
-## Profile compatibility
-
-The shell stores the gateway you enter in `state\gateway.json` and its own
-Ed25519 key in `state\identity.json`; both stay beside the executable. The
-private seed never leaves the Rust module; TSX only receives signatures. Tokens
-issued by `hello-ok.auth.deviceToken` are saved in `state\config.json` per
-gateway and role, so a rotation does not force a re-pair.
-
-When `%APPDATA%\OpenClawTray` exists, the shell **reads** it in place and
-**never writes** it:
-
-- `settings.json` — gateway URL, node flags, theme/show preferences
-- `gateways.json` — active id, URL, shared gateway token, v2 hint, identity dir
-- `gateways\<id>\device-key-ed25519.json` — Ed25519 seed and both device tokens
-
-A saved `state\gateway.json` takes precedence, so **Change gateway** in Settings
-can move this shell to another gateway without touching the companion profile.
-Setup waits for the new gateway to authenticate before replacing the saved
-connection. During pairing, **Cancel and retry existing profile** returns to the saved
-connection.
-**Forget gateway** removes that saved file and returns to setup; the device key
-and any companion profile stay on disk. `settings.json` and the companion's
-identity are never rewritten.
-
-If the installed tray app is running (`OpenClaw.Tray.WinUI.exe` or an older
-`OpenClawTray.exe`), the node socket yields to it via a named mutex keyed by
-gateway and device id, while chat stays connected. The header shows `node idle`
-and the tray panel says why. The companion is not required: once it is removed,
-this shell keeps the node.
-
-## Remote commands
-
-Enable **Remote commands** in Settings to let the gateway run a program on
-this PC as the signed-in Windows user. The choice persists across launches.
-Older installations keep their existing executable allowlist when unrestricted
-commands are off. Fresh installations advertise device info, status, and notifications.
-
-`state\config.json` records the choice as `allowAllCommands`. A command arrives
-as a program plus an argument array; a bare program name is resolved on `PATH`.
-Execution is unsandboxed, runs with the desktop user's permissions, and is capped
-at 30 seconds and 256 KB of output. Keep it on only for a gateway you trust.
-
-All-commands mode refuses a raw shell: `cmd`, `powershell`, `pwsh`, `wsl`, `sh`
-and `bash` are denied. **Run shell commands** in Settings turns that on. It is
-off by default and writes the same `allowShellInterpreters` key.
-
-On 2026-11-25 the node registered six commands with gateway `2026.10.8`.
-The live `--hostname` check prepared the command, ran the returned plan, and
-received the Windows hostname with exit code 0.
-
-## Security
-
-- `wss://` is accepted; `ws://` only for loopback or after explicit, per-host
-  consent stored in `state\config.json`. A TLS failure stops the connection
-  rather than falling back.
-- The gateway token is stored in `state\gateway.json`; the Ed25519 seed in
-  `state\identity.json`. Keep `state\` with the app when moving the folder.
-- `state\` and `state\shell.log` get a DACL of the current user, SYSTEM and
-  Administrators, with inheritance off. Another Windows account cannot read the
-  seed or the tokens. The tokens stay plaintext, as in the companion tray.
-- Device signature:
-  `Ed25519(v3|device|client|mode|role|scopes|signedAt|token|nonce|platform|family)`,
-  base64url, signed in Rust.
-- With **Remote commands** enabled, a gateway paired with this device can
-  execute a program on this PC as the signed-in Windows user.
-- `system.run` takes a program and an argument array. Execution is unsandboxed
-  and capped at 30 seconds and 256 KB of output. The native module also enforces
-  the exact executable and argument list in allowlist mode.
-
-## Known limits
-
-- No camera, screen, canvas, STT/TTS, location, browser proxy, Ollama, MCP, or
-  file worker; those are not advertised.
-- `device.status` reports OS, CPU, memory, uptime, battery level and state,
-  fixed-disk volumes with total and free bytes, network interface kinds, and a
-  nominal thermal state. `collectedAt` is an ISO 8601 timestamp.
-- `nsh.json` grants all hosts so setup can connect to any gateway. Pin a host
-  with `tools/configure.ts` if you prefer a narrower build.
-
-`DESIGN.md` has the protocol and architecture rationale; `JOURNAL.md` records
-what was verified against a live gateway, including the bugs found on the way.
+**Remove.** Quit the app from the tray, then delete the app folder. The device
+key goes with it; a later install makes a new one and the gateway must approve it
+again. To remove only the saved gateway, use **Forget gateway** in Settings.
+`%APPDATA%\OpenClawTray` belongs to the desktop app, not to this one; remove it
+with that app.
