@@ -10,7 +10,7 @@ import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import type { ViewStyle } from "nsh";
 
 import { Button } from "../components/ui/button";
-import { colors, font, stroke } from "../lib/ui/theme";
+import { colors, font, rounded, shape, stroke } from "../lib/ui/theme";
 import { config, nodeDetail, nodeState, operatorDetail, operatorState, profile, restartNode } from "../lib/state";
 
 function tone(state: string) {
@@ -75,7 +75,7 @@ export function TrayPanel() {
       ]}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
+        <View style={{ width: 24, height: 24, ...rounded(shape.control), backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
           <Logo size={18} tint={LOGO_CLAW} />
         </View>
         <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, flexShrink: 1 }}>

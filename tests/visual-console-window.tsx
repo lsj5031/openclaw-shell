@@ -95,6 +95,21 @@ const sessions: DemoSession[] = [
     history: packaging,
   },
   {
+    key: "build-notes", sessionId: "session-build-notes", displayName: "Build notes",
+    unread: 0, updatedAt: at(9, 30),
+    preview: "The build script and the zip are ready.",
+    history: [
+      { id: "build-1", role: "user" as const, timestamp: at(9, 28), content: "Show the build script and the zip." },
+      {
+        id: "build-2", role: "assistant" as const, timestamp: at(9, 30),
+        content:
+          "Here is the script:\n\n" +
+          "```tsx\nexport function build() {\n  return \"ok\";\n}\n```\n\n" +
+          "Download the zip:\n\nhttps://example.com/build.zip",
+      },
+    ],
+  },
+  {
     key: "scratchpad", sessionId: "session-scratchpad", displayName: "Scratchpad",
     unread: 0, updatedAt: at(9, 5), preview: "", history: [],
   },

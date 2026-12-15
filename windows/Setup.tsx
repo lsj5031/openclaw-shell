@@ -20,7 +20,7 @@ function cardStyle(): ViewStyle {
   return {
     width: 480,
     maxWidth: "100%",
-    gap: 14,
+    gap: 16,
     padding: 24,
     ...rounded(shape.modal),
     backgroundColor: colors.card,
@@ -77,13 +77,13 @@ export function Setup() {
     if (message) announce(message);
   });
   return (
-    <View style={[rootEnter, { flex: 1, backgroundColor: "transparent", ...rootFont() }]}>
-      <TitleBar>
+    <View testID="app-root" style={[rootEnter, { flex: 1, backgroundColor: colors.background, ...rootFont() }]}>
+      <TitleBar style={{ height: 48 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: 24, height: 24, ...rounded(shape.control), backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
             <Logo size={18} tint={LOGO_CLAW} />
           </View>
-          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("label"), color: colors.foreground }}>
+          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("title"), color: colors.foreground }}>
             OpenClaw Shell
           </Text>
         </View>
@@ -98,11 +98,11 @@ export function Setup() {
       <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
         <View style={[cardStyle(), cardEnter]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: 38, height: 38, ...rounded(shape.container), backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
               <Logo size={29} tint={LOGO_CLAW} />
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text style={{ fontSize: 20, fontWeight: font.weight("label"), color: colors.foreground }}>
+              <Text style={{ fontSize: 20, fontWeight: font.weight("title"), color: colors.foreground }}>
                 Connect to your gateway
               </Text>
               <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
@@ -172,7 +172,7 @@ export function Setup() {
           </If>
 
           <If when={!!status()}>
-            <View style={{ padding: 8, borderRadius: 6, backgroundColor: setupBusy() ? tints.warning : tints.destructive }}>
+            <View style={{ padding: 8, ...rounded(shape.control), backgroundColor: setupBusy() ? tints.warning : tints.destructive }}>
               <Text style={{ fontSize: 12, color: setupBusy() ? colors.foreground : colors.destructive }}>
                 {status()}
               </Text>

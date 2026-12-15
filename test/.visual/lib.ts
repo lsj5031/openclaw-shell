@@ -6,8 +6,12 @@
 // `tests/VisualConsoleFixture.tsx` in a window and drives it with
 // `nsh test test/.visual/<flow>.test.tsx --attach=8797`.
 //
-// The window is 1440 x 900 points, the size the README uses: 2880 x 1800
-// pixels at this machine's 2x scale.
+// Every flow writes two pictures: the README's 1440 x 900 points and the app's
+// narrow 760 x 520. `scripts/visual.sh` runs the same flow against a dark window
+// and a light one (`tests/VisualConsoleLight.tsx`, port 8799), so the light
+// picture is the app's own light tokens, not a filter over the dark one. The
+// fixture pins the scheme before it mounts; a runtime switch cannot change a
+// pinned scheme, which is why the two schemes have a window each.
 import { open } from "nsh/test";
 
 export type App = Awaited<ReturnType<typeof open>>;
@@ -24,6 +28,10 @@ export const EDITOR = "label:Message OpenClaw";
 /** The session with an active run: the README's running-session picture. */
 export const RUNNING = "Packaging";
 
+/** The README's window, and the app's minimum: the narrow picture. */
+const NORMAL = { width: 1440, height: 900 } as const;
+const NARROW = { width: 760, height: 520 } as const;
+
 /**
  * The window the visual run drives: the scripted fixture started by
  * `scripts/visual.sh`. The same file also works on its own with
@@ -38,9 +46,34 @@ export async function openApp(): Promise<App> {
     throw new Error("visual: start the fixture with `nsh run tests/VisualConsoleFixture.tsx --target windows` first");
   }
   await app.waitFor("text:OpenClaw Shell", { timeout: 120_000 });
-  await app.setViewport(1440, 900);
+  await app.setViewport(NORMAL.width, NORMAL.height);
   await settle(app);
   await closeSettings(app);
+  // The flows share one window: leave the previous flow's search, draft, sidebar
+  // and setup behind before the next state is built.
+  if (app.shows("text:Retry existing profile")) {
+    await app.press("text:Retry existing profile");
+    await settle(app);
+  }
+  if (app.shows("label:Gateway address")) {
+    await app.clear("label:Gateway address");
+    await app.clear("label:Gateway token");
+    await app.clear("label:Gateway name");
+    await settle(app);
+  }
+  if (app.shows("label:Expand sidebar")) {
+    await app.press("label:Expand sidebar");
+    await settle(app);
+  }
+  if (app.value("label:Search sessions")) {
+    await app.clear("label:Search sessions");
+    await settle(app);
+  }
+  if (app.value(EDITOR)) {
+    await app.clear(EDITOR);
+    await settle(app);
+  }
+  await clearHover(app);
   return app;
 }
 
@@ -59,9 +92,66 @@ export async function openChat(app: App, name: string, text: string): Promise<vo
   await settle(app);
 }
 
-/** One picture, at the README's path, once the window has stopped moving. */
-export async function shot(app: App, name: string): Promise<void> {
+/** Moves the pointer off the rows, so a tooltip does not cover the next step. */
+export async function clearHover(app: App): Promise<void> {
+  await app.hover("text:OpenClaw Shell");
   await settle(app);
+}
+
+/**
+ * The two pictures of one state: the README's normal size and the app's narrow
+ * size. The dark window writes the base name; the light window adds `-light`.
+ */
+export async function shot(app: App, name: string, options: { hover?: string } = {}): Promise<void> {
+  const stem = name.replace(/\.png$/, "");
+  const suffix = isLight(app) ? "-light" : "";
+  await app.setViewport(NORMAL.width, NORMAL.height);
+  await settle(app);
+  if (options.hover) await hover(app, options.hover);
+  await capture(app, `${stem}${suffix}.png`);
+
+  await app.setViewport(NARROW.width, NARROW.height);
+  await settle(app);
+  // A resize moves the control out from under the pointer; put it back.
+  if (options.hover) await hover(app, options.hover);
+  await capture(app, `${stem}-narrow${suffix}.png`);
+
+  await app.setViewport(NORMAL.width, NORMAL.height);
+  await settle(app);
+}
+
+async function hover(app: App, selector: string): Promise<void> {
+  await app.hover(selector);
+  await app.wait(120);
+}
+
+/**
+ * The window's scheme, read from the root's own background token. The fixture
+ * pins the scheme before it mounts, and `nsh test` does not pass an environment
+ * variable through, so the picture's name follows what the app really painted.
+ */
+function isLight(app: App): boolean {
+  const color = app.viewStyle("id:app-root")?.backgroundColor ?? "";
+  const oklch = color.match(/oklch\(\s*([0-9.]+)/i);
+  if (oklch) return Number(oklch[1]) > 0.5;
+  const hex = color.match(/^#([0-9a-f]{3,8})$/i)?.[1];
+  if (hex) {
+    const full = hex.length === 3 ? hex.split("").map((part) => part + part).join("") : hex.slice(0, 6);
+    const value = Number.parseInt(full, 16);
+    const r = (value >> 16) & 255;
+    const g = (value >> 8) & 255;
+    const b = value & 255;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
+  }
+  const rgb = color.match(/rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)/i);
+  if (rgb) {
+    const [r, g, b] = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
+  }
+  return false;
+}
+
+async function capture(app: App, name: string): Promise<void> {
   const path = `${SHOTS}/${name}`;
   await app.screenshot(path);
   console.log(`[visual] ${path}`);

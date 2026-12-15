@@ -7,24 +7,29 @@
 # It starts the scripted demo window (`nsh run tests/VisualConsoleFixture.tsx
 # --target windows`) on port 8797, waits until it is up, then drives that window
 # with `nsh test test/.visual/<flow>.test.tsx --attach=8797`, one file per flow.
+# It repeats every flow against the light window (`tests/VisualConsoleLight.tsx`,
+# port 8799): the fixture pins the scheme before it mounts, so the light picture
+# is the app's own light tokens and not a filter over the dark one.
+#
 # `04-first-run.png` is the card of a window with no saved profile, so it runs
-# in a window of its own (`tests/VisualSetupFixture.tsx`, port 8798): the setup
-# picture must not come from a gateway change.
-# The fixed ports keep other apps' development sessions from taking the steps.
-# Every picture is a full-window capture at 1440 x 900 points, 2880 x 1800
-# pixels at this machine's 2x scale. A failed run puts the previous pictures
-# back, so docs/screenshots never holds half a set.
+# in a window of its own (`tests/VisualSetupFixture.tsx`, port 8798; the light
+# one is `tests/VisualSetupLight.tsx`, port 8800): the setup picture must not
+# come from a gateway change.
+#
+# Every flow writes two pictures: the README's 1440 x 900 points and the app's
+# narrow 760 x 520. A failed run puts the previous pictures back, so
+# docs/screenshots never holds half a set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DARK_FLOWS=(console running settings)
-SETUP_FLOWS=(setup)
+DARK_FLOWS=(console running settings session rich-content search-empty sidebar-collapsed composer-draft hover-send setup-change)
+SETUP_FLOWS=(setup setup-filled setup-plaintext setup-error)
 if [ $# -gt 0 ]; then
   DARK_FLOWS=()
   SETUP_FLOWS=()
   for flow in "$@"; do
     case "$flow" in
-      setup) SETUP_FLOWS+=("$flow") ;;
+      setup|setup-filled|setup-error|setup-plaintext) SETUP_FLOWS+=("$flow") ;;
       *) DARK_FLOWS+=("$flow") ;;
     esac
   done
@@ -33,27 +38,22 @@ fi
 OUT=docs/screenshots
 # A session of its own: other apps' development sessions must not steal the steps.
 DARK_PORT=8797
+LIGHT_PORT=8799
 SETUP_PORT=8798
+SETUP_LIGHT_PORT=8800
 TEMP_ROOT="${TEMP:-${TMPDIR:-/tmp}}/openclaw-shell-visual"
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
 
-# The picture each flow writes.
-name_of() {
-  case "$1" in
-    console) echo 01-console.png ;;
-    running) echo 02-running-session.png ;;
-    settings) echo 03-settings.png ;;
-    setup) echo 04-first-run.png ;;
-  esac
-}
-
-for flow in "${DARK_FLOWS[@]}" "${SETUP_FLOWS[@]}"; do
-  name=$(name_of "$flow")
-  if [ -f "$OUT/$name" ]; then cp "$OUT/$name" "$TEMP_ROOT/backup/"; fi
+# Keep the whole previous set, not only the README's four names.
+for file in "$OUT"/*.png; do
+  [ -e "$file" ] || continue
+  cp "$file" "$TEMP_ROOT/backup/"
 done
+rm -f "$OUT"/*.png
 
 restore() {
+  rm -f "$OUT"/*.png
   for file in "$TEMP_ROOT/backup"/*.png; do
     [ -e "$file" ] || continue
     cp "$file" "$OUT/"
@@ -88,12 +88,13 @@ start_window() { # entry, port, log
   exit 1
 }
 
-run_flows() { # port, then the flows
+run_flows() { # port, scheme, then the flows
   local port=$1
-  shift
+  local scheme=$2
+  shift 2
   for flow in "$@"; do
-    echo "[visual] $flow"
-    if ! nsh test "test/.visual/$flow.test.tsx" --attach="$port"; then
+    echo "[visual] $flow ($scheme)"
+    if ! VISUAL_SCHEME="$scheme" nsh test "test/.visual/$flow.test.tsx" --attach="$port"; then
       restore
       echo "[visual] $flow failed; the previous pictures are back in $OUT" >&2
       exit 1
@@ -102,23 +103,32 @@ run_flows() { # port, then the flows
 }
 
 if [ "${#DARK_FLOWS[@]}" -gt 0 ]; then
-  PORT="$DARK_PORT"
-  echo "[visual] starting the demo window (the first run also builds it)"
-  start_window tests/VisualConsoleFixture.tsx "$PORT" "$TEMP_ROOT/dark.log"
-  run_flows "$PORT" "${DARK_FLOWS[@]}"
+  echo "[visual] starting the dark demo window (the first run also builds it)"
+  start_window tests/VisualConsoleFixture.tsx "$DARK_PORT" "$TEMP_ROOT/dark.log"
+  run_flows "$DARK_PORT" dark "${DARK_FLOWS[@]}"
+  stop_window
+
+  echo "[visual] starting the light demo window"
+  start_window tests/VisualConsoleLight.tsx "$LIGHT_PORT" "$TEMP_ROOT/light.log"
+  run_flows "$LIGHT_PORT" light "${DARK_FLOWS[@]}"
   stop_window
 fi
 
 if [ "${#SETUP_FLOWS[@]}" -gt 0 ]; then
-  PORT="$SETUP_PORT"
-  echo "[visual] starting a window with no saved profile"
   # A clean machine's first run: no companion profile under %APPDATA% either.
   APPDATA="$TEMP_ROOT/empty-appdata"
   export APPDATA
   mkdir -p "$APPDATA"
-  start_window tests/VisualSetupFixture.tsx "$PORT" "$TEMP_ROOT/setup.log"
-  run_flows "$PORT" "${SETUP_FLOWS[@]}"
+
+  echo "[visual] starting a dark window with no saved profile"
+  start_window tests/VisualSetupFixture.tsx "$SETUP_PORT" "$TEMP_ROOT/setup.log"
+  run_flows "$SETUP_PORT" dark "${SETUP_FLOWS[@]}"
+  stop_window
+
+  echo "[visual] starting a light window with no saved profile"
+  start_window tests/VisualSetupLight.tsx "$SETUP_LIGHT_PORT" "$TEMP_ROOT/setup-light.log"
+  run_flows "$SETUP_LIGHT_PORT" light "${SETUP_FLOWS[@]}"
   stop_window
 fi
 
-echo "[visual] $(( $(date +%s) - START )) s for $(( ${#DARK_FLOWS[@]} + ${#SETUP_FLOWS[@]} )) flows"
+echo "[visual] $(( $(date +%s) - START )) s for $(( (${#DARK_FLOWS[@]} + ${#SETUP_FLOWS[@]}) * 2 )) flow runs"
