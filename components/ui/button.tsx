@@ -700,7 +700,12 @@ function iconButtonStyles(o: IconButtonLookOptions = {}) {
           : { borderColor: "transparent", backgroundColor: ghostFill() }),
         ...(raised() && !selected ? secondaryStyle() : {}),
         ...(selected
-          ? { borderColor: "transparent", boxShadow: "none", ...control("button").selected.style }
+          ? {
+              borderColor: "transparent",
+              boxShadow: "none",
+              ...control("button").selected.style,
+              ...(raised() ? {} : { backgroundColor: tints.brand }),
+            }
           : {}),
         ...buttonStateTransition(),
       };
@@ -767,7 +772,9 @@ export function iconButtonGlyph(o: IconButtonLookOptions = {}) {
         return feedback.disabled.ink;
       }
       return read(o.selected)
-        ? control("button").selected.ink
+        ? read(o.variant) === "secondary" || read(o.variant) === "outline"
+          ? control("button").selected.ink
+          : colors.brand
         : read(o.variant) === "destructive"
           ? colors.destructive
           : read(o.variant) === "secondary"

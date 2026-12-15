@@ -344,6 +344,7 @@ const bubbleLook: BubbleLook = {
   content: (variant: BubbleVariant): ViewStyle => ({
     minWidth: 0,
     maxWidth: "100%",
+    ...(variant === "ghost" ? { width: "100%" } : {}),
     ...rounded(variant === "ghost" ? 0 : shape.container),
     borderWidth: stroke.hairline,
     borderColor: variant === "outline" ? colors.border : "transparent",

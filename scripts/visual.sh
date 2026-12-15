@@ -22,14 +22,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DARK_FLOWS=(console running settings session rich-content search-empty sidebar-collapsed composer-draft hover-send setup-change)
-SETUP_FLOWS=(setup setup-filled setup-plaintext setup-error)
+DARK_FLOWS=(console running settings session rich-content search-empty sidebar-collapsed composer-draft hover-send search-match show-more sort-oldest hover-row focus-ring message-copy-hover tooltip-status settings-hover settings-focus tooltip-info image image-viewer image-viewer-hover approval setup-change)
+SETUP_FLOWS=(setup setup-filled setup-plaintext setup-error setup-hover setup-busy)
 if [ $# -gt 0 ]; then
   DARK_FLOWS=()
   SETUP_FLOWS=()
   for flow in "$@"; do
     case "$flow" in
-      setup|setup-filled|setup-error|setup-plaintext) SETUP_FLOWS+=("$flow") ;;
+      setup|setup-filled|setup-error|setup-plaintext|setup-hover|setup-busy) SETUP_FLOWS+=("$flow") ;;
       *) DARK_FLOWS+=("$flow") ;;
     esac
   done

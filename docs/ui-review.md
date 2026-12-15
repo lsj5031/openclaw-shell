@@ -1,15 +1,20 @@
 # UI review
 
-Full pass over the Windows app: every screen and reachable state was inventoried in
+Round 2 pass over the Windows app. Every screen and reachable state is inventoried in
 `docs/ui-checklist.md`, shot by the app's own visual harness (`scripts/visual.sh`) at
 1440 × 900 and at the app's narrow 760 × 520, in both the dark and the light scheme,
 and reviewed against the real token values.
 
-The 14 picture sets are in `docs/screenshots/`. Each set has four files: the dark
-normal picture (`NAME.png`), the light normal picture (`NAME-light.png`), the dark
-narrow picture (`NAME-narrow.png`) and the light narrow picture (`NAME-narrow-light.png`).
-The four README names stay valid: `01-console.png`, `02-running-session.png`,
-`03-settings.png` and `04-first-run.png`.
+The 30 picture sets are in `docs/screenshots/` (120 files). Each set has four files:
+the dark normal picture (`NAME.png`), the light normal picture (`NAME-light.png`),
+the dark narrow picture (`NAME-narrow.png`) and the light narrow picture
+(`NAME-narrow-light.png`). The four README names stay valid: `01-console.png`,
+`02-running-session.png`, `03-settings.png` and `04-first-run.png`.
+
+The matrix has 118 screen × state rows (472 capture cells): **202 shot cells**, **222
+manual cells** and **48 not-applicable cells**. Every manual cell has a one-line
+reason in `docs/ui-checklist.md`. Round 1 had 106 shot / 306 manual / 60 N/A cells;
+this pass converted 24 more rows (96 cells) to real pictures.
 
 ## Contrast
 
@@ -17,10 +22,15 @@ Measured from the WinUI 3 tokens in `themes/winui.ts` and `theme.json`: each tex
 colour is composited over the actual surface it paints on (the modal, overlay and
 inverse surfaces are alpha-composited over the window background). Normal text is
 held to 4.5:1; non-text indicators (focus ring, selected-row bar, status dot, button
-fill, input edge) to 3:1. All active text passes in both schemes. The lowest active
-text pairs are `warning / accent` at 4.53:1 in light (an approval reason on a selected
-row) and `success / chrome` at 4.55:1 in light (the "Connected" status). The lowest
-non-text indicator is the input edge on the field ground at 3.52:1 in light.
+fill, input edge) to 3:1. All active text passes in both schemes, and the disabled
+face now also passes 4.5:1.
+
+The lowest active text pair is `success / chrome` at **4.55:1** in light (the
+"Connected" status). `warning / accent` moved from 4.53:1 to **4.93:1** in light and
+is no longer the tightest pair. The disabled label / disabled face moved from
+2.55:1 light / 2.94:1 dark to **4.75:1 light / 4.98:1 dark**. The lowest non-text
+indicator is the input edge on the field ground at 3.52:1 in light. All focus rings
+are at least 8.30:1.
 
 | Text / indicator pair | Light | Dark | Min | Result |
 | --- | ---: | ---: | ---: | --- |
@@ -50,12 +60,12 @@ non-text indicator is the input edge on the field ground at 3.52:1 in light.
 | brand / card (link in card) | 9.64 | 10.57 | 4.5 | pass |
 | brand / accent | 8.30 | 9.57 | 4.5 | pass |
 | success / chrome (Connected) | 4.55 | 8.57 | 4.5 | pass |
-| warning / chrome (Connecting) | 4.56 | 13.18 | 4.5 | pass |
+| warning / chrome (Connecting) | 4.96 | 13.18 | 4.5 | pass |
 | destructive / chrome (Connection failed) | 4.74 | 8.57 | 4.5 | pass |
 | success / background | 4.90 | 8.03 | 4.5 | pass |
-| warning / background | 4.91 | 12.34 | 4.5 | pass |
-| warning / accent (selected row reason) | 4.53 | 9.71 | 4.5 | pass |
-| warning / tint.warning (action needed badge) | 4.95 | 9.03 | 4.5 | pass |
+| warning / background | 5.34 | 12.34 | 4.5 | pass |
+| warning / accent (selected row reason) | 4.93 | 9.71 | 4.5 | pass |
+| warning / tint.warning (action needed badge) | 5.39 | 9.03 | 4.5 | pass |
 | destructive / background | 5.10 | 8.03 | 4.5 | pass |
 | destructive / card (menu delete) | 5.47 | 6.97 | 4.5 | pass |
 | destructive / accent | 4.71 | 6.32 | 4.5 | pass |
@@ -63,177 +73,201 @@ non-text indicator is the input edge on the field ground at 3.52:1 in light.
 | primaryForeground / primary (Send) | 6.31 | 11.67 | 4.5 | pass |
 | unread badge: LOGO_INK / LOGO_CLAW | 6.45 | 6.45 | 4.5 | pass |
 | avatar initial: LOGO_CLAW / LOGO_INK | 6.45 | 6.45 | 4.5 | pass |
-| disabled label / disabled face | 2.55 | 2.94 | 3.0 | exempt |
+| disabled label / disabled face | 4.75 | 4.98 | 4.5 | pass |
 | focus ring: brand / background | 8.99 | 12.17 | 3.0 | pass |
 | focus ring: brand / card | 9.64 | 10.57 | 3.0 | pass |
 | focus ring: brand / accent | 8.30 | 9.57 | 3.0 | pass |
 | selected row bar: brand / accent | 8.30 | 9.57 | 3.0 | pass |
 | status dot success / chrome | 4.55 | 8.57 | 3.0 | pass |
-| status dot warning / chrome | 4.56 | 13.18 | 3.0 | pass |
+| status dot warning / chrome | 4.96 | 13.18 | 3.0 | pass |
 | status dot destructive / chrome | 4.74 | 8.57 | 3.0 | pass |
 | primary fill / background (Send) | 5.68 | 9.06 | 3.0 | pass |
 | input edge / field ground | 3.52 | 5.79 | 3.0 | pass |
 
-The disabled pair is the WinUI disabled face (`replaceFace: true`). WCAG 1.4.3
-exempts text in inactive controls; the face is kept low-contrast so a disabled
-control still reads as disabled. No active text fails, so no text token was changed.
+The light `warning` token is now `oklch(0.51 0.12069 65.216)` (it was 0.53) and the
+tracked root `theme.json` carries the same value. The disabled surface tokens in
+`themes/winui.ts` are now lighter in light (`oklch(0.94912 0 0)` face, `oklch(0.52 0 0)`
+label, `--input` edge) and brighter in dark (`oklch(0.28502 0 0)` face,
+`oklch(0.68 0 0)` label, `--input` edge); disabled controls still read as disabled
+without dropping below 4.5:1.
 
-## P1 — broken
+## Closed P3 items
 
-1. **Root backdrop did not match the chat pane.** `ChatWindow` and `Setup` painted
-   their roots with `"transparent"`, so the sidebar and the setup screen showed the
-   window's default backdrop (`#0a0a0a` dark, `#ffffff` light) while the chat pane
-   painted `colors.background` (`#202020` dark, `#f3f3f3` light). The sidebar looked
-   like a separate, darker panel; the setup card sat on the wrong ground. Fixed once
-   at the shared root: both windows paint `colors.background`.
-2. **Selected session row lost its fill under the pointer.** `SessionButton` always
-   applied the hover wash, which replaced the selected `colors.accent` fill. Fixed:
-   the hover wash is not applied while the row is selected.
-3. **Disabled Send bypassed the shared disabled face.** The Send button carried a
-   custom `opacity: canSend() ? 1 : 0.4` and its own background, overriding WinUI's
-   `replaceFace: true` disabled surface. The disabled button looked like a faded
-   primary fill. Fixed by removing the custom style; the shared `Button` look now
-   paints the disabled face and its dimmed label.
-4. **Light scheme was not really applied.** The fixture pins its scheme before it
-   mounts (`startVisualWindow("dark")` in both original fixtures; the light
-   fixtures call `startVisualWindow("light")`). A runtime
-   `app.setColorScheme("light")` cannot change a pinned fixture, so the first light
-   capture was still dark, and the narrow light file was
-   byte-identical to the narrow dark file. Fixed the capture path: the script now
-   starts a dark window and a light window, runs every flow against both, and names
-   each picture from the window's own root background token (the env var was also
-   stripped by `nsh test`, so the name cannot come from the environment). The two
-   schemes are separate files and differ in every state.
-5. **Running-session Stop was never reached.** The second `Open Packaging` press was
-   swallowed by the session tooltip that had opened under the pointer, so the
-   history reload that makes Stop available never ran. The screen stayed on "Session
-   is busy. Stop is unavailable for this run." Fixed in the flow: move the pointer
-   to the title before reopening the chat.
-6. **Setup flows leaked state.** `setup-error` left the fields filled and its error
-   shown; the next setup flow appended to the old address and failed validation.
-   Fixed in the shared `openApp` reset (clear setup fields, search, draft, sidebar,
-   and retry an existing profile when present).
+All 10 open P3 items from round 1 are closed in shared components and tokens:
 
-## P2 — hierarchy, spacing, tokens, copy
+1. **Gear focus fill looked selected.** The selected ghost `IconButton` now uses
+   WinUI's brand tint face and brand ink, while the unselected hover/focus fill stays
+   neutral. The visual helper also re-enters and leaves the gear after closing the
+   sheet, because the sheet opens over the gear and leaves its hover face stuck
+   otherwise. Closed sheets now show a calm gear in `05`, `06`, `07`, `09` and `17`.
+2. **Settings panel covered the window controls.** `SheetContent` / `sheetPanel` take
+   a `topInset`; `ChatWindow` passes `topInset={48}` so the panel and scrim start
+   below the 48px title bar in `03-settings`, `22-settings-hover`, `23-settings-focus`
+   and `24-tooltip-info`. The title bar, status and window controls stay visible.
+3. **Attention rows showed the latest message while Recent rows showed the session
+   name.** One rule now applies to every row, including attention and running rows:
+   the primary label is the session name, and the preview stays in the tooltip.
+   `SidebarEntry`, `SessionButton` and `SessionRow` no longer carry title/first/last
+   modes; the first-message fetch effect and state import were removed from
+   `ChatWindow` (`19-focus-ring` shows the tooltip preview on a focused row).
+4. **Empty search had no artwork or clear next step.** The sidebar empty state now
+   uses the shared `Empty` parts with a `SearchX` icon, the title "No matching chats",
+   the description "Try a different name or clear the filter." and the secondary
+   `Reset filter` button, compact and centered in the sidebar (`07-search-empty`).
+   "No chats yet" uses the same structure.
+5. **"Remote commands" copy ran to three lines.** `NodeSettings` now uses the
+   two-sentence copy: "Any paired gateway can run commands as your Windows user.
+   Enable only for gateways you trust." It fits two lines in both widths (`03`).
+6. **`warning`/`accent` was 4.53:1 in light.** The light warning token is 0.51
+   luminance; `warning / accent` is 4.93:1, `warning / background` 5.34:1,
+   `warning / chrome` 4.96:1 and `warning / tint.warning` 5.39:1. `28-approval`
+   exercises the approval reason on a selected row in both schemes.
+7. **Disabled surfaces were too low contrast.** The disabled face/label tokens now
+   measure 4.75:1 light and 4.98:1 dark (the disabled Send and setup fields are
+   visible in `01`, `30`). The disabled row is no longer marked exempt.
+8. **Composer focus ring was too heavy.** `fieldFocusRing()` in
+   `lib/ui/field-edge.ts` uses the shared 2px brand outline at offset -1 rather than
+   the double ring; `ChatWindow` uses it on the composer's outer field
+   (`09-composer-draft`).
+9. **Code block width was wrong.** The ghost bubble content now takes `width: 100%`,
+   so fenced code fills the message column while the artifact card stays capped at
+   540px (`06-rich-content`).
+10. **Archive icon was too small.** The artifact tile is 36px with an 18px glyph; its
+    download and copy actions moved from `xs` to `sm` with the shared pointer hit
+    slop (`06-rich-content`).
 
-1. **Headings and sender names were regular weight.** WinUI's `label` role is 400,
-   and the app used it for titles: sender names, the selected session title, group
-   headings, the setup title and the title-bar app name. Changed to the `title`
-   role (600) for those headings; body and button labels keep the WinUI label role.
-2. **Recent rows used the first message as the primary label**, while selected rows
-   and empty sessions used the session name. Changed Recent rows to the session
-   name; the preview stays in the tooltip. (Attention rows keep the latest line,
-   because that is what needs attention; see P3.)
-3. **Hardcoded radii diverged from the WinUI tokens.** Replaced 7/8/10/12/6 with
-   `rounded(shape.control)` (4) or `rounded(shape.container)` (8) in the chat
-   window, setup card, code block, artifact card, bubbles, rows, avatars, context
-   menu, chips, composer field and title-bar marks. The WinUI control/container
-   tokens are now the single source.
-4. **Setup card rhythm and title bar height.** The card gap was 14 (off the 4pt
-   grid); it is 16. The setup title bar used the base height while the chat bar was
-   48; both are 48. The logo tile, status box and card title now use the same
-   container radius, control radius and title weight as the chat header.
-5. **Title-bar app name and mark.** The name is now the `title` weight and the
-   24px mark uses the control radius, matching the setup bar.
-6. **Send button geometry.** With the custom style removed, Send uses the shared
-   button size, padding, radius and state colours instead of its own 14/9 padding
-   and 8px corner.
+## Hit areas
 
-## P3 — polish that remains
+`feedback.touchSlop` now targets `Math.max(hitTarget(), platform.desktop ? 32 : 0)`,
+so buttons, icon buttons, rounds, tabs and toggles get at least a 32pt pointer hit
+target; switches use the same 32pt minimum in `switchHitSlop`. The message copy
+control and the settings info trigger add 4pt slop around their 24pt boxes, and the
+artifact action buttons move to the 24pt `sm` size with 4pt slop (32pt total). The
+visible geometry stays compact; the hit target is larger.
 
-- The Settings gear keeps a grey focus fill after the sheet closes. It is a valid
-  focus state, but on the chrome it reads more like a selected fill than a ring.
-- The settings sheet starts at the top of the window and covers the window controls
-  at the top right; its own close X sits in the close button's corner. Starting the
-  sheet below the 48px title bar would keep the window controls visible.
-- Attention rows show the latest message while Recent rows show the session name.
-  This is intentional (the latest line is the reason the row needs attention) but
-  the primary label is still not identical across groups; the tooltip carries the
-  name.
-- The empty search state is text plus `Reset filter`; it has no icon.
-- The Settings "Remote commands" description runs to three lines. It is useful
-  security copy, but it could be cut to "Any paired gateway can run commands as your
-  Windows user. Enable only for gateways you trust."
-- `warning / accent` is 4.53:1 in light, the tightest active text pair. It passes;
-  using `colors.foreground` for a selected row's approval reason would add headroom.
-- The disabled face is 2.55:1 light / 2.94:1 dark and is WCAG-exempt; a stricter
-  reading of "every text element" would want a darker disabled ink, at the cost of
-  a less obvious disabled state.
-- The composer focus ring is a 3px double ring (inner card colour plus brand) and
-  reads as a heavy white border on the field.
-- The code block and artifact card are content-width (about 254px) inside an 860px
-  message column. It looks tidy for the demo, but a long code line will scroll.
-- The artifact icon for a `.zip` is a small file glyph at 15px; at this size the
-  archive detail is hard to see.
+## Defects found while re-shooting
+
+- **Gear hover stuck after closing Settings.** When the sheet opened over the gear,
+  the gear kept its hover face after the sheet closed, even after moving the pointer.
+  Re-entering and leaving the gear clears it; `clearHover` in the visual helper now
+  does that and rests on the disabled Send button (which paints no hover face). The
+  earlier round-2 shots showed the grey gear in `05`, `06`, `07`, `09`, `17`; the
+  final full run is clean.
+- **Approval fixture triggered at the wrong time.** Keying the approval event to
+  Scratchpad's history fired it in `01-console` because the console flow opens the
+  empty Scratchpad chat. The fixture now keys it to Keyboard audit; the approval flow
+  expands Recent with Show more, opens Keyboard audit and captures the resulting row
+  and card. Earlier pictures stay free of the approval.
+- **Endpoint tooltip was unreachable from the keyboard and blocked by the title bar
+  drag region.** The status wrapper now opts out of window drag
+  (`desktop={{ windowDrag: false }}`), is focusable, and shows the shared focus ring;
+  `21-tooltip-status` captures the endpoint tooltip on focus.
+- **Settings info tooltip covered the sheet title.** It opened above the info trigger
+  over "Settings"; it now opens below it, and the info trigger has a focus ring
+  (`24-tooltip-info`).
+- **Row hover wash was too faint to read.** At 3.5% foreground alpha the row hover
+  disappeared in the dark screenshot; it is now 7% (the `18-row-hover` narrow pair
+  shows the wash and the preview tooltip).
+- **Synthetic hover misses sidebar rows at 1440 in this harness.** The attached
+  window's pointer reaches sidebar buttons at 1440 (Show more, Sort), but not the
+  session rows, which do receive hover at 1040 × 720 and at the 760 × 520 narrow size;
+  the app's hover code is unchanged. The normal `18-row-hover.png` and
+  `18-row-hover-light.png` therefore match `01-console`; the hover state is verified
+  in the narrow pair. This is a harness limitation, not a visual result.
+- **Root `theme.json` still had the old warning token.** After changing
+  `themes/winui.ts`, the tracked `theme.json` still carried `oklch(0.53 …)`. Synced
+  to `oklch(0.51 …)` before measuring contrast.
+- **Attached-window synthetic hover does not open a pointer tooltip.** `app.hover`
+  moves a synthetic pointer and triggers hover faces, but the native hover-rest that
+  opens a tooltip does not happen in this harness. The tooltip captures use the
+  keyboard-focus path (`19`, `21`, `24`); the tooltip `hover` row stays manual with
+  that reason.
+- **Default sidebar has seven recent chats.** Adding the Screenshot review demo shifts
+  the default fold to "Show 2 more" in `01-console`; while Packaging runs, Recent has
+  six rows and the fold is "Show 1 more". The approval flow expands Recent first, so
+  `28-approval` shows every recent row under Needs attention. The checklist and README
+  use those counts.
 
 ## Per-image review
 
-The findings below describe the state each picture shows, including the issues that
-were fixed in this pass. "Before" means the baseline capture; "after" is the picture
-now in `docs/screenshots/`.
-
-- **01-console** — app at rest, empty Scratchpad pane, sidebar full. Before: sidebar
-  and chat pane had different grounds; disabled Send was a faded primary. After:
-  one `colors.background` ground, selected row accent fill plus brand bar, shared
-  disabled Send face. Recent rows now show session names; the sixth recent row
-  collapses into `Show 1 more`. P3: none specific.
-- **02-running-session** — Packaging mid-run. Before: Stop was unreachable because
-  the tooltip swallowed the reopen press. After: Stop sits beside the composer,
-  "Responding" is above it, the selected row is in the RUNNING group with the cyan
-  dot, and the streaming cursor is at the end of the reply. Light and narrow keep
-  the same layout. P3: none specific.
-- **03-settings** — Settings sheet over the empty chat. Before: sheet tokens were
-  already sound; the sheet inherits the new root ground. After: title, switch rows,
-  connection, remote commands, shell commands and start-hidden read in order; the
-  scrim separates the sheet. P3: the sheet covers the window controls; the Remote
-  commands description is three lines.
-- **04-first-run** — clean first run. Before: transparent root showed the window's
-  default backdrop, card gap 14, title weight 400, logo radius 10. After: root
-  `colors.background`, gap 16, title weight 600, token radii, 48px title bar. P3:
-  none specific.
-- **05-session** — Window tour transcript. Before: Recent rows showed first
-  messages; sender names and selected title were 400; bubbles used a 10px radius.
-  After: session names, 600 sender names and selected title, 8px container radii,
-  clear day divider and list markers. P3: the gear keeps a focus fill when the
-  previous flow closed Settings; attention row still shows the latest line.
-- **06-rich-content** — Build notes with a fenced `tsx` block and a `build.zip`
-  artifact. New state added for this pass. After: code block header, copy button,
-  monospace body and artifact card all use the card/line/accent tokens; the artifact
-  has download and copy actions. P3: content-width block; small archive glyph.
-- **07-search-empty** — search with no match.   After: focused search field with the
-  3px ring, "No matching chats", `Reset filter`; the transcript stays visible. P3:
-  no empty-state icon; the settings gear keeps a focus fill from the previous flow.
-- **08-sidebar-collapsed** — sidebar hidden. After: 48px title bar, selected
-  collapse button, full-width transcript and composer, disabled Send face. P3: the
-  collapse button's focus fill is a grey square rather than a ring.
-- **09-composer-draft** — draft in the composer. After: focused field, visible
-  caret, enabled primary Send, 600 sender names, 8px bubbles. P3: the focus ring is
-  a heavy double ring.
-- **10-hover-send** — pointer over Send. After: the enabled Send keeps its primary
-  fill with the shared hover shade; the composer remains focused. P3: the hover
-  change is subtle on the light scheme.
-- **11-setup-change** — setup reached from Settings. Before: wrong root ground,
-  gap 14, title 400. After: matching ground, 16px rhythm, 600 title, logo and status
-  radii on tokens, `Retry existing profile` beside `Connect`, 48px title bar. P3:
-  none specific.
-- **12-setup-filled** — address, token and name typed. After: filled fields, the
-  last field focused with the blue WinUI focus line, masked token shown as dots,
-  enabled `Connect`. P3: the focus line is a bottom edge rather than a full ring.
-- **13-setup-plaintext** — `ws://gateway.example.com` asks for the unencrypted-host
-  consent. After: the consent switch appears above the actions, the label fits on
-  one line at both widths, the card grows to keep the switch and actions apart.
-  P3: the label is long.
-- **14-setup-error** — Connect with no token. After: destructive tint box with
-  `Enter the gateway token.` at 4.79:1 light / 6.61:1 dark, fields and actions
-  unchanged. P3: none specific.
+- **01-console** — app at rest on the empty Scratchpad pane. Sidebar has Needs
+  attention (Release brief, unread 2) and seven Recent rows folded to "Show 2 more";
+  selected row has the accent fill and brand bar, gear is calm, disabled Send uses the
+  new readable disabled face. No approval is present.
+- **02-running-session** — Packaging mid-run. "RUNNING" group with cyan dot, streaming
+  reply, Stop beside the composer. Light and narrow keep the same layout.
+- **03-settings** — Settings sheet below the 48px title bar; window controls visible;
+  gear shows the selected brand tint; Remote commands copy fits two lines; switches
+  and connection section read in order.
+- **04-first-run** — clean first-run card with matching ground, 16px rhythm, title
+  weight, token radii and the 48px title bar.
+- **05-session** — Window tour transcript. Every row shows its session name; attentive
+  Release brief shows "Release brief" with preview only in the tooltip; calm gear.
+- **06-rich-content** — Build notes with full-width fenced `tsx` block and the
+  `build.zip` artifact card. Archive tile is 36px with an 18px glyph, and the download
+  and copy buttons have readable 24px boxes plus slop.
+- **07-search-empty** — focused search with "no such chat": SearchX artwork, "No
+  matching chats", the next-step line and Reset filter, centered compact. Sidebar has
+  an empty-list state, not a dead end.
+- **08-sidebar-collapsed** — sidebar hidden; transcript and composer full width; the
+  collapse button shows its selected state; disabled Send reads clearly.
+- **09-composer-draft** — draft with caret, enabled Send; the composer ring is a
+  single clean brand outline (no double border).
+- **10-hover-send** — pointer on Send; enabled Send keeps its primary fill with the
+  hover face, composer focused.
+- **11-setup-change** — setup reached from Settings with Retry existing profile; same
+  ground, rhythm, title and 48px bar.
+- **12-setup-filled** — address, token, name filled; last field focus line; Connect
+  enabled.
+- **13-setup-plaintext** — ws:// address; unencrypted-host consent switch above the
+  actions; fits both widths.
+- **14-setup-error** — Connect with no token; destructive validation box with readable
+  text and unchanged fields.
+- **15-search-match** — search "Build" keeps Build notes and hides non-matching rows;
+  focused search and Clear search show the filtered list.
+- **16-more-sessions** — Recent expanded with Show more while Packaging runs; the
+  last hidden row, Keyboard audit, appears below the first five.
+- **17-sort-oldest** — sort flips to "Oldest first" with the up arrow; Recent rows run
+  from Keyboard audit to Build notes.
+- **18-row-hover** — pointer on Window tour while Scratchpad is selected; the narrow
+  pair shows the unselected row's neutral 7% hover wash and its preview tooltip. The
+  normal pair matches `01-console` because the attached harness does not deliver
+  pointer hover to sidebar rows at 1440 (see Defects).
+- **19-focus-ring** — keyboard focus on the Changelog draft row: 2px brand ring around
+  the row and the preview tooltip opened from focus, overlapping the list as a
+  tooltip should.
+- **20-message-copy-hover** — pointer on the Window tour assistant turn's Copy
+  message control; the control is visible with its hover face and 32pt hit target.
+- **21-tooltip-status** — keyboard focus on the status pill: focus ring around the
+  status and the endpoint tooltip showing `gateway.example.invalid`.
+- **22-settings-hover** — Settings sheet with the pointer on Change gateway; hover
+  face is visible, gear stays selected, title bar stays uncovered.
+- **23-settings-focus** — keyboard focus on Close settings; clear 2px focus ring in
+  the sheet header, controls still below the title bar.
+- **24-tooltip-info** — keyboard focus on the thinking info trigger: ring around the
+  info target and the thinking-hint tooltip below it, title "Settings" readable.
+- **25-image** — Screenshot review transcript with the inline PNG preview, filename
+  and download/copy actions; image has a zoom cursor and 8px container corners.
+- **26-image-viewer** — viewer open at fit-to-window size with filename caption,
+  close control focused, backdrop scrim and full-resolution 2x demo image.
+- **27-image-viewer-hover** — pointer on Close image viewer: the close control's hover
+  face reads clearly against the viewer header.
+- **28-approval** — Keyboard audit row moved to Needs attention with the "Approval
+  needed" reason in warning ink on the selected accent fill; approval card shows
+  badge, command and Deny / Allow once; Send stays disabled below.
+- **29-setup-hover** — setup filled with pointer on Connect: enabled primary button
+  shows its hover face; Name field has focus line.
+- **30-setup-busy** — Connecting… status bar, disabled fields and disabled Connect
+  in the readable disabled face; busy state holds a stable frame.
 
 ## What remains manual
 
-`docs/ui-checklist.md` lists 118 screen × state rows (472 capture cells): 106 shot
-cells, 306 manual cells and 60 not-applicable cells. The manual states are real
-states the harness cannot reach without a different gateway, a native popup, a
-picked image, a transient frame or a file-system failure: gateway errors, no chats,
-approvals, image attachments and the viewer, older history, retained-message
-review, node-setting write errors, the tray panel, session context menu, delete and
-forget alert dialogs, tooltips, toasts and the clean keyboard focus ring on every
-control. They are marked manual, not faked.
+`docs/ui-checklist.md` lists all 222 manual cells with a one-line reason each. They
+cover: gateway-only states (no chats, offline/connection failed, send failure, older
+history, expired/denied approval branches), transient frames (loading list/history/
+config, new chat creating, sending, decoding), native surfaces the main-window
+capture does not include (tray panel, session context menu, delete and forget alert
+dialogs), native picker/PNG failures, file-system write failure, destructive forget
+section for a shell-managed gateway, shared focus rings not staged twice on every
+control, and the pointer hover-rest row for tooltips (the same tooltips are captured
+through keyboard focus).

@@ -189,6 +189,11 @@ const brandFocus = (): FocusRingValues => ({
   offset: -stroke.control,
 });
 
+/** A composite field's keyboard ring: one clean brand outline inside its edge, not the double ring. */
+export function fieldFocusRing(): ViewStyle {
+  return feedback.focusRing({ ink: colors.brand, values: brandFocus() });
+}
+
 /**
  * A field's edge with the keys, in `style`, in `tone`: the border and the ring together, or for a
  * field whose focus is a line, its bottom edge in `tone`, `focus.width` wide, and no ring.

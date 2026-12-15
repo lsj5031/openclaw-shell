@@ -4,7 +4,7 @@
  * Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
  */
 import type { ViewStyle } from "nsh";
-import { reduceMotion } from "nsh";
+import { platform, reduceMotion } from "nsh";
 
 import type { AnyColorKey } from "../schema";
 import { alpha, colors, resolveColor } from "./colors";
@@ -228,9 +228,10 @@ export const feedback = {
   },
   /** Touch hit expansion outside small controls on touch screens. */
   touchSlop(side: number): number | undefined {
-    const hit = hitTarget();
-    if (terminal || side >= hit) return undefined;
-    return (hit - side) / 2;
+    // A pointer still gets a comfortable 32-point target; a finger keeps the theme's 44.
+    const target = terminal ? 0 : Math.max(hitTarget(), platform.desktop ? 32 : 0);
+    if (target <= 0 || side >= target) return undefined;
+    return (target - side) / 2;
   },
   /** Hover overlay opacity (`> 0` on Material). */
   get hoverOverlay() {

@@ -49,6 +49,11 @@ export async function openApp(): Promise<App> {
   await app.setViewport(NORMAL.width, NORMAL.height);
   await settle(app);
   await closeSettings(app);
+  if (app.shows("label:Close image viewer")) {
+    await app.press("label:Close image viewer");
+    await app.waitUntil(() => !app.shows("label:Close image viewer"), { timeout: 10_000 });
+    await settle(app);
+  }
   // The flows share one window: leave the previous flow's search, draft, sidebar
   // and setup behind before the next state is built.
   if (app.shows("text:Retry existing profile")) {
@@ -63,6 +68,10 @@ export async function openApp(): Promise<App> {
   }
   if (app.shows("label:Expand sidebar")) {
     await app.press("label:Expand sidebar");
+    await settle(app);
+  }
+  if (app.shows("label:Sort recent chats, oldest first")) {
+    await app.press("label:Sort recent chats, oldest first");
     await settle(app);
   }
   if (app.value("label:Search sessions")) {
@@ -83,6 +92,8 @@ export async function closeSettings(app: App): Promise<void> {
   await app.press("label:Close settings");
   await app.waitUntil(() => !app.shows("label:Close settings"), { timeout: 10_000 });
   await settle(app);
+  // The pointer sat over the gear; move it off so the next flow starts calm.
+  await clearHover(app);
 }
 
 /** Opens one demo session and waits until its transcript is on screen. */
@@ -92,8 +103,30 @@ export async function openChat(app: App, name: string, text: string): Promise<vo
   await settle(app);
 }
 
-/** Moves the pointer off the rows, so a tooltip does not cover the next step. */
+/** Opens the empty Scratchpad chat, retrying once if a focused tooltip swallowed the press. */
+export async function openEmptyChat(app: App, name = "Scratchpad"): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await app.press(`label:Open ${name}`);
+    try {
+      await app.waitFor("text:Send your first message", { timeout: 2500 });
+      await settle(app);
+      return;
+    } catch (error) {
+      if (attempt === 1) throw error;
+    }
+  }
+}
+
+/**
+ * Moves the pointer off the rows and controls. The settings sheet opens over the gear,
+ * which leaves the gear's hover face stuck until the pointer enters and leaves the gear
+ * again; the sheet is closed at this point, so do that and rest on the title text,
+ * which paints no hover face and exists on every screen.
+ */
 export async function clearHover(app: App): Promise<void> {
+  if (!app.shows("label:Settings")) return;
+  await app.hover("label:Settings");
+  await app.wait(80);
   await app.hover("text:OpenClaw Shell");
   await settle(app);
 }
@@ -102,27 +135,27 @@ export async function clearHover(app: App): Promise<void> {
  * The two pictures of one state: the README's normal size and the app's narrow
  * size. The dark window writes the base name; the light window adds `-light`.
  */
-export async function shot(app: App, name: string, options: { hover?: string } = {}): Promise<void> {
+export async function shot(app: App, name: string, options: { hover?: string; hoverWait?: number } = {}): Promise<void> {
   const stem = name.replace(/\.png$/, "");
   const suffix = isLight(app) ? "-light" : "";
   await app.setViewport(NORMAL.width, NORMAL.height);
   await settle(app);
-  if (options.hover) await hover(app, options.hover);
+  if (options.hover) await hover(app, options.hover, options.hoverWait);
   await capture(app, `${stem}${suffix}.png`);
 
   await app.setViewport(NARROW.width, NARROW.height);
   await settle(app);
   // A resize moves the control out from under the pointer; put it back.
-  if (options.hover) await hover(app, options.hover);
+  if (options.hover) await hover(app, options.hover, options.hoverWait);
   await capture(app, `${stem}-narrow${suffix}.png`);
 
   await app.setViewport(NORMAL.width, NORMAL.height);
   await settle(app);
 }
 
-async function hover(app: App, selector: string): Promise<void> {
+async function hover(app: App, selector: string, wait = 120): Promise<void> {
   await app.hover(selector);
-  await app.wait(120);
+  await app.wait(wait);
 }
 
 /**

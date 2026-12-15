@@ -23,14 +23,14 @@ import {
 import { decodeChatPng } from "../lib/gateway/chat-protocol";
 import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
 import { Dialog, DialogContent } from "../components/ui/dialog";
-import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
 import { Progress } from "../components/ui/progress";
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet";
 import { Toast } from "../components/ui/toast";
 import { Toolbar } from "../components/ui/toolbar";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
-import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, SearchX, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";
@@ -51,6 +51,7 @@ import { backdrop } from "../lib/ui/popup";
 import { alpha, animate, colors, feedback, font, motion, rounded, shape, stroke, surface, surfaceShadow, tints } from "../lib/ui/theme";
 import { animateLayoutOn, enter } from "../lib/ui/enter";
 import { fieldTextClass } from "../lib/ui/field-look";
+import { fieldFocusRing } from "../lib/ui/field-edge";
 import { pressSink, pressTransition } from "../lib/ui/motion";
 import { isHistoryImageMime } from "../lib/model/history-image";
 import { attentionReason, filterSessions, groupSessions, type SessionGroup } from "../lib/model/session-list";
@@ -91,7 +92,6 @@ import {
   removeDraftImage,
   requestSessionPreviews,
   openOrSaveArtifact,
-  requestSessionFirstMessages,
   retainedChatInput,
   restoreChatDraft,
   sendErrors,
@@ -183,16 +183,15 @@ function visibleRows(group: SessionGroup): SessionSummary[] {
 
 type SidebarEntry = { key: string } & (
   | { kind: "heading"; group: SessionGroup; shown: number }
-  | { kind: "session"; session: SessionSummary; mode: "title" | "first" | "last" }
+  | { kind: "session"; session: SessionSummary }
   | { kind: "more"; group: SessionGroup; hidden: number }
 );
 
 const sidebarEntries = computed(() => filteredGroups().flatMap((group): SidebarEntry[] => {
   const rows = visibleRows(group);
   const hidden = group.rows.length - rows.length;
-  const mode = group.key === "attention" ? "last" : "title";
   const entries: SidebarEntry[] = [{ kind: "heading", key: `heading:${group.key}`, group, shown: rows.length }];
-  for (const session of rows) entries.push({ kind: "session", key: `session:${session.key}`, session, mode });
+  for (const session of rows) entries.push({ kind: "session", key: `session:${session.key}`, session });
   if (hidden > 0) entries.push({ kind: "more", key: `more:${group.key}`, group, hidden });
   return entries;
 }));
@@ -204,13 +203,6 @@ const previewCandidates = computed(() => {
   return groups
     .filter((group) => group.key === "attention" || group.key === "recent")
     .flatMap((group) => visibleRows(group).map((session) => session.key));
-});
-
-/** Recent rows start from the first message; fetch those titles only for visible rows. */
-const firstCandidates = computed(() => {
-  const groups = sessionQuery().trim() ? groupedSessions() : filteredGroups();
-  const recent = groups.find((group) => group.key === "recent");
-  return recent ? visibleRows(recent).map((session) => session.key) : [];
 });
 
 /** A session's time: the clock today, the date before that. */
@@ -408,8 +400,8 @@ function ArtifactCard(props: { file: () => CardFile; compact?: boolean }) {
       focusVisibleStyle={feedback.focusRing()}
     >
       <If when={!props.compact}>
-        <View style={{ width: 30, height: 30, ...rounded(shape.container), alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}>
-          <Icon icon={icon()} size={15} tint={colors.mutedForeground} />
+        <View style={{ width: 36, height: 36, ...rounded(shape.container), alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}>
+          <Icon icon={icon()} size={18} tint={colors.mutedForeground} />
         </View>
       </If>
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -424,14 +416,14 @@ function ArtifactCard(props: { file: () => CardFile; compact?: boolean }) {
         <Text style={{ fontSize: 10, color: colors.mutedForeground }}>{opening() ? "Working…" : extension()}</Text>
       </If>
       <IconButton
-        size="xs"
+        size="sm"
         variant="ghost"
         icon={Download}
         accessibilityLabel={`Download ${name()}`}
         onPress={() => void press("save")}
       />
       <IconButton
-        size="xs"
+        size="sm"
         variant="ghost"
         icon={copied.copied() ? Check : Copy}
         accessibilityLabel="Copy artifact path"
@@ -788,6 +780,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
                 role="button"
                 focusable
                 accessibilityLabel={copied.copied() ? "Copied" : "Copy message"}
+                hitSlop={4}
                 onPress={copy}
                 onFocus={() => focused.set(true)}
                 onBlur={() => focused.set(false)}
@@ -828,14 +821,7 @@ function TimelineRowView(props: { row: TimelineRow }) {
   return <Turn message={props.row.message} day={props.row.day} />;
 }
 
-/** A session row's line: one line, its space runs collapsed, and no more than 64 characters. */
-function sessionLine(text: string): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  const characters = Array.from(clean);
-  return characters.length > 64 ? `${characters.slice(0, 63).join("")}…` : clean;
-}
-
-function SessionButton(props: { session: SessionSummary; mode: "title" | "first" | "last" }) {
+function SessionButton(props: { session: SessionSummary }) {
   const selected = () => activeKey() === props.session.key;
   const reason = () => attentionReason(props.session, sessionApprovals());
   const sink = pressSink();
@@ -843,12 +829,8 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
   let focused = false;
   const reveal = () => row?.reveal({ vertical: "nearest", animated: false });
   const initial = () => props.session.name.trim().slice(0, 1).toUpperCase() || "?";
-  // Needs attention is the latest line; Recent starts at the first message.
-  const line = () => props.mode === "last"
-    ? sessionLine(props.session.preview ?? props.session.name)
-    : props.mode === "first"
-      ? sessionLine(props.session.firstMessage ?? props.session.preview ?? props.session.name)
-      : props.session.name;
+  // Every row names its chat; the preview stays in the tooltip.
+  const line = () => props.session.name;
   return (
     <View
       role="button"
@@ -890,7 +872,7 @@ function SessionButton(props: { session: SessionSummary; mode: "title" | "first"
         ...pressTransition("background-color, opacity"),
       }}
       // The accent fill means selected; a lighter wash marks the row under the pointer.
-      hoverStyle={selected() ? undefined : { backgroundColor: alpha(colors.foreground, 0.035) }}
+      hoverStyle={selected() ? undefined : { backgroundColor: alpha(colors.foreground, 0.07) }}
       activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
       focusVisibleStyle={feedback.focusRing()}
     >
@@ -1028,7 +1010,7 @@ async function requestDelete(session: SessionSummary): Promise<void> {
   }
 }
 
-function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | "last" }) {
+function SessionRow(props: { session: SessionSummary }) {
   const copy = (text: string) => {
     if (!text) return;
     void Clipboard.writeText(text).catch(() => banner.set("Copy failed: this app needs clipboard permission."));
@@ -1036,7 +1018,7 @@ function SessionRow(props: { session: SessionSummary; mode: "title" | "first" | 
   return (
     <ContextMenu
       popupStyle={contextMenuStyle()}
-      trigger={<SessionButton session={props.session} mode={props.mode} />}
+      trigger={<SessionButton session={props.session} />}
     >
       <MenuItem
         style={{ paddingHorizontal: 10, paddingVertical: 7, ...rounded(shape.control) }}
@@ -1122,7 +1104,7 @@ function SidebarEntryView(props: { entry: () => SidebarEntry }) {
         </View>}
       </If>
       <If when={session()}>
-        {(entry) => <SessionRow session={entry().session} mode={entry().mode} />}
+        {(entry) => <SessionRow session={entry().session} />}
       </If>
       <If when={more()}>
         {(entry) => <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
@@ -1163,7 +1145,7 @@ function SettingsPanel() {
 
   return (
     <Sheet open={showSettings()} onOpenChange={(open) => { if (!open) showSettings.set(false); }}>
-      <SheetContent side="right" scroll={false} accessibilityLabel="Settings">
+      <SheetContent side="right" scroll={false} topInset={48} accessibilityLabel="Settings">
       <View style={{ width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <SheetTitle>Settings</SheetTitle>
         <IconButton
@@ -1183,11 +1165,13 @@ function SettingsPanel() {
                 {/* The hint is about a control, not a paragraph of its own. */}
                 <View
                   focusable
+                  hitSlop={4}
                   accessibilityLabel="About thinking text"
-                  tooltip={<TooltipContent>{thinkingHint()}</TooltipContent>}
-                  style={{ padding: 2 }}
+                  tooltip={<TooltipContent side="bottom">{thinkingHint()}</TooltipContent>}
+                  style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center", ...rounded(shape.container) }}
+                  focusVisibleStyle={feedback.focusRing()}
                 >
-                  <Icon icon={Info} size={13} tint={colors.faint} />
+                  <Icon icon={Info} size={13} tint={colors.mutedForeground} />
                 </View>
               </View>
               <Switch
@@ -1312,8 +1296,6 @@ function ChatContent(props: ChatWindowProps) {
     if (!sidebarOpen()) return;
     const keys = previewCandidates();
     if (keys.length) requestSessionPreviews(keys);
-    const first = firstCandidates();
-    if (first.length) requestSessionFirstMessages(first);
   });
   return (
     <View testID="app-root" style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont() }]}>
@@ -1333,7 +1315,13 @@ function ChatContent(props: ChatWindowProps) {
             style={{ flexShrink: 0 }}
           />
           {/* The endpoint stays at hand in the status line's tooltip, not as a second label. */}
-          <View style={{ flexShrink: 0 }} tooltip={<TooltipContent>{endpoint()}</TooltipContent>}>
+          <View
+            focusable
+            desktop={{ windowDrag: false }}
+            style={{ flexShrink: 0, ...rounded(shape.container) }}
+            focusVisibleStyle={feedback.focusRing()}
+            tooltip={<TooltipContent>{endpoint()}</TooltipContent>}
+          >
             <Status label={connectionLabel()} tone={tone(operatorState())} />
           </View>
           <View style={{ flex: 1, minWidth: 24 }} />
@@ -1451,14 +1439,24 @@ function ChatContent(props: ChatWindowProps) {
           <Scroll testID="session-list" style={{ flex: 1, paddingHorizontal: 6 }}>
             <View style={{ flexDirection: "column", gap: 2 }}>
               <If when={filteredGroups().length === 0 && (!!sessionQuery().trim() || (sessionsLoaded() && timeline().length > 0))}>
-                <View style={{ alignItems: "flex-start", paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
-                  <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-                    {sessionQuery().trim() ? "No matching chats" : "No chats yet"}
-                  </Text>
+                <Empty selectable={false} style={{ flexGrow: 0, paddingVertical: 28, paddingHorizontal: 12, gap: 14 }}>
+                  <EmptyHeader style={{ gap: 6 }}>
+                    <EmptyMedia variant="icon">
+                      <Icon icon={SearchX} size={24} tint={colors.mutedForeground} />
+                    </EmptyMedia>
+                    <EmptyTitle style={{ fontSize: 13 }}>
+                      {sessionQuery().trim() ? "No matching chats" : "No chats yet"}
+                    </EmptyTitle>
+                    <EmptyDescription style={{ fontSize: 12, lineHeight: 17 }}>
+                      {sessionQuery().trim() ? "Try a different name or clear the filter." : "New chats will appear here."}
+                    </EmptyDescription>
+                  </EmptyHeader>
                   <If when={!!sessionQuery().trim()}>
-                    <Button size="sm" variant="ghost" onPress={() => sessionQuery.set("")}>Reset filter</Button>
+                    <EmptyContent>
+                      <Button size="sm" variant="secondary" onPress={() => sessionQuery.set("")}>Reset filter</Button>
+                    </EmptyContent>
                   </If>
-                </View>
+                </Empty>
               </If>
               <Each of={sidebarEntries()} key={(entry) => entry.key}>
                 {(entry) => <SidebarEntryView entry={entry} />}
@@ -1657,7 +1655,7 @@ function ChatContent(props: ChatWindowProps) {
                 borderColor: colors.input,
                 ...rounded(shape.control),
               }}
-              focusWithinStyle={feedback.focusRing()}
+              focusWithinStyle={fieldFocusRing()}
             >
               <IconButton
                 size="xs"

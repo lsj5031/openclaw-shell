@@ -84,6 +84,8 @@ export type SheetContentProps = Omit<
    * app's own.
    */
   bodyClass?: string;
+  /** Keeps the panel and its scrim below a top inset, such as a 48-point title bar. */
+  topInset?: number;
   children?: JSX.Element;
 };
 
@@ -206,6 +208,7 @@ export function SheetContent(props: SheetContentProps) {
     "closeOnSwipe",
     "scroll",
     "bodyClass",
+    "topInset",
     "children",
     "class",
     "popupClass",
@@ -218,7 +221,7 @@ export function SheetContent(props: SheetContentProps) {
   const side = () => props.side ?? "bottom";
   // The panel's, the grabber's and the scrim's looks as classes, read where each is drawn (a theme
   // switch re-reads them); the material, the shadow and the blur stay in the style.
-  const panel = () => lookClasses(sheetPanel(side()));
+  const panel = () => lookClasses(sheetPanel(side(), props.topInset));
   const grabber = () => lookClasses(sheetGrabber());
   const panelClass = () => joinClass(panel().class, joinClass(props.class, props.popupClass));
   cleanup(() => ctx.setTitle(null));
@@ -240,9 +243,9 @@ export function SheetContent(props: SheetContentProps) {
       onClose={ctx.onClose}
       onCancel={ctx.onCancel}
       backdropClass={joinClass(lookClasses(backdrop()).class, props.backdropClass)}
-      backdropStyle={props.backdropStyle}
+      backdropStyle={props.topInset ? [{ top: props.topInset }, props.backdropStyle ?? null] : props.backdropStyle}
       popupClass={panelClass()}
-      popupStyle={[panel().rest, props.popupStyle ?? null]}
+      popupStyle={[panel().rest, props.topInset ? { top: props.topInset } : null, props.popupStyle ?? null]}
     >
       <MaterialLayer
         look={() => surface("modal")}
@@ -355,7 +358,7 @@ export function SheetDescription(props: SheetDescriptionProps) {
  * short of a narrow window), its inner corners on `shape.modal`, 20
  * points of padding inside the safe area.
  */
-export function sheetPanel(side: SheetSide): ViewStyle {
+export function sheetPanel(side: SheetSide, topInset = 0): ViewStyle {
   const modal = surface("modal").style;
   const edge = modal.borderColor;
   const edgeWidth = terminal
@@ -397,6 +400,7 @@ export function sheetPanel(side: SheetSide): ViewStyle {
   }
   return {
     ...face,
+    ...(topInset > 0 ? { top: topInset } : {}),
     width: Math.min(360, windowSize().width - 48),
     paddingHorizontal: 20,
     paddingTop: "calc(env(safe-area-inset-top) + 16px)",

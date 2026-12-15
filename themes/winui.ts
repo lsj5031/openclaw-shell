@@ -65,8 +65,9 @@ export const winui = defineTheme({
       // One accent for both roles: info reads the primary fill.
       info: "var(--primary)",
       success: "oklch(0.50725 0.16489 142.658)",
-      // WCAG: the status word is 12-point text on the inset header (4.65:1; it was 4.49).
-      warning: "oklch(0.53 0.12069 65.216)",
+      // WCAG: the status word is 12-point text on the inset header, and the approval
+      // reason sits on a selected row's accent fill (4.93:1; it was 4.53).
+      warning: "oklch(0.51 0.12069 65.216)",
       destructive: "oklch(0.53615 0.19119 30.071)",
     },
     dark: {
@@ -320,14 +321,14 @@ export const winui = defineTheme({
       surface: {
         shadow: null,
         light: {
-          background: "oklch(0.97015 0 0)",
-          foreground: "oklch(0.68949 0 0)",
-          border: "oklch(0 0 0 / 0.059)",
+          background: "oklch(0.94912 0 0)",
+          foreground: "oklch(0.52 0 0)",
+          border: "var(--input)",
         },
         dark: {
           background: "oklch(0.28502 0 0)",
-          foreground: "oklch(0.54863 0 0)",
-          border: "oklch(1 0 0 / 0.071)",
+          foreground: "oklch(0.68 0 0)",
+          border: "var(--input)",
         },
       },
     },

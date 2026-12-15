@@ -2,7 +2,7 @@
 // Derived from NSH examples/nsh-gallery-ui (Apache-2.0, © Longbridge); modified. See NOTICE.
 
 import type { JSX, ViewStyle } from "nsh";
-import { reduceMotion, signal, split } from "nsh";
+import { platform, reduceMotion, signal, split } from "nsh";
 import { Switch as BaseSwitch, type SwitchProps as BaseSwitchProps } from "nsh/base";
 
 import {
@@ -501,7 +501,7 @@ function switchFocusStyle(size: SwitchSize = "default"): ViewStyle {
 function switchHitSlop(
   size: SwitchSize = "default",
 ): { top: number; bottom: number; left: number; right: number } | undefined {
-  const hit = hitTarget();
+  const hit = Math.max(hitTarget(), platform.desktop ? 32 : 0);
   return terminal || hit <= 0 ? undefined : switchSlop(geometry(size), hit);
 }
 

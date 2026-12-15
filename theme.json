@@ -32,7 +32,7 @@
       "ring": "oklch(0.21779 0 0)",
       "info": "var(--primary)",
       "success": "oklch(0.50725 0.16489 142.658)",
-      "warning": "oklch(0.53 0.12069 65.216)",
+      "warning": "oklch(0.51 0.12069 65.216)",
       "destructive": "oklch(0.53615 0.19119 30.071)"
     },
     "dark": {

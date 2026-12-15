@@ -33,8 +33,7 @@ export function NodeSettings(props: { open: boolean }) {
         />
       </View>
       <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-        Any paired gateway can run commands as your Windows user. Enable only for gateways you trust.{" "}
-        {config().tierB ? "When off, your saved executable allowlist applies." : "When off, only device info, status, and notifications are available."}
+        Any paired gateway can run commands as your Windows user. Enable only for gateways you trust.
       </Text>
       <View style={{ ...switchRow, marginTop: 8 }}>
         <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Run shell commands</Text>

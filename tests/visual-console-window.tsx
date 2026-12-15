@@ -26,7 +26,7 @@ function at(hour: number, minute: number): number {
   return date.getTime();
 }
 
-type DemoMessage = { id: string; role: "user" | "assistant"; timestamp: number; content: string };
+type DemoMessage = { id: string; role: "user" | "assistant"; timestamp: number; content: string | unknown[] };
 
 const tour: DemoMessage[] = [
   { id: "tour-1", role: "user", timestamp: at(9, 12), content: "Give me the short tour of this window." },
@@ -65,6 +65,19 @@ const packaging: DemoMessage[] = [
   },
 ];
 
+const screenshotReview: DemoMessage[] = [
+  {
+    id: "shot-1", role: "assistant", timestamp: at(9, 26),
+    content: [
+      { type: "text", text: "The toolbar preview in both themes:" },
+      {
+        type: "image", mimeType: "image/png", name: "toolbar-preview.png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAtAAAAFoCAIAAADxRFtOAAAQR0lEQVR42u3dv48c5RnA8YfT6SR02lOAYk+IwMkNkl0EU7ihNaRANKZbpcl/QJEiRcoUKVLkP6CJtsMNokhwS0NhQ2FLNNZBELotMJFHBslVilM2k8Pczt3u7Mz7Pp9P57tD7Mx7e+933/n13MmjHwMAoE87dgEAIDgAAMEBACA4AADBAQAIDgAAwQEACA4AAMEBAAgOAEBwAAAIDgBAcAAAggMAQHAAAIIDAEBwAACCAwAQHAAAggMAEBwAgOAAABAcAIDgAAAQHACA4AAABAcAgOAAAAQHACA4AAAEBwAgOAAABAcAIDgAAMEBACA4AADBAQAIDgAAwQEAlGN3hK/p6+++NzDQh9defmlsL+n99942LtCHjz7+dFSv57mTRz/qDFAeOgOUR/3BcSY1blx7xe8H9OHz+98Onh1nUuPk5MS4QB8ODw9HlR3DB8eyNnQGbL88ttwcy9rQGbD98hi2OYYMDqkBebJDakDy7NhRG5DW8t3X9xlUagMGt3z3DXUG1c5I/t4B1b8H1QaMpDkSBcfpxym1AeNpjv4WOU4/TqkNGE9zDLLIsaM2gP6aQ22A5nCnUQCg0uCwvAGRZpHD8gaERQ4rHACA4AAABEc4ngLhqEo4ngLhqIoVDgAgHFIBAHLYLevlfvXND8YMzvf6qy/UsSHT6dRowvkWi4XgkBow5Jul6OyQGnChN0sR2bGjNqDi7FAbkCc7BIfaAO8dtQHZ3zs7/mKC5vAXEzSHFQ4AIFwW68MZhPeR5Q3wPrLCAQAIDgAg3PirKL/+8+/a//zXn/5ujKFWn177Vfufb9//t30CgmPbqdH+ouyAulOj/UXZAeGQypZro+N3gQpqo+N3gbDC0VNtLH+m4zrHb2d/9Wvxc/+Y/8FOYPy1sfyZjuscr/3ltl36c1//8ZadQFjh6JXasGfIQ23YMwiO2OzyRsefNKfaP0T5yxsdf9Kcav8gOMym9hKYTe0lBAcAgOAAAAQHACA4StP9pl7n/6TLPsPFsYxe95t6nf+TLvsMF8ciOMym9g+YTe0fBEcUusjRcSHEnGrPEOUvcnRcCDGn2jOEO41eojnOuc3GhZ6lYmaF8TfHObfZuNCzVMysIDguuc7habGQZ53D02JBcBRwDimQ5xxSIJzDAQAIDgCAqoPj9VdfMEKQ5H20WCwMFlT8PrLCAQCkDw6LHJDnHWSRAyp+B+34iwlqw19MUBuCQ3NArneN5oAq3zW7Zf31/OqbH/xiQfWBfvrXczqdGk2oJtB3/SUF/CUFwiEVAEBwAAAIDgBAcAAAggMAQHAAAIIDAEBwAACCAwAQHAAAggMAEBwAgOAAABAcAIDgAAAQHADAFuyW9XIfP3maYVQO9vf8asJkMsmwmU3TGGsEh9QYcmNlB1Ijz8bKDsIhFbVhq0Ft2GqoPzgyz7uaA/OubQfBYca1B8CMaw+Aq1QAgHDS6IY+3D94uGj/8+qVaX2LHE4gxYf7U0dHR+1/Hh8f17cfnECK4BidM6nR/mJ92QHJnUmN9hfryw4Ih1RGXhsdvwtUUBsdvwuEFY6eamP5MyvXOW7fuTfshty6ed1vIaxTG8ufWbnOMZvNht2Q+XxuNBEc6QyeGu2XITugV4OnRvtlyA7CIZWoaHkjHFiByLK8EQ6sgOAIyxsFvh4IyxtpXg8IDgBAcAAACI4o59oQJ41CpLk2xEmjCI5idL+pl9t/Qem639TL7b8gXBYbY13kcB8OiDSLHO7DAYIjLrHIsfKS1y7LG+Z7iBIWOVZe8tplecN8D+GQysYPrDiYAnkOrDiYAmGFYwvNUf3TYoFlVVT/tFgQHAM42N/r8oT66gvDs+nJoGmaLk+or74wPJuecEgFAKDO4PDh3h4gMi1y2AN+DRAcZlzbDmZc2w5VH1LJOe+qDcy7thrCSaODzL5dziGVGlDH7NvlHFKpAYLDTAyYiYFwlQoAIDgAAMEBACA4AADBAQAIDgCA8LRYLuHk0U92Qh0OX3zeTuB806lHZ1disVgIDqQGQw6o7EBq5BnQ0rNDcEgNZAdSA9kRzuFAbWCUURsUP8qCwzyEscY8hLEWHJiBMOKoDcofccEBAAgOfNjFuGN5g/LHvbCrVB4/eZrh1+hgf897CSaTSYbNbJrGWBNWOEaVGklqY/2N9TE3LHKUnxpJamP9jbW8ERY5BIeFDVsNFjZsNRQTHJnnXc2Bede2g+Aw49oDYMa1B8BVKgBAuEplQx/uHzz8vxvLX70yrW+Rw3Ur+HB/6ujoqP3P4+Pj+vaD61YQHKNzJjXaX6wvOyC5M6nR/mJ92QHhkMrIa6Pjd4EKaqPjd4GwwtFTbSx/ZuU6x+0794bdkFs3r/sthHVqY/kzK9c5ZrPZsBsyn8+NJoIjncFTo/0yZAf0avDUaL8M2UE4pBIVLW+EAysQWZY3woEVEBxheaPA1wNheSPN6wHBAQAIDgAAwRHlXBvipFGINNeGOGkUwVGM7jf1ynn7r8MXn/ebnVZ9o9/9pl45b/+1WDg1Pq+yRj/vZbGniwruwwGRZpHDfThAcMQlFjlWXvLaZXmj1vn+8MXnTx795Pc7LG9EJYscKy957bK8Uet8v1gsplMPcwjLG+GQyiAHVjxLBfIcWPEsFQgrHFtojuqfFmuRA+fuLKui+qfFWuSg1nN3Rh0cB/t7XZ5QX31hXPrZ9JpDbRSkaZouT6ivvjAu/Wx6zaE2wiEVzEMYZcxDJB/l3fF/uO+yyBGWN1bNRpY6pEY1ixxheWPVbGSpQ2oIDs2x7dqQHVJDc+SpDdkhNQSH5hi4Nqy9ozny1IYjLAiODcy+SbKjj9SA4mbfJNnRR2qA4DATA2ZiCM9SAQAQHACA4AAAEBwAgOAAAAQHAIDgAAAEBwAgOAAABAcAEG5tzuj887P7dsI2vfPWNTuBobz77rt2wjZ98skndkJY4UBt2OeoDexzwYGZz54HM589Lzgw52H/Y87D/o+s53A8fvI0w6gc7O+Z7SpoDudzrGkymWTYzKZpzHYVNIfzOeoJjiSp0d7YNbMDpEZBG7tmdkA4pKI2bDWoDVsNO+Zd2w7mXdsO2YPDjGsPYMa1B0BwAABE2SeNdvxw/+Dhov3Pq1em9S1yOIEUH+5PHR0dtf95fHxc335wAimCY3TOpEb7i/VlByR3JjXaX6wvOyAcUhl5bXT8LlBBbXT8LhBWOHqqjeXPrFznuH3n3rAbcuvm9ejh+WHu/RWe4pamNpY/s3KdYzabDbsh8/k8enh+mHt/hae4CY4xGzw12i9j49mhOdQGo0qN9svYeHZoDrURDqnEcMsbkf7AijnPno80yxuR/sCKOc+eFxxheWPA12PmUxvEaJY3+n49Zj61EQ6pYP4DzH+EFQ4AAMERRVwbUtPrgZr0cW1ITa8HBMcv6n5TL7f/gtJ1v6mX239BOIcjxrrIUeV9OIB41qJClffhAMERfS9yrLzktcvyhvkeooRFjpWXvHZZ3jDfQziksvEDKw6mQJ4DKw6mQFjh2EJzVP+0WGBZFdU/LRYExwAO9ve6PKG++sLwbHoyaJqmyxPqqy8Mz6ZHcFCkL776zk4oyxuvv2wncDlvvvmmnVCWu3fvhnM4fLivYA+oDY3ow32ePaA2NKLg0BxqA2OnOdQG2cdux0kMagPNoTnUBppDcPxv9s2THWturNrQHBXMvnmyY82NVRuaI5w0aqkDsNQBhKfFAgCCAwAQHAAAggMAEBwAgOAAABAcAIDgIDz9C+NIePoXxlFwmKswgpirMIKCAzOWsQMzlrETHJi3MGqYtzBqUeOzVDB7AWYvwgoHAIDgAADCIZUVHj95mmFUDvb3/GrCZDLJsJlN0xhrBIfUGHJjZQdSI8/Gyg7CIRW1YatBbdhqqD84Ms+7mgPzrm0HwWHGtQfAjGsPgKtUAIBw0uiGPtw/eLho//PqlWl9ixxOIMWH+1NHR0ftfx4fH9e3H5xAiuAYnTOp0f5ifdkByZ1JjfYX68sOCIdURl4bHb8LVFAbHb8LhBWOnmpj+TMr1zlu37k37IbcunndbyGsUxvLn1m5zjGbzYbdkPl8bjQRHOkMnhrtlyE7oFeDp0b7ZcgOwiGVqGh5IxxYgciyvBEOrEBY4QjLG51ez3YWOd744Eu/9CX64m+/sROi8OWN9uvZziLHjQ8/M/ol+vz3bwkOCiY1Khg+2YHUyDN89WWH4JAayA6kBrIjnMMRGa4N6e/1qA0FydhO0uzv9agNBSk4Nqz7Tb2S3/7LzGRkK9D9pl7Jb/+lNoxsOKQSI17kqPg+HGqj+uZwbOWiiwoV34dDbVTfHBUcWyk1OK5ema685LXL8oYbYECUsMix8pLXLssbboAB4ZDKxg+sOJjil9so5zmw4mCKt4NRDiscW2iO6p8WCyyrovqnxUK48df2HezvdXlCffWFcdFn01veCGdyFKhpmi5PqK++MC76bHrLG+FMjnBIBQCgiOC46If7SL+8AXk+3NsDIDjMuLYdzLi2HUo7pJJz3lUbmHdtNYSTRgeZfbucQyo1oI7Zt8s5pFIDBIeZGDATA+EqFQBAcAAAggMAQHAAAIIDABAcAACCAwAQHAAAgqNi1TyvHGPNSkU/r5xUYy04AADBgQ++GGUschjl8kdZcAAAggMffzG+WOQwvoIDcxJGFnMSRlZwmJnMTMYUMxPGdHi7hjPJ/PTGB1/aFVKDJPPTjQ8/syukhuBAdiA1kB2kW6kSHOYtwLwF4RwOAEBwAAAIDgBAcAAAggMAQHAAAOGy2M16/OSpMYPzHezv1bEhk8nEaML5mqYRHFIDhnyzFJ0dUgMu9GYpIjt21AZUnB1qA/Jkh+BQG+C9ozYg+3tnx19M0Bz+YoLmsMIBAITLYn04g/A+srwB3kdWOAAAwQEACA4AAMEBAAgOAEBw2AUAgOAAAAQHAIDgAAAEBwAgOAAABAcAIDjWcrC/Z4QgyfuoaRqDBRW/j6xwAADpg8MiB+R5B1nkgIrfQTv+YoLa8BcT1Ibg0ByQ612jOaDKd81zJ49+3Ob/7+vvvo+IG9deudx//vjJU79Y0FNqfH7/24h47eWXNvVK3n/v7Yg4OTm53H8+mUyMJvSUGoeHhxHx0cefbu2l7vrQBvjQBoRDKgCA4LiY09Xa05VbYDw2fjwl/rtae7pyC4zH9o+nWOEAACoNDoscEAmWN8IiB4TljaFXODQHZKgNzQFqYyyHVDQH5HkPag4YQ21EtqtUlh+nNAcMXhv9LW9Ea5FDc8AYamOQ5Y3Y/o2/4hduBRZr3A0MGG1qxLNuBRZr3A0MKC41xhIc7eZQHrDNAyhbro0zzaE8YJsHUIatjbEExzOzA4j+j2kO5Ux2ANH/MU3BoTwgS2coD8jWGaMODgAg3PgLAEBwAACCAwAQHAAAggMAEBwAAIIDABAcAIDgAAAQHACA4AAABAcAgOAAAAQHAIDgAAAEBwAgOAAABAcAIDgAAMEBACA4AADBAQAgOAAAwQEACA4AAMEBAAgOAEBwAAAIDgBAcAAACA4AQHAAAIIDAEBwAACCAwAQHAAAggMAEBwAAM/2H/fwYzP9ObnaAAAAAElFTkSuQmCC",
+      },
+    ],
+  },
+];
+
 type DemoSession = {
   key: string;
   sessionId: string;
@@ -81,6 +94,12 @@ const sessions: DemoSession[] = [
     unread: 2, updatedAt: at(9, 42),
     preview: "The release brief is ready for your read.",
     history: [{ id: "brief-1", role: "assistant" as const, content: "The release brief is ready for your read.", timestamp: at(9, 42) }],
+  },
+  {
+    key: "screenshot-review", sessionId: "session-screenshot-review", displayName: "Screenshot review",
+    unread: 0, updatedAt: at(9, 26),
+    preview: "The toolbar preview in both themes.",
+    history: screenshotReview,
   },
   {
     key: "window-tour", sessionId: "session-window-tour", displayName: "Window tour",
@@ -143,6 +162,7 @@ const demoUrl = "wss://gateway.example.invalid";
 
 let activeRun = "";
 let runText = "";
+let approvalEmitted = false;
 
 class FixtureSocket {
   readyState = 1;
@@ -150,6 +170,8 @@ class FixtureSocket {
   onclose?: () => void;
 
   constructor(url: string) {
+    // The setup card's busy state: the handshake stays open with no answer.
+    if (url === "wss://gateway.example.com:18789") return;
     if (url !== endpoint) throw Error("Expected the scripted fixture");
     queueMicrotask(() => this.challenge());
   }
@@ -201,6 +223,14 @@ class FixtureSocket {
           })),
       });
     } else if (method === "chat.history") {
+      const row = sessions.find((session) => session.key === params.sessionKey);
+      if (row?.key === "keyboard-audit" && !approvalEmitted) {
+        approvalEmitted = true;
+        this.frame({ type: "event", event: "exec.approval.requested", payload: {
+          id: "approval-fixture", expiresAtMs: Date.now() + 120_000,
+          request: { sessionKey: "keyboard-audit", command: "npm run release:check" },
+        } });
+      }
       const messages = row?.history ?? [];
       const shared = {
         sessionKey: params.sessionKey,
