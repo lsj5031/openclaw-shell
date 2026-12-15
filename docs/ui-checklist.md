@@ -20,7 +20,7 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Main window · sidebar | more sessions · expanded | [x] | [x] | [x] | [x] | 16-more-sessions (Keyboard audit revealed) |
 | Main window · sidebar | sort recent · oldest first | [x] | [x] | [x] | [x] | 17-sort-oldest |
 | Main window · sidebar | new chat · creating | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Transient; the fixture answers sessions.create at once. |
-| Main window · sidebar | hover · session row | [x] | [x] | [x] | [x] | 18-row-hover (narrow pair shows the hover wash and preview tooltip; normal pair matches 01-console because the attached harness does not deliver pointer hover to sidebar rows at 1440) |
+| Main window · sidebar | hover · session row | [x] | [x] | [x] | [x] | 18-row-hover (hover wash and preview tooltip in both widths) |
 | Main window · sidebar | keyboard focus ring · row / control | [x] | [x] | [x] | [x] | 19-focus-ring, 23-settings-focus |
 | Main window · sidebar | narrow | — | — | [x] | [x] | 01, 05, 07, 08 and every set narrow |
 | Main window · sidebar | light / dark | [x] | [x] | [x] | [x] | Every set in both schemes |
@@ -114,7 +114,7 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Tooltip | default · session preview | [x] | [x] | [x] | [x] | 19-focus-ring (focused Changelog draft row shows its preview tooltip) |
 | Tooltip | default · endpoint (status) | [x] | [x] | [x] | [x] | 21-tooltip-status (focused status shows the endpoint) |
 | Tooltip | default · settings info | [x] | [x] | [x] | [x] | 24-tooltip-info (focused info trigger) |
-| Tooltip | hover | [ ] manual | [ ] manual | [ ] manual | [ ] manual | The attached-window harness moves a synthetic pointer without a native hover-rest; the same tooltips are captured by keyboard focus in 19, 21 and 24. |
+| Tooltip | hover | [x] | [x] | [x] | [x] | 18-row-hover (pointer on Window tour shows its preview tooltip; 19, 21 and 24 cover keyboard focus) |
 | Tooltip | focused · info trigger | [x] | [x] | [x] | [x] | 24-tooltip-info |
 | Tooltip | narrow | — | — | [x] | [x] | 19, 21, 24 narrow |
 | Tooltip | light / dark | [x] | [x] | [x] | [x] | 19, 21, 24 in both schemes |
@@ -131,8 +131,8 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 
 - Screen × state rows: **118**
 - Capture cells: **472**
-- Shot cells: **202**
-- Manual cells: **222**
+- Shot cells: **206**
+- Manual cells: **218**
 - Not applicable cells: **48**
 
 Every manual cell has a one-line reason in the Notes column. Manual states are real states of the app; they are marked manual instead of being faked. They need a different gateway response (no chats, offline, send failure, expired approval), a transient frame (loading, creating), a native popup or dialog (tray, context menu, alert dialogs), a native picker or file-system failure, or a separate keyboard-only frame whose shared focus ring is already shown elsewhere.

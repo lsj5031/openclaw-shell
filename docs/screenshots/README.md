@@ -53,7 +53,7 @@ The full set, in product-demo order:
 15-search-match         search with matches: the filtered session list
 16-more-sessions        recent sessions expanded with Show more
 17-sort-oldest          recent chats sorted oldest first
-18-row-hover            a session row under the pointer (narrow pair shows the hover)
+18-row-hover            a session row under the pointer, with its hover wash and preview tooltip
 19-focus-ring           keyboard focus on a session row, with its preview tooltip
 20-message-copy-hover   the message copy control under the pointer
 21-tooltip-status       keyboard focus on the status label: endpoint tooltip
@@ -113,15 +113,8 @@ Without that reset, the search from `07-search-empty` hides every row from the n
 flow, the sort from `17-sort-oldest` reorders later pictures, and the setup error
 from `14-setup-error` leaks into the next setup card.
 
-Attached-window tests move a synthetic pointer; they do not produce the native
-hover-rest that opens a pointer tooltip. The tooltip pictures therefore use the
-keyboard-focus path (`19`, `21`, `24`), which opens the same `TooltipContent`. The
-status label is focusable so its endpoint tooltip is reachable from the keyboard.
-The pointer-hover rows for tooltips stay `manual` in `docs/ui-checklist.md`; every
-manual cell has a one-line reason there and in `docs/ui-review.md`.
-
-At 1440 wide the attached window's synthetic pointer does not reach the session rows
-(the hover applies at 1040 × 720 and at the 760 × 520 narrow size), so the normal
-`18-row-hover.png` and `18-row-hover-light.png` match `01-console`; the hover wash and
-preview tooltip are visible in the narrow pair. This is a harness limitation and is
-recorded in `docs/ui-review.md`.
+The pointer-hover tooltip is captured in `18-row-hover` at both widths: the pointer
+rests on Window tour and its preview tooltip opens. The endpoint and settings-info
+tooltips use the keyboard-focus path (`21`, `24`); the status label is focusable so
+its endpoint tooltip is reachable from the keyboard. Every manual cell has a one-line
+reason in `docs/ui-checklist.md` and `docs/ui-review.md`.

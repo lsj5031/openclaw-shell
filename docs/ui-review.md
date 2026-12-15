@@ -11,7 +11,7 @@ the dark narrow picture (`NAME-narrow.png`) and the light narrow picture
 (`NAME-narrow-light.png`). The four README names stay valid: `01-console.png`,
 `02-running-session.png`, `03-settings.png` and `04-first-run.png`.
 
-The matrix has 118 screen × state rows (472 capture cells): **202 shot cells**, **222
+The matrix has 118 screen × state rows (472 capture cells): **206 shot cells**, **218
 manual cells** and **48 not-applicable cells**. Every manual cell has a one-line
 reason in `docs/ui-checklist.md`. Round 1 had 106 shot / 306 manual / 60 N/A cells;
 this pass converted 24 more rows (96 cells) to real pictures.
@@ -166,22 +166,16 @@ visible geometry stays compact; the hit target is larger.
   over "Settings"; it now opens below it, and the info trigger has a focus ring
   (`24-tooltip-info`).
 - **Row hover wash was too faint to read.** At 3.5% foreground alpha the row hover
-  disappeared in the dark screenshot; it is now 7% (the `18-row-hover` narrow pair
-  shows the wash and the preview tooltip).
-- **Synthetic hover misses sidebar rows at 1440 in this harness.** The attached
-  window's pointer reaches sidebar buttons at 1440 (Show more, Sort), but not the
-  session rows, which do receive hover at 1040 × 720 and at the 760 × 520 narrow size;
-  the app's hover code is unchanged. The normal `18-row-hover.png` and
-  `18-row-hover-light.png` therefore match `01-console`; the hover state is verified
-  in the narrow pair. This is a harness limitation, not a visual result.
+  disappeared in the dark screenshot; it is now 7% (all four `18-row-hover` pictures
+  show the wash and the preview tooltip).
+- **Row hover at 1440 is captured again.** The earlier harness run missed sidebar
+  rows at 1440 and the normal `18-row-hover` pair matched `01-console`. Re-running the
+  `hover-row` flow now delivers the pointer to the Window tour row: `18-row-hover.png`
+  and `18-row-hover-light.png` are distinct from `01-console`, show the 7% hover wash
+  and its preview tooltip, and all 120 pictures have distinct bytes.
 - **Root `theme.json` still had the old warning token.** After changing
   `themes/winui.ts`, the tracked `theme.json` still carried `oklch(0.53 …)`. Synced
   to `oklch(0.51 …)` before measuring contrast.
-- **Attached-window synthetic hover does not open a pointer tooltip.** `app.hover`
-  moves a synthetic pointer and triggers hover faces, but the native hover-rest that
-  opens a tooltip does not happen in this harness. The tooltip captures use the
-  keyboard-focus path (`19`, `21`, `24`); the tooltip `hover` row stays manual with
-  that reason.
 - **Default sidebar has seven recent chats.** Adding the Screenshot review demo shifts
   the default fold to "Show 2 more" in `01-console`; while Packaging runs, Recent has
   six rows and the fold is "Show 1 more". The approval flow expands Recent first, so
@@ -229,10 +223,9 @@ visible geometry stays compact; the hit target is larger.
   last hidden row, Keyboard audit, appears below the first five.
 - **17-sort-oldest** — sort flips to "Oldest first" with the up arrow; Recent rows run
   from Keyboard audit to Build notes.
-- **18-row-hover** — pointer on Window tour while Scratchpad is selected; the narrow
-  pair shows the unselected row's neutral 7% hover wash and its preview tooltip. The
-  normal pair matches `01-console` because the attached harness does not deliver
-  pointer hover to sidebar rows at 1440 (see Defects).
+- **18-row-hover** — pointer on Window tour while Scratchpad is selected; both the
+  normal and narrow pairs show the unselected row's neutral 7% hover wash and its
+  preview tooltip. No picture matches `01-console`.
 - **19-focus-ring** — keyboard focus on the Changelog draft row: 2px brand ring around
   the row and the preview tooltip opened from focus, overlapping the list as a
   tooltip should.
@@ -262,12 +255,12 @@ visible geometry stays compact; the hit target is larger.
 
 ## What remains manual
 
-`docs/ui-checklist.md` lists all 222 manual cells with a one-line reason each. They
+`docs/ui-checklist.md` lists all 218 manual cells with a one-line reason each. They
 cover: gateway-only states (no chats, offline/connection failed, send failure, older
 history, expired/denied approval branches), transient frames (loading list/history/
 config, new chat creating, sending, decoding), native surfaces the main-window
 capture does not include (tray panel, session context menu, delete and forget alert
 dialogs), native picker/PNG failures, file-system write failure, destructive forget
 section for a shell-managed gateway, shared focus rings not staged twice on every
-control, and the pointer hover-rest row for tooltips (the same tooltips are captured
-through keyboard focus).
+control. Pointer-hover tooltips are captured in `18-row-hover`; the endpoint and
+settings-info tooltips use the keyboard-focus path in `21` and `24`.
