@@ -41,8 +41,8 @@ test("sessions group by attention and search narrows the list", async () => {
   await app.type("label:Search sessions", "Beta");
   expect(text()).toContain("RESULTS");
   expect(text()).toContain("Beta build");
-  expect(text()).not.toContain("Alpha needs you");
-  expect(text()).not.toContain("Gamma notes");
+  expect(app.shows("label:Open Alpha needs you, Unread")).toBe(false);
+  expect(app.shows("label:Open Gamma notes")).toBe(false);
 
   await app.type("label:Search sessions", "missing");
   expect(text()).toContain("No matching chats");

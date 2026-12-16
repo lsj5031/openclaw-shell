@@ -55,7 +55,7 @@ export function focusRingClass(
   o?: FocusRingClassOptions,
 ): string {
   const ring = activeRing(o?.values);
-  const tone = o?.tone ?? "ring";
+  const tone = o?.tone ?? "brand";
   const offset = ringOffset(ring, o);
   const focusOffset = ring.style === "double" ? offset + RING_SEPARATOR : offset;
   const prefix = o?.rest ? "" : `${state}:`;

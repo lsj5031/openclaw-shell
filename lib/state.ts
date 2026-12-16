@@ -262,6 +262,13 @@ export function forgetGateway(): void {
 }
 
 /** Re-read the companion profile or a gateway this shell saved earlier. */
+/** Stop a connect attempt and stay on the setup card with the typed values. */
+export function cancelConnect(): void {
+  cancelSetup?.();
+  setupBusy.set(false);
+  setupDetail.set("");
+}
+
 export function retryProfile(): void {
   const previous = setupOpen() ? profile() : null;
   cancelSetup?.();

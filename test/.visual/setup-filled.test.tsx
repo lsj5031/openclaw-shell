@@ -1,10 +1,10 @@
 // The setup card with a gateway typed in: the fields filled, Connect enabled.
 import { test } from "nsh/test";
-import { openApp, shot } from "./lib";
+import { openApp, openChangeGateway, shot } from "./lib";
 
 test("the setup card filled in", async () => {
   const app = await openApp();
-  await app.waitFor("text:Connect to your gateway", { timeout: 30_000 });
+  await openChangeGateway(app);
   await app.type("label:Gateway address", "wss://gateway.example.com:18789");
   await app.type("label:Gateway token", "demo-token");
   await app.type("label:Gateway name", "Home gateway");

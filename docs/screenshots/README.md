@@ -7,11 +7,12 @@ scripts/visual.sh
 ```
 
 It starts a dark demo window (`tests/VisualConsoleFixture.tsx`, port 8797), then a
-light one (`tests/VisualConsoleLight.tsx`, port 8799), and runs all 24 console flows
+light one (`tests/VisualConsoleLight.tsx`, port 8799), and runs all 29 console flows
 in `test/.visual/` against both. It then starts a dark first-run window
 (`tests/VisualSetupFixture.tsx`, port 8798) and a light one
 (`tests/VisualSetupLight.tsx`, port 8800) with an empty `%APPDATA%`, and runs the
-six setup flows against both. That is 30 sets × 4 = 120 pictures, from 60 flow runs.
+first-run flow (`04-first-run`) against both. That is 30 sets × 4 = 120 pictures,
+from 60 flow runs.
 Each flow writes two pictures per window: 1440 x 900 points (2880 x 1800 pixels at
 2x) and the app's narrow 760 x 520 (1520 x 1040 at 2x).
 
@@ -36,43 +37,45 @@ The four README pictures keep their names, so `README.md` needs no change:
 The full set, in product-demo order:
 
 ```text
-01-console              app at rest, empty Scratchpad pane, sidebar with "Show 2 more"
-02-running-session      Packaging mid-run, "Responding", streamed reply and Stop
-03-settings             the settings sheet below the title bar: connection, remote commands, shell access
-04-first-run            clean machine's first-run card (no saved profile)
-05-session              Window tour transcript: day divider, markdown, list markers, chips in reserved bands
-06-rich-content         fenced tsx code block with copy, and build.zip card with Download (secondary) and Copy (ghost)
-07-search-empty         search with no match: artwork, "No matching chats" and Reset filter
-08-sidebar-collapsed    the sidebar hidden, transcript full width
-09-composer-draft       a draft in the focused composer, Send enabled
-10-hover-send           the pointer over the enabled Send button
-11-setup-change         setup reached from Settings, with Use saved gateway
-12-setup-filled         address, token and name typed, Connect enabled
-13-setup-plaintext      ws:// address asks for the unencrypted-host consent
-14-setup-error          Connect with no token: the destructive validation box
-15-search-match         search with matches: Results heading and highlighted term
-16-more-sessions        recent sessions expanded with Show more
-17-sort-oldest          recent chats sorted oldest first
-18-row-hover            a session row under the pointer: hover wash only and preview-only tooltip beside the row
-19-focus-ring           keyboard focus on a session row: ring and preview-only tooltip (narrow flips it above the row)
+01-console              app at rest, empty Scratchpad pane with session header, sidebar with "Show 2 more"
+02-running-session      Packaging mid-run: progress bar, Waiting for the reply…, inline caret and Stop
+03-settings             settings drawer below the title bar, whole-window scrim, scrolling body, one-line switch descriptions
+04-first-run            clean machine's first-run card (no saved profile, no saved-gateway action)
+05-session              Window tour transcript with session header: day divider, markdown, list markers, scroll chips
+06-rich-content         fenced tsx code block with copy, and build.zip card with matching labelled Download and Copy buttons
+07-search-empty         search with no match: one brand field ring, artwork, "No matching chats" and Reset filter
+08-sidebar-collapsed    sidebar hidden, Window tour header and transcript full width
+09-composer-draft       Scratchpad header, light hint, draft in the focused composer, Send enabled
+10-hover-send           the pointer over the enabled Send button: lighter primary hover face
+11-setup-change         setup reached from Settings, saved-profile subtitle and Use saved gateway
+12-setup-filled         address, token and name typed on saved profile; neutral filled fields, focused Name ring
+13-setup-plaintext      ws:// address asks for the unencrypted-host consent; switch on (brand track, knob right) above Connect
+14-setup-error          Connect with no token: inline error under the token field, no far band
+15-search-match         search with matches: matching "Build" in brand ink, the rest in foreground ink
+16-more-sessions        recent sessions expanded with Keyboard audit revealed and Show less visible
+17-sort-oldest          labelled Oldest sort button with its arrow; recent chats sorted oldest first
+18-row-hover            a session row under the pointer: hover wash and titled preview tooltip beside the row (narrow flips above)
+19-focus-ring           keyboard focus on a session row: 2px brand inset ring and titled preview tooltip (narrow flips above)
 20-message-copy-hover   the message copy control under the pointer, beside the assistant name
-21-tooltip-status       keyboard focus on the status label: endpoint tooltip
-22-settings-hover       the Change gateway button under the pointer, with its visible hover face
-23-settings-focus       keyboard focus ring on Close settings
-24-tooltip-info         keyboard focus on the thinking info trigger: one-line tooltip below the trigger, inside the sheet
-25-image                an inline PNG in the transcript with its file actions
-26-image-viewer         the image viewer open, the picture fitted inside its dialog card
-27-image-viewer-hover   the image viewer close control under the pointer
-28-approval             gateway execution approval card and the approval row
-29-setup-hover          the Connect button under the pointer
-30-setup-busy           Connecting…: disabled fields and disabled Connect, the button carrying the busy state
+21-tooltip-status       keyboard focus on the status label: endpoint tooltip to the right in the title bar
+22-settings-hover       the Change gateway button under the pointer, visible hover face, whole-window scrim
+23-settings-focus       keyboard focus ring on Close settings (28pt target plus slop)
+24-tooltip-info         keyboard focus on the thinking info trigger: tooltip above the row inside the drawer, clear of switch and Connection
+25-image                an inline PNG in the transcript with matching labelled Download and Copy buttons
+26-image-viewer         the viewer open as one frame, image fitted at both widths, whole-window scrim, 28pt close target
+27-image-viewer-hover   the image viewer close control under the pointer, larger hit area
+28-approval             neutral approval card with warning border, Deny focused with brand ring, Allow once, no duplicate badge
+29-setup-hover          saved-profile setup filled with enabled primary hover on Connect, neutral rest fields, Name ring
+30-setup-busy           Connecting…: progress bar, Cancel and use saved gateway, disabled fields keeping real values in normal ink
 ```
 
 `04-first-run.png` is the card of a window with **no saved profile**, so it needs a
-window of its own. `11-setup-change.png` is the setup card reached by **Change
-gateway**; it keeps the saved profile and its Use saved gateway button, so it runs in the console
-window and is not the first-run picture. `29-setup-hover.png` and
-`30-setup-busy.png` run in the first-run window.
+window of its own. `11-setup-change.png`, `12-setup-filled.png`,
+`13-setup-plaintext.png`, `14-setup-error.png`, `29-setup-hover.png` and
+`30-setup-busy.png` are the setup card reached by **Change gateway** in the console
+window: they keep the saved profile and its subtitle and action set, so every
+setup-card picture except the first run is the same saved-profile case. `30` uses
+the scripted socket handshake held open for `wss://gateway.example.com:18789`.
 
 The fixture pins its appearance before it mounts. The dark and light pictures are
 separate windows for that reason: a runtime `setColorScheme` cannot change a pinned
@@ -112,14 +115,15 @@ carries an inline PNG (`toolbar-preview.png`); `25-image` shows it in the transc
 and `26`/`27` show the viewer. Opening "Scratchpad" in `28-approval` makes the
 scripted gateway emit one `exec.approval.requested` event for "Keyboard audit", so
 the attention row and the approval card appear without affecting the earlier
-pictures. In the first-run window, the fixture holds the socket handshake open for
-`wss://gateway.example.com:18789` so `30-setup-busy` can photograph the real
-Connecting… state.
+pictures; the approval card focuses **Deny** with a visible brand ring, giving the
+keyboard path (Enter denies, Tab reaches Allow once). The scripted socket holds the
+handshake open for `wss://gateway.example.com:18789` so `30-setup-busy` can
+photograph the real Connecting… state.
 
 The flows run in one window, so `openApp` resets the previous flow's search, draft,
-sidebar (expands it), sort order, open viewer and setup fields before it builds the next state,
-and `openChat` presses a row again if the first press only dismissed a focused
-row's tooltip.
+sidebar (expands it), sort order, open viewer and setup card (pressing **Use saved
+gateway** to leave setup) before it builds the next state, and `openChat` presses a
+row again if the first press only dismissed a focused row's tooltip.
 Without that reset, the search from `07-search-empty` hides every row from the next
 flow (the reset presses the search field's Clear search button), the sort from
 `17-sort-oldest` reorders later pictures, and the setup error from `14-setup-error`
@@ -128,10 +132,10 @@ would stay on the next setup card (the card clears it on any field change too).
 so 08 captures the toggle at rest rather than with its hover box.
 
 The pointer-hover tooltip is captured in `18-row-hover` at both widths: the pointer
-rests on Window tour and its preview-only tooltip opens beside the row, to the right;
-near the bottom of the list the tooltip flips above the row so it never covers the
-composer (the row title stays in the row, never in the tooltip). The
-endpoint and settings-info tooltips use the keyboard-focus path (`21`, `24`); the
-status label is focusable so its endpoint tooltip is reachable from the keyboard, and
-the settings info tooltip opens below its trigger inside the sheet. Every manual cell
-has a one-line reason in `docs/ui-checklist.md` and `docs/ui-review.md`.
+rests on Window tour and its tooltip (session name heading above the preview) opens
+beside the row, to the right; near the bottom of the list the tooltip flips above the
+row so it never covers the composer. The endpoint and settings-info tooltips use the
+keyboard-focus path (`21`, `24`); the status label is focusable so its endpoint
+tooltip reaches the right in the title bar, and the settings info tooltip opens above
+its row inside the drawer, clear of Show thinking, its switch and Connection. Every
+manual cell has a one-line reason in `docs/ui-checklist.md` and `docs/ui-review.md`.

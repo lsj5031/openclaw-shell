@@ -77,7 +77,10 @@ Each image shows as a chip you can remove. The draft text and its images stay
 with that chat when you switch chats or reopen the window.
 
 **Approvals.** When the gateway asks to run an action, a card above the composer
-shows the details with **Deny** and **Allow once**.
+shows the details with **Deny** and **Allow once**. Keyboard focus moves to
+**Deny** when the card appears: press **Tab** to reach **Allow once**, then **Enter**
+to confirm. In Settings, the two command switches each say what they allow in one
+line.
 
 **The tray icon.** A click opens a small panel with the state of the chat
 connection and of the node, the buttons **Open chat** and **Restart node** (or

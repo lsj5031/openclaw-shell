@@ -243,7 +243,7 @@ export function SheetContent(props: SheetContentProps) {
       onClose={ctx.onClose}
       onCancel={ctx.onCancel}
       backdropClass={joinClass(lookClasses(backdrop()).class, props.backdropClass)}
-      backdropStyle={props.topInset ? [{ top: props.topInset }, props.backdropStyle ?? null] : props.backdropStyle}
+      backdropStyle={props.backdropStyle}
       popupClass={panelClass()}
       popupStyle={[panel().rest, props.topInset ? { top: props.topInset } : null, props.popupStyle ?? null]}
     >

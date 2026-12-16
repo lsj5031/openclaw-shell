@@ -63,6 +63,20 @@ test("a first run with no saved profile opens the card without a warning", async
   expect(app.texts()).not.toContain("OpenClaw profile not found. Start the OpenClaw desktop app once, finish pairing, then reopen OpenClaw Shell.");
 });
 
+test("a first run can cancel a connect attempt and keeps its typed values", async () => {
+  const app = await openFixture("");
+  await app.type(address, "wss://first-run.example.invalid:18789");
+  await app.type(token, "fixture-secret");
+  await app.press(connect);
+  await app.waitFor("text:Cancel", { timeout: 3000 });
+  expect(app.texts()).toContain("Connecting…");
+  await app.press("text:Cancel");
+  await app.waitFor(connect, { timeout: 3000 });
+  expect(app.value(address)).toBe("wss://first-run.example.invalid:18789");
+  expect(app.value(token)).toBe("fixture-secret");
+  expect(app.shows("text:Cancel")).toBe(false);
+});
+
 test("plaintext consent follows the hostname and an explicit off overrides stored consent", async () => {
   const app = await openFixture();
   await app.press("text:Toggle setup");

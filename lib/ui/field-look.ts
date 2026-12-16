@@ -328,8 +328,8 @@ export function keyboardAppearance(): KeyboardAppearance {
  * `class` after it restyles the ink.
  */
 export function fieldTextClass(o?: FieldTextOptions): string {
-  const ink = o?.disabled && feedback.disabled.replaceFace ? feedback.disabled.ink : null;
-  return inkClass(ink ?? colors.foreground);
+  // Disabled fields keep their real values in normal text ink; only the placeholder is faint.
+  return inkClass(colors.foreground);
 }
 
 /**

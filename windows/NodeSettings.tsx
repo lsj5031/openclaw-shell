@@ -28,12 +28,12 @@ export function NodeSettings(props: { open: boolean }) {
           checked={config().allowAllCommands}
           onCheckedChange={(checked) => {
             const saved = patchConfig({ allowAllCommands: checked });
-            error.set(saved ? "" : "Couldn’t save the remote commands setting.");
+            error.set(saved ? "" : "Could not save the remote commands setting.");
           }}
         />
       </View>
       <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-        Any paired gateway can run commands as your Windows user. Enable only for gateways you trust.
+        Paired gateways can run commands on this PC.
       </Text>
       <View style={{ ...switchRow, marginTop: 8 }}>
         <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Run shell commands</Text>
@@ -42,10 +42,13 @@ export function NodeSettings(props: { open: boolean }) {
           checked={config().allowShellInterpreters}
           onCheckedChange={(checked) => {
             const saved = patchConfig({ allowShellInterpreters: checked });
-            error.set(saved ? "" : "Couldn’t save the shell commands setting.");
+            error.set(saved ? "" : "Could not save the shell commands setting.");
           }}
         />
       </View>
+      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
+        Also allow cmd, PowerShell, or bash.
+      </Text>
       <If when={!!error()}>
         <Text style={{ fontSize: 11, color: colors.destructive }}>{error()}</Text>
       </If>

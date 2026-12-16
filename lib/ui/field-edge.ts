@@ -183,11 +183,10 @@ export function fieldFocusTone(field: FieldLook, invalid = false): string {
  * A field whose focus is its brand outline (`field.focus.color: brand`): two control strokes wide,
  * one stroke inside the edge, both read from `stroke.control` rather than written as a number.
  */
-const brandFocus = (): FocusRingValues => ({
-  style: "outline",
-  width: 2 * stroke.control,
-  offset: -stroke.control,
-});
+const brandFocus = (): FocusRingValues => {
+  const ring = activeSpec().feedback.focus;
+  return { style: "outline", width: ring.width, offset: ring.offset };
+};
 
 /** A composite field's keyboard ring: one clean brand outline inside its edge, not the double ring. */
 export function fieldFocusRing(): ViewStyle {
@@ -215,7 +214,6 @@ export function fieldFocusEdge(field: FieldLook, tone: string): ViewStyle {
       outlineWidth: ring.width,
       outlineOffset: ring.offset,
       outlineColor: tone,
-      ...(look.width > 0 ? { borderColor: tone } : {}),
     };
   }
   const ring = feedback.focusRing({ ink: tone });

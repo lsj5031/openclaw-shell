@@ -1,10 +1,10 @@
 // The setup card with Connect enabled under the pointer.
 import { test } from "nsh/test";
-import { openApp, shot } from "./lib";
+import { openApp, openChangeGateway, shot } from "./lib";
 
 test("the setup Connect button under the pointer", async () => {
   const app = await openApp();
-  await app.waitFor("text:Connect to your gateway", { timeout: 30_000 });
+  await openChangeGateway(app);
   await app.type("label:Gateway address", "wss://gateway.example.com:18789");
   await app.type("label:Gateway token", "demo-token");
   await app.type("label:Gateway name", "Home gateway");

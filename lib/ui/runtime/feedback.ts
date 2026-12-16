@@ -189,7 +189,7 @@ export const feedback = {
   focusRing(o?: FocusRingOptions): ViewStyle {
     const stated = activeSpec().feedback.focus;
     const f = o?.values ?? stated;
-    const ring = o?.ink ?? colors.ring;
+    const ring = o?.ink ?? colors.brand;
     // Inside the node the ring is its own width away from the edge, negated; otherwise the
     // caller's offset, then the theme's.
     const offset = o?.inset ? -f.width : (o?.offset ?? f.offset);

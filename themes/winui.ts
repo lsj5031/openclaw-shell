@@ -41,7 +41,7 @@ export const winui = defineTheme({
   extends: base,
   tokens: {
     radius: { control: 4, container: 8, modal: 8, curve: "circular" },
-    fixed: { scrim: "oklch(0 0 0 / 0.302)" },
+    fixed: { scrim: "oklch(0 0 0 / 0.45)" },
     light: {
       background: "oklch(0.96415 0 0)",
       card: "oklch(0.98809 0 0)",
@@ -243,10 +243,12 @@ export const winui = defineTheme({
     accent: {
       shadow: null,
       light: {
+        background: "primary",
         border: "oklch(0.52768 0.14982 252.341)",
         borderBottom: "oklch(0.34485 0.10621 252.962)",
       },
       dark: {
+        background: "primary",
         border: "oklch(0.81732 0.11439 230)",
         borderBottom: "oklch(0.7208 0.10826 230.667)",
       },
@@ -267,6 +269,8 @@ export const winui = defineTheme({
   },
   feedback: {
     hover: {
+      // WCAG: a filled primary control steps visibly on hover (16% away from its rest face).
+      faceOpacity: 0.84,
       fill: { light: "oklch(0.97315 0 0)", dark: "oklch(0.31714 0 0)" },
       surface: {
         shadow: null,
@@ -312,8 +316,10 @@ export const winui = defineTheme({
       },
     },
     focus: {
-      style: "double",
+      // One focus ring everywhere: a single 2px brand outline inset inside the control.
+      style: "outline",
       width: 2,
+      offset: -2,
       innerColor: { light: "oklch(1 0 0)", dark: "oklch(0.14479 0 0)" },
     },
     disabled: {
@@ -372,7 +378,7 @@ export const winui = defineTheme({
       // light, 5.0:1 dark on the card) rather than the 1.3:1 hairline `line`.
       edge: { color: "input" },
       focus: {
-        line: true,
+        line: false,
         width: 2,
         ground: { light: "oklch(1 0 0)", dark: "oklch(0.235 0 0 / 0.702)" },
       },
@@ -460,11 +466,11 @@ export const winui = defineTheme({
   },
   meta: {
     overview:
-      "Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, double focus rings, and critically damped motion (83/167/250 ms, zeta >= 1, no press spring).",
+      "Windows 11 WinUI 3: crisp 4px control corners, bevel elevation strokes, layered Fluent 2 Acrylic (overlay, glass, inverse, modal) with backdrop blur, specular rim and acrylic noise grain, one 2px brand focus outline, and critically damped motion (83/167/250 ms, zeta >= 1, no press spring).",
     elevationNote:
       "WinUI 3 soft ambient elevation (`md`, `lg`, `xl`) and beveled 1px strokes on raised controls. `fluent-acrylic` layers: `overlay` regular blur 30 saturate 1.25 fallbackOpacity 0.85 (noise 0.04), `glass` thin blur 32 saturate 1.3 fallbackOpacity 0.78 (noise 0.045), `inverse` regular blur 24 saturate 1.2 fallbackOpacity 0.85 (noise 0.03), `modal` regular blur 24 saturate 1.15 fallbackOpacity 0.9 (noise 0.025). Each fallback opacity keeps reading text legible without the GPU. Motion uses critically damped snappy, smooth, and bouncy springs; press stays a color change.",
     dos: [
-      'Use `focus.style: "double"` (2px outer ring + 1px inner separator) and WinUI decelerate motion.',
+      'Use one `focus.style: "outline"` (2px brand ring inset in every control) and WinUI decelerate motion.',
     ],
     donts: ["Do not substitute continuous squircle corners for WinUI 3's circular corners."],
     // No pair is waived: the field edge takes `input` and the pressed accent its own accent ink, so

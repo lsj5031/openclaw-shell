@@ -5,13 +5,14 @@ import { Scroll, Text, View, announce, cleanup, effect, signal, type InputRef, t
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { Progress } from "../components/ui/progress";
 import { Switch } from "../components/ui/switch";
 import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/title-bar";
 import { gatewayHost, needsPlaintextConsent } from "../lib/gateway/setup";
 import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Logo } from "../lib/ui/logo-mark";
 import { enter } from "../lib/ui/enter";
-import { banner, config, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
+import { banner, cancelConnect, config, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
 import { colors, control, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
 import { fieldCorners, fieldDrawn } from "../lib/ui/field-edge";
 
@@ -82,11 +83,17 @@ export function Setup() {
     error.set("");
     retryProfile();
   };
+  const cancel = () => {
+    attempt++;
+    error.set("");
+    cancelConnect();
+  };
+  const tokenError = () => error() === "Enter the gateway token." && !token().trim() ? error() : "";
   // The button already says "Connecting…"; the banner only shows a more specific busy detail.
   const status = () =>
     setupBusy()
       ? setupDetail() && setupDetail() !== "Connecting to the gateway…" ? setupDetail() : ""
-      : error() || banner() || "";
+      : error() === "Enter the gateway token." ? "" : error() || banner() || "";
   effect(() => {
     const message = setupBusy() ? setupDetail() || "Connecting to the gateway…" : status();
     if (message) announce(message);
@@ -155,9 +162,13 @@ export function Setup() {
               disabled={setupBusy()}
               style={{ width: "100%" }}
             />
-            <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
-              Found in the gateway's setup output.
-            </Text>
+            <If when={!!tokenError()} else={
+              <Text style={{ fontSize: 11, color: colors.mutedForeground }}>
+                Found in the gateway's setup output.
+              </Text>
+            }>
+              <Text style={{ fontSize: 11, color: colors.destructive }}>{tokenError()}</Text>
+            </If>
           </View>
 
           <View style={field}>
@@ -199,11 +210,14 @@ export function Setup() {
             </View>
           </If>
 
+          <If when={setupBusy()}>
+            <Progress indeterminate height={3} style={{ width: "100%" }} />
+          </If>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
-            {/* A first run has no saved gateway to return to; a gateway change does. */}
-            <If when={!!profile()}>
-              <Button variant="secondary" onPress={retry}>
-                {setupBusy() ? "Cancel and use saved gateway" : "Use saved gateway"}
+            {/* A saved gateway can be used again; a first run can only cancel a connect attempt. */}
+            <If when={!!profile() || setupBusy()}>
+              <Button variant="secondary" onPress={setupBusy() ? (profile() ? retry : cancel) : retry}>
+                {setupBusy() ? (profile() ? "Cancel and use saved gateway" : "Cancel") : "Use saved gateway"}
               </Button>
             </If>
             <Button onPress={() => void connect()} disabled={setupBusy()}>
@@ -212,7 +226,7 @@ export function Setup() {
           </View>
 
           <Text style={{ fontSize: 11, lineHeight: 16, color: colors.mutedForeground }}>
-            After connecting, approve “OpenClaw Shell” in the gateway's device pairing view.
+            After connecting, approve "OpenClaw Shell" in the gateway's device pairing view.
           </Text>
         </View>
       </Scroll>

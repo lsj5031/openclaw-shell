@@ -115,6 +115,14 @@ export async function waitForWindowFocus(app: App, timeout = 8_000): Promise<voi
   throw new Error("visual: the demo window is not the foreground window; run scripts/focus-window.ps1");
 }
 
+/** Opens the setup card from Settings, keeping the saved demo gateway as the saved-profile case. */
+export async function openChangeGateway(app: App): Promise<void> {
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-content", { timeout: 30_000 });
+  await app.press("text:Change gateway");
+  await app.waitFor("text:Connect to your gateway", { timeout: 30_000 });
+}
+
 /** Opens one demo session and waits until its transcript is on screen. */
 export async function openChat(app: App, name: string, text: string): Promise<void> {
   for (let attempt = 0; attempt < 4; attempt++) {

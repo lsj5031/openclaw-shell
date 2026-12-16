@@ -21,15 +21,15 @@ test("a streaming reply updates across a midnight divider in a long transcript",
   });
   for (let sequence = 1; sequence <= 100; sequence++) {
     await app.press("label:Advance stream");
-    expect(app.texts()).toContain(`Live reply ${sequence}`);
+    expect(app.texts()).toContain(`Live reply ${sequence}▌`);
     expect(app.texts().filter((text) => text === "Today").length).toBe(1);
   }
   expect(app.texts()).toContain("History 999");
   await app.press("label:Sample history");
   expect(app.texts()).toContain("Settled block reads 0");
   await app.press("label:Backfill history");
-  const text = app.texts().filter((item) => ["Today", "Backfilled turn", "Live reply 100"].includes(item));
-  expect(text).toEqual(["Today", "Backfilled turn", "Live reply 100"]);
+  const text = app.texts().filter((item) => ["Today", "Backfilled turn", "Live reply 100▌"].includes(item));
+  expect(text).toEqual(["Today", "Backfilled turn", "Live reply 100▌"]);
   expect(Math.abs(geometry(app.texts()).gap) <= 16).toBe(true);
 });
 
