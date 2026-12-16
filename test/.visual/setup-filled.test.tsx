@@ -7,6 +7,7 @@ test("the setup card filled in", async () => {
   await openChangeGateway(app);
   await app.type("label:Gateway address", "wss://gateway.example.com:18789");
   await app.type("label:Gateway token", "demo-token");
+  await app.clear("label:Gateway name");
   await app.type("label:Gateway name", "Home gateway");
   await app.waitUntil(() => app.enabled("text:Connect"), { timeout: 30_000 });
   await shot(app, "12-setup-filled.png");

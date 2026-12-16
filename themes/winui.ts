@@ -53,8 +53,8 @@ export const winui = defineTheme({
       // WCAG: the 10-point "Thinking" label is normal text, so the faint grey reads 4.5:1 on the
       // page (4.96) and still sits above `muted-foreground` on the scale.
       faint: "oklch(0.52 0 0)",
-      primary: "oklch(0.49147 0.15959 254.594)",
-      "primary-foreground": "oklch(1 0 0)",
+      primary: "oklch(0.80403 0.12199 230.822)",
+      "primary-foreground": "oklch(0 0 0)",
       secondary: "oklch(0.98809 0 0)",
       accent: "oklch(0.93705 0 0)",
       brand: "oklch(0.38687 0.14996 259)",
@@ -62,8 +62,8 @@ export const winui = defineTheme({
       line: "oklch(0.89 0 0)",
       input: "oklch(0.62006 0 0)",
       ring: "oklch(0.21779 0 0)",
-      // One accent for both roles: info reads the primary fill.
-      info: "var(--primary)",
+      // Info stays a darker cyan so its text keeps 4.5:1 on the light page.
+      info: "oklch(0.48 0.115 230)",
       success: "oklch(0.50725 0.16489 142.658)",
       // WCAG: the status word is 12-point text on the inset header, and the approval
       // reason sits on a selected row's accent fill (4.93:1; it was 4.53).
@@ -244,8 +244,8 @@ export const winui = defineTheme({
       shadow: null,
       light: {
         background: "primary",
-        border: "oklch(0.52768 0.14982 252.341)",
-        borderBottom: "oklch(0.34485 0.10621 252.962)",
+        border: "oklch(0.81732 0.11439 230)",
+        borderBottom: "oklch(0.7208 0.10826 230.667)",
       },
       dark: {
         background: "primary",
@@ -258,7 +258,7 @@ export const winui = defineTheme({
       light: {
         background: "primary",
         gradient: null,
-        border: "oklch(0.52768 0.14982 252.341)",
+        border: "oklch(0.81732 0.11439 230)",
       },
       dark: {
         background: "primary",
@@ -270,7 +270,7 @@ export const winui = defineTheme({
   feedback: {
     hover: {
       // WCAG: a filled primary control steps visibly on hover (16% away from its rest face).
-      faceOpacity: 0.84,
+      faceOpacity: 0.72,
       fill: { light: "oklch(0.97315 0 0)", dark: "oklch(0.31714 0 0)" },
       surface: {
         shadow: null,
@@ -306,11 +306,11 @@ export const winui = defineTheme({
         // WCAG: the label keeps the accent's own white (light) or black (dark) at 4.5:1 while pressed;
         // WinUI's secondary on-tertiary pair read 2.95 and 3.10.
         background: {
-          light: "oklch(0.56 0.13223 250.006)",
+          light: "oklch(0.70029 0.10192 230.522)",
           dark: "oklch(0.70029 0.10192 230.522)",
         },
         foreground: {
-          light: "oklch(1 0 0)",
+          light: "oklch(0 0 0)",
           dark: "oklch(0 0 0)",
         },
       },
@@ -328,14 +328,14 @@ export const winui = defineTheme({
       surface: {
         shadow: null,
         light: {
-          background: "oklch(0.94912 0 0)",
-          foreground: "oklch(0.52 0 0)",
-          border: "var(--input)",
+          background: "oklch(0.90 0 0)",
+          foreground: "oklch(0.44 0 0)",
+          border: "oklch(0.82 0 0)",
         },
         dark: {
-          background: "oklch(0.28502 0 0)",
-          foreground: "oklch(0.68 0 0)",
-          border: "var(--input)",
+          background: "oklch(0.36 0 0)",
+          foreground: "oklch(0.78 0 0)",
+          border: "oklch(0.43 0 0)",
         },
       },
     },
@@ -363,8 +363,8 @@ export const winui = defineTheme({
   },
   controls: {
     button: {
-      secondary: { face: controlFill, edge: { surface: "raised" } },
-      outline: { face: controlFill, edge: { surface: "raised" } },
+      secondary: { face: controlFill, edge: { color: "input" } },
+      outline: { face: controlFill, edge: { color: "input" } },
       destructive: { edge: "none" },
     },
     field: {
@@ -411,22 +411,25 @@ export const winui = defineTheme({
     },
     switch: {
       track: { pointer: [40, 20], touch: [44, 22] },
+      trackOffFace: { light: "oklch(0.72 0 0)", dark: "oklch(0.56 0 0)" },
       small: {
         track: { pointer: [32, 16], touch: [36, 18] },
         knob: { pointer: 10, touch: 12 },
       },
-      edge: { on: 0, color: "input" },
+      edge: { off: 0, on: 0, color: "input" },
       knob: {
         size: { pointer: 12, touch: 14 },
         // `ToggleSwitch_themeresources.xaml`: the knob is 12, 14 under the pointer, 17 × 14 pressed.
         hover: { pointer: 14, touch: 16 },
         pressed: { pointer: [17, 14], touch: [20, 16] },
-        background: { light: "muted-foreground", dark: "muted-foreground" },
+        // One knob colour in both states: the fill's own ink reads on grey and on the accent.
+        background: "primary-foreground",
         gradient: null,
         border: "transparent",
         shadow: null,
         checkedBackground: "primary-foreground",
         checkedBorder: "transparent",
+        checkedGradient: null,
       },
     },
     rail: {

@@ -701,9 +701,10 @@ function iconButtonStyles(o: IconButtonLookOptions = {}) {
         ...(raised() && !selected ? secondaryStyle() : {}),
         ...(selected
           ? {
+              ...control("button").selected.style,
+              borderWidth: 0,
               borderColor: "transparent",
               boxShadow: "none",
-              ...control("button").selected.style,
               ...(raised() ? {} : { backgroundColor: tints.brand }),
             }
           : {}),

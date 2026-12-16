@@ -38,20 +38,21 @@ test("setup hides chat with a retained profile and can cancel pairing or show re
   expect(app.count("label:Message OpenClaw")).toBe(0);
   expect(app.count("label:Settings")).toBe(0);
   expect(app.shows(address)).toBe(true);
-  await app.type(address, `ws://${storedHost}:18789`);
+  await app.type(address, `wss://${storedHost}:18789`);
   await app.type(token, "fixture-secret");
   await app.press(connect);
   expect(app.texts()).toContain(pairing);
   expect(app.enabled(address)).toBe(false);
   expect(app.enabled("text:Connecting…")).toBe(false);
-  expect(app.enabled("text:Cancel and use saved gateway")).toBe(true);
+  expect(app.enabled("text:Cancel")).toBe(true);
+  expect(app.enabled("text:Use saved gateway")).toBe(true);
   await app.press("text:Deny pairing");
   expect(app.texts()).toContain("pairing denied");
   expect(app.texts()).not.toContain(pairing);
   expect(app.enabled(connect)).toBe(true);
   await app.press(connect);
   expect(app.texts()).toContain(pairing);
-  await app.press("text:Cancel and use saved gateway");
+  await app.press("text:Use saved gateway");
   expect(app.count("label:Message OpenClaw")).toBe(1);
   expect(app.shows(address)).toBe(false);
 });
@@ -77,27 +78,32 @@ test("a first run can cancel a connect attempt and keeps its typed values", asyn
   expect(app.shows("text:Cancel")).toBe(false);
 });
 
-test("plaintext consent follows the hostname and an explicit off overrides stored consent", async () => {
+test("plaintext consent starts off despite saved consent and names its consequence when on", async () => {
+  const consequence = "The token and messages travel unencrypted on this network.";
   const app = await openFixture();
   await app.press("text:Toggle setup");
   await app.type(token, "fixture-secret");
   await app.type(address, `ws://${storedHost}:18789`);
-  await app.press(storedConsent);
+  expect(app.texts()).not.toContain(consequence);
   await app.press(connect);
   expect(app.texts()).toContain(`${storedHost} is not loopback and the plaintext connection is not allowed yet.`);
+  await app.press(storedConsent);
+  expect(app.texts()).toContain(consequence);
 
   await app.clear(address);
   await app.type(address, `ws://${otherHost}:18789`);
+  expect(app.texts()).not.toContain(consequence);
   await app.press(otherConsent);
+  expect(app.texts()).toContain(consequence);
   await app.clear(address);
   await app.type(address, `ws://${storedHost}:9999`);
-  await app.press(connect);
-  expect(app.texts()).toContain(`${storedHost} is not loopback and the plaintext connection is not allowed yet.`);
+  expect(app.texts()).toContain(consequence);
 
   await app.clear(address);
   await app.type(address, "wss://secured.example.invalid");
   expect(app.shows(storedConsent)).toBe(false);
   expect(app.shows(otherConsent)).toBe(false);
+  expect(app.texts()).not.toContain(consequence);
   await app.clear(address);
   await app.type(address, "ws://127.0.0.1:18789");
   expect(app.shows("label:Allow unencrypted ws:// for 127.0.0.1")).toBe(false);

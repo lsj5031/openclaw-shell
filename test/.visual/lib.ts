@@ -37,7 +37,7 @@ const NARROW = { width: 760, height: 520 } as const;
  * `scripts/visual.sh`. The same file also works on its own with
  * `nsh test test/.visual/<flow>.test.tsx --target windows`.
  */
-export async function openApp(): Promise<App> {
+export async function openApp(options: { simple?: boolean } = {}): Promise<App> {
   let app: App;
   try {
     app = await open(ENTRY);
@@ -48,6 +48,7 @@ export async function openApp(): Promise<App> {
   await app.waitFor("text:OpenClaw Shell", { timeout: 120_000 });
   await app.setViewport(NORMAL.width, NORMAL.height);
   await settle(app);
+  if (options.simple) return app;
   await closeSettings(app);
   if (app.shows("label:Close image viewer")) {
     await app.press("label:Close image viewer");
@@ -55,7 +56,13 @@ export async function openApp(): Promise<App> {
     await settle(app);
   }
   // The flows share one window: leave the previous flow's search, draft, sidebar
-  // and setup behind before the next state is built.
+  // and setup behind before the next state is built. The fixture restores the
+  // scripted demo profile (saved name and URL) instead of re-reading real state.
+  if (app.shows("label:Gateway address")) {
+    await app.press("label:Visual reset");
+    await app.waitUntil(() => !app.shows("label:Gateway address"), { timeout: 10_000 });
+    await settle(app);
+  }
   if (app.shows("text:Use saved gateway")) {
     await app.press("text:Use saved gateway");
     await settle(app);

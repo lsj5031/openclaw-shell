@@ -5,14 +5,13 @@ import { Scroll, Text, View, announce, cleanup, effect, signal, type InputRef, t
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { Progress } from "../components/ui/progress";
 import { Switch } from "../components/ui/switch";
 import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/title-bar";
 import { gatewayHost, needsPlaintextConsent } from "../lib/gateway/setup";
 import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Logo } from "../lib/ui/logo-mark";
 import { enter } from "../lib/ui/enter";
-import { banner, cancelConnect, config, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
+import { banner, cancelConnect, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
 import { colors, control, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
 import { fieldCorners, fieldDrawn } from "../lib/ui/field-edge";
 
@@ -40,7 +39,7 @@ function labelStyle(): TextStyle {
 export function Setup() {
   const url = signal("");
   const token = signal("");
-  const name = signal("");
+  const name = signal(profile()?.friendlyName ?? "");
   const plaintextOverrides = signal(new Map<string, boolean>());
   const error = signal("");
   let addressField: InputRef | undefined;
@@ -48,9 +47,10 @@ export function Setup() {
   const rootEnter = enter("fadeIn");
   const cardEnter = enter("fadeInUp", 40);
   const plaintextHost = () => needsPlaintextConsent(url()) ? gatewayHost(url()) : null;
+  // Plaintext is opt-in for each attempt: saved consent never turns the switch on by itself.
   const allowsPlaintext = () => {
     const host = plaintextHost();
-    return host !== null && (plaintextOverrides().get(host) ?? config().allowPlaintext.includes(host));
+    return host !== null && (plaintextOverrides().get(host) ?? false);
   };
   let attempt = 0;
   cleanup(() => { attempt++; });
@@ -185,19 +185,26 @@ export function Setup() {
           </View>
 
           <If when={!!plaintextHost()}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 34, paddingHorizontal: 4 }}>
-              <Text style={{ flexShrink: 1, fontSize: 12, color: colors.foreground }}>
-                Allow unencrypted ws:// for {plaintextHost()}
-              </Text>
-              <Switch
-                accessibilityLabel={`Allow unencrypted ws:// for ${plaintextHost()}`}
-                checked={allowsPlaintext()}
-                disabled={setupBusy()}
-                onCheckedChange={(checked) => {
-                  const host = plaintextHost();
-                  if (host) plaintextOverrides.update((current) => new Map(current).set(host, checked));
-                }}
-              />
+            <View style={{ gap: 4 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 34, paddingHorizontal: 4 }}>
+                <Text style={{ flexShrink: 1, fontSize: 12, color: colors.foreground }}>
+                  Allow unencrypted ws:// for {plaintextHost()}
+                </Text>
+                <Switch
+                  accessibilityLabel={`Allow unencrypted ws:// for ${plaintextHost()}`}
+                  checked={allowsPlaintext()}
+                  disabled={setupBusy()}
+                  onCheckedChange={(checked) => {
+                    const host = plaintextHost();
+                    if (host) plaintextOverrides.update((current) => new Map(current).set(host, checked));
+                  }}
+                />
+              </View>
+              <If when={allowsPlaintext()}>
+                <Text style={{ paddingHorizontal: 4, fontSize: 11, lineHeight: 16, color: colors.mutedForeground }}>
+                  The token and messages travel unencrypted on this network.
+                </Text>
+              </If>
             </View>
           </If>
 
@@ -210,14 +217,15 @@ export function Setup() {
             </View>
           </If>
 
-          <If when={setupBusy()}>
-            <Progress indeterminate height={3} style={{ width: "100%" }} />
-          </If>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
-            {/* A saved gateway can be used again; a first run can only cancel a connect attempt. */}
             <If when={!!profile() || setupBusy()}>
-              <Button variant="secondary" onPress={setupBusy() ? (profile() ? retry : cancel) : retry}>
-                {setupBusy() ? (profile() ? "Cancel and use saved gateway" : "Cancel") : "Use saved gateway"}
+              <Button variant="secondary" onPress={setupBusy() ? cancel : retry}>
+                Cancel
+              </Button>
+            </If>
+            <If when={!!profile()}>
+              <Button variant="secondary" onPress={retry}>
+                Use saved gateway
               </Button>
             </If>
             <Button onPress={() => void connect()} disabled={setupBusy()}>

@@ -13,7 +13,7 @@ import type {
 // A conversation that scrolls and keeps up with it: new turns follow the newest message while the
 // reader is at the end, and stay where they are when the reader has scrolled up. The viewport is
 // `nsh`'s virtualized `List`, so only the turns near the screen exist, however long it grows.
-import { cleanup, context, List, signal, split, View } from "nsh";
+import { cleanup, context, List, signal, split, View, windowSize } from "nsh";
 
 import { CAPSULE_RADIUS, colors, controlHeight, follow, motion, stroke, surfaceShadow } from "../../lib/ui/theme";
 import {
@@ -295,18 +295,19 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
   ]);
   const variant = () => props.variant ?? "secondary";
   const size = () => props.size ?? "sm";
+  const compact = () => windowSize().width < 850;
   const label =
     props.accessibilityLabel ?? (direction() === "end" ? "Scroll to end" : "Scroll to start");
   return (
     <View
       accessibilityElementsHidden={!away()}
       importantForAccessibility={away() ? "auto" : "no-hide-descendants"}
-      style={messageScrollerLook.slot(direction())}
+      style={messageScrollerLook.slot(direction(), compact())}
     >
       <View style={{ pointerEvents: "box-none", opacity: slide }}>
         <If when={away()}>
         {/* The face is opaque so a day divider or line under the floating chip cannot bleed through. */}
-        <View style={messageScrollerLook.buttonFace}>
+        <View style={compact() ? messageScrollerLook.edgeFace : messageScrollerLook.buttonFace}>
         <Button
           {...rest}
           variant={variant()}
@@ -319,14 +320,20 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
             else scroller?.scrollToStart({ animated: true });
             props.onPress?.();
           }}
-          style={[{ pointerEvents: away() ? "auto" : "none" }, props.style ?? null]}
+          style={[
+            { pointerEvents: away() ? "auto" : "none" },
+            compact() ? messageScrollerLook.edgeButton : null,
+            props.style ?? null,
+          ]}
         >
-          {props.children ?? (
-            <Icon
-              icon={direction() === "end" ? ArrowDown : ArrowUp}
-              {...buttonGlyph(variant, { size })}
-            />
-          )}
+          {compact()
+            ? null
+            : props.children ?? (
+                <Icon
+                  icon={direction() === "end" ? ArrowDown : ArrowUp}
+                  {...buttonGlyph(variant, { size })}
+                />
+              )}
         </Button>
         </View>
         </If>
@@ -496,11 +503,14 @@ interface MessageScrollerLook {
   readonly item: ViewStyle;
   /** The room a button floats in (`MessageScrollerButton`): the width of the viewport, 16 points
    * from the edge it points past, its child in the middle. It takes no presses of its own. */
-  slot(direction: MessageScrollerDirection): ViewStyle;
+  slot(direction: MessageScrollerDirection, compact: boolean): ViewStyle;
   /** The button itself: raised, hidden until there is somewhere to go. */
   readonly button: ViewStyle;
   /** The opaque chip behind the button, so the content scrolling under it never shows through. */
   readonly buttonFace: ViewStyle;
+  /** A narrow view's edge handle, clear of the text column. */
+  readonly edgeFace: ViewStyle;
+  readonly edgeButton: ViewStyle;
 }
 
 /**
@@ -532,11 +542,12 @@ const messageScrollerLook: MessageScrollerLook = {
   get item(): ViewStyle {
     return { minWidth: 0, flexShrink: 0 };
   },
-  slot: (direction: MessageScrollerDirection): ViewStyle => ({
+  slot: (direction: MessageScrollerDirection, compact: boolean): ViewStyle => ({
     position: "absolute",
     left: 0,
     right: 0,
-    alignItems: "center",
+    alignItems: "flex-end",
+    paddingRight: compact ? 4 : buttonInset,
     pointerEvents: "box-none",
     zIndex: 10,
     ...(direction === "end" ? { bottom: buttonInset } : { top: buttonInset }),
@@ -551,6 +562,30 @@ const messageScrollerLook: MessageScrollerLook = {
       borderWidth: stroke.hairline,
       borderColor: colors.line,
       boxShadow: surfaceShadow("inverse") ?? "none",
+    };
+  },
+  get edgeFace(): ViewStyle {
+    return {
+      width: 10,
+      height: 44,
+      borderRadius: 5,
+      overflow: "hidden",
+      backgroundColor: colors.popover,
+      borderWidth: stroke.hairline,
+      borderColor: colors.line,
+      boxShadow: surfaceShadow("inverse") ?? "none",
+    };
+  },
+  get edgeButton(): ViewStyle {
+    return {
+      width: 10,
+      height: 44,
+      minHeight: 0,
+      paddingHorizontal: 0,
+      paddingVertical: 0,
+      borderRadius: 5,
+      borderWidth: 0,
+      backgroundColor: colors.popover,
     };
   },
 };

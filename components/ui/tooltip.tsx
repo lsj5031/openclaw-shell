@@ -10,7 +10,7 @@ import {
   type TooltipProps as BaseTooltipProps,
 } from "nsh/base";
 
-import { alpha, colors, font, rounded, shape, surface, surfaceBorderWidth } from "../../lib/ui/theme";
+import { alpha, colors, font, surface } from "../../lib/ui/theme";
 import { Button, type ButtonProps } from "./button";
 import { type PopupAlign, type PopupPositioning, type PopupSide } from "../../lib/ui/popup";
 import {
@@ -20,7 +20,6 @@ import {
   type Slot,
   type ChangeDetails,
 } from "../../lib/ui/state";
-import { MaterialLayer } from "../../lib/ui/surface";
 import { AsText, joinClass, lookClasses } from "../../lib/ui/utils";
 
 /** Why a tooltip closed (`onOpenChange`'s `details.reason`): `nsh/base`'s `OpenChangeReason`, under this part's name. */
@@ -97,6 +96,8 @@ export type TooltipContentProps = Omit<
   PopupPositioning & {
     /** More than a line: a column with more padding. */
     rich?: boolean;
+    /** Draw a small caret pointing at the trigger. */
+    arrow?: boolean;
     /** A shortcut shown muted beside the label (under it in `rich`). */
     shortcut?: string;
     /** A heading above the content, in `rich`'s column. */
@@ -256,20 +257,10 @@ function tooltipLook(o?: TooltipLookOptions) {
   return {
     class: o?.rich
       ? "gap-2 rounded-(--radius-lg) p-2.5"
-      : "flex-row items-center gap-2 rounded-(--radius-md) px-2 py-1",
+      : "flex-row items-center gap-1 rounded-(--radius-md) px-2 py-0.5",
     style: {
-      // A solid ground keeps the bubble readable where it lies over text.
-      get backgroundColor() {
-        return colors.popover;
-      },
       get boxShadow() {
         return surface("inverse").style.boxShadow ?? "none";
-      },
-      get backdropFilter() {
-        return (surface("inverse").style as { backdropFilter?: string }).backdropFilter;
-      },
-      get glassEffect() {
-        return surface("inverse").style.glassEffect;
       },
     } satisfies ViewStyle,
   };
@@ -280,13 +271,10 @@ function tooltipLook(o?: TooltipLookOptions) {
  * which the bubble's text inherits. Read it where the bubble is drawn, so it follows the theme.
  */
 function bubbleColors(): string {
-  const look = surface("inverse");
-  const edge = look.style.borderColor;
   return lookClasses({
-    backgroundColor: look.style.backgroundColor,
-    borderColor: edge,
-    borderWidth: surfaceBorderWidth(typeof edge === "string" ? edge : undefined),
-    color: look.ink,
+    backgroundColor: colors.foreground,
+    borderWidth: 0,
+    color: colors.background,
   }).class;
 }
 
@@ -308,7 +296,7 @@ function tooltipTitle(): TextStyle {
  * 72%, so the label stays the one the eye lands on.
  */
 function noteInk(): string {
-  return lookClasses({ color: alpha(surface("inverse").ink, noteShare) }).class;
+  return lookClasses({ color: alpha(colors.background, noteShare) }).class;
 }
 
 /** A shortcut's and a note's ink: the inverse ink at 72%. */
@@ -351,6 +339,7 @@ function Bubble(props: BubbleProps) {
   const [, rest] = split(props, [
     "children",
     "rich",
+    "arrow",
     "shortcut",
     "title",
     "class",
@@ -360,6 +349,26 @@ function Bubble(props: BubbleProps) {
     "collisionPadding",
   ]);
   const look = tooltipLook({ rich: props.rich });
+  const side = (): PopupSide => (props.placement ?? props.side ?? "top") as PopupSide;
+  const arrowStyle = (): ViewStyle => {
+    const edge: ViewStyle =
+      side() === "top"
+        ? { bottom: -4 }
+        : side() === "bottom"
+          ? { top: -4 }
+          : side() === "left"
+            ? { right: -4 }
+            : { left: -4 };
+    const align: ViewStyle =
+      side() === "top" || side() === "bottom"
+        ? props.align === "end"
+          ? { right: 12 }
+          : { left: 12 }
+        : props.align === "end"
+          ? { bottom: 8 }
+          : { top: 8 };
+    return { ...edge, ...align };
+  };
   return (
     <BaseTooltip
       {...rest}
@@ -370,10 +379,21 @@ function Bubble(props: BubbleProps) {
       class={joinClass(`${look.class} ${bubbleColors()}`, props.class)}
       style={[look.style, props.style ?? null]}
     >
-      <MaterialLayer
-        look={() => surface("inverse")}
-        corner={() => rounded(props.rich ? shape.container : shape.control)}
-      />
+      {props.arrow ? (
+        <View
+          style={[
+            {
+              position: "absolute",
+              width: 8,
+              height: 8,
+              backgroundColor: colors.foreground,
+              transform: [{ rotate: "45deg" }],
+              pointerEvents: "none",
+            },
+            arrowStyle(),
+          ]}
+        />
+      ) : null}
       {props.title !== undefined ? <AsText style={tooltipTitle()}>{props.title}</AsText> : null}
       <AsText style={tooltipLabel()}>{props.children}</AsText>
       {props.shortcut !== undefined ? (

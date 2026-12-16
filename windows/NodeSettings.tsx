@@ -1,7 +1,7 @@
 import { Text, View, effect, signal } from "nsh";
 import { Switch } from "../components/ui/switch";
 import { config, patchConfig, reloadConfig } from "../lib/state";
-import { colors, font } from "../lib/ui/theme";
+import { colors, font, stroke } from "../lib/ui/theme";
 
 const switchRow = {
   flexDirection: "row",
@@ -20,35 +20,49 @@ export function NodeSettings(props: { open: boolean }) {
     if (props.open) reloadConfig();
   });
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 2 }}>
       <View style={switchRow}>
         <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Remote commands</Text>
         <Switch
           accessibilityLabel="Remote commands"
           checked={config().allowAllCommands}
           onCheckedChange={(checked) => {
-            const saved = patchConfig({ allowAllCommands: checked });
+            const saved = patchConfig(
+              checked
+                ? { allowAllCommands: true }
+                : { allowAllCommands: false, allowShellInterpreters: false },
+            );
             error.set(saved ? "" : "Could not save the remote commands setting.");
           }}
         />
       </View>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-        Paired gateways can run commands on this PC.
-      </Text>
-      <View style={{ ...switchRow, marginTop: 8 }}>
-        <Text style={{ fontSize: font.size("body"), color: colors.foreground }}>Run shell commands</Text>
+      <View
+        style={{
+          ...switchRow,
+          marginLeft: 10,
+          paddingLeft: 12,
+          borderLeftWidth: stroke.hairline,
+          borderLeftColor: colors.line,
+        }}
+      >
+        <Text
+          style={{
+            fontSize: font.size("body"),
+            color: config().allowAllCommands ? colors.foreground : colors.mutedForeground,
+          }}
+        >
+          Run shell commands
+        </Text>
         <Switch
           accessibilityLabel="Run shell commands"
-          checked={config().allowShellInterpreters}
+          checked={config().allowAllCommands && config().allowShellInterpreters}
+          disabled={!config().allowAllCommands}
           onCheckedChange={(checked) => {
             const saved = patchConfig({ allowShellInterpreters: checked });
             error.set(saved ? "" : "Could not save the shell commands setting.");
           }}
         />
       </View>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-        Also allow cmd, PowerShell, or bash.
-      </Text>
       <If when={!!error()}>
         <Text style={{ fontSize: 11, color: colors.destructive }}>{error()}</Text>
       </If>

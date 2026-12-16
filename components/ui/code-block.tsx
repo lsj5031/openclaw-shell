@@ -7,8 +7,8 @@ import { Editor as BaseEditor, type EditorStyles } from "nsh/base";
 import { t } from "nsh/i18n";
 
 import { alpha, colors, font, rounded, shape, stroke, surface, type TypeRole } from "../../lib/ui/theme";
-import { IconButton, iconButtonGlyph, type IconButtonProps } from "./button";
-import { Check, Copy, IconLabel } from "../../lib/ui/icons";
+import { Button, type ButtonProps } from "./button";
+import { Check, Copy } from "../../lib/ui/icons";
 import { density } from "../../lib/ui/sizes";
 import { useCopied } from "../../lib/ui/state";
 import { AsText, joinClass, lookClasses, selectionClass } from "../../lib/ui/utils";
@@ -45,15 +45,15 @@ export type CodeBlockActionsProps = ViewProps;
 
 /** A copy button's props: an `IconButton`'s, without its icon and its label, which the part owns. */
 export type CodeBlockCopyButtonProps = Omit<
-  IconButtonProps,
-  "accessibilityLabel" | "children" | "variant" | "size"
+  ButtonProps,
+  "accessibilityLabel" | "children" | "variant" | "size" | "icon"
 > & {
   /** The text to copy. */
   value: string;
-  /** Default `sm` (24 points with a pointer); the `IconButton` scale.
+  /** Default `sm` (24 points with a pointer); the `Button` scale.
    * @default "sm"
    */
-  size?: IconButtonProps["size"];
+  size?: ButtonProps["size"];
 };
 
 /** What a `<View>`'s `onSelectionChange` reports: the text of the selection and where it is. */
@@ -210,17 +210,16 @@ export function CodeBlockActions(props: CodeBlockActionsProps) {
  */
 export function CodeBlockCopyButton(props: CodeBlockCopyButtonProps) {
   const [, rest] = split(props, ["value", "size", "onPress", "class", "classList", "style"]);
-  const block = CodeBlockContext();
   const { copied, mark } = useCopied();
-  const glyph = iconButtonGlyph({ size: () => props.size ?? "sm" });
   return (
-    <IconButton
+    <Button
       {...rest}
       class={props.class}
       classList={props.classList}
       style={props.style}
-      variant="ghost"
+      variant="secondary"
       size={props.size ?? "sm"}
+      icon={copied() ? Check : Copy}
       accessibilityLabel={copied() ? t("ui.copied") : t("ui.copy")}
       onPress={() => {
         props.onPress?.();
@@ -230,19 +229,8 @@ export function CodeBlockCopyButton(props: CodeBlockCopyButtonProps) {
         );
       }}
     >
-      <IconLabel
-        label={copied() ? t("ui.copied") : t("ui.copy")}
-        icon={copied() ? Check : Copy}
-        size={glyph.size}
-        tint={
-          copied()
-            ? colors.brand
-            : block.variant === "destructive"
-              ? colors.destructive
-              : glyph.tint
-        }
-      />
-    </IconButton>
+      {copied() ? t("ui.copied") : t("ui.copy")}
+    </Button>
   );
 }
 

@@ -22,14 +22,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DARK_FLOWS=(console running settings session rich-content search-empty sidebar-collapsed composer-draft hover-send search-match show-more sort-oldest hover-row focus-ring message-copy-hover tooltip-status settings-hover settings-focus tooltip-info image image-viewer image-viewer-hover approval setup-change setup-filled setup-plaintext setup-error setup-hover setup-busy)
+DARK_FLOWS=(console running settings session rich-content search-empty sidebar-collapsed composer-draft hover-send search-match show-more sort-oldest hover-row focus-ring message-copy-hover tooltip-status settings-hover settings-focus tooltip-info image image-viewer image-viewer-hover approval column-edges setup-change setup-filled setup-plaintext setup-error setup-hover setup-busy)
 SETUP_FLOWS=(setup)
+SWITCH_FLOWS=(switch-states)
 if [ $# -gt 0 ]; then
   DARK_FLOWS=()
   SETUP_FLOWS=()
+  SWITCH_FLOWS=()
   for flow in "$@"; do
     case "$flow" in
       setup) SETUP_FLOWS+=("$flow") ;;
+      switch-states) SWITCH_FLOWS+=("$flow") ;;
       *) DARK_FLOWS+=("$flow") ;;
     esac
   done
@@ -41,6 +44,8 @@ DARK_PORT=8797
 LIGHT_PORT=8799
 SETUP_PORT=8798
 SETUP_LIGHT_PORT=8800
+SWITCH_PORT=8801
+SWITCH_LIGHT_PORT=8802
 TEMP_ROOT="${TEMP:-${TMPDIR:-/tmp}}/openclaw-shell-visual"
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
@@ -162,4 +167,16 @@ if [ "${#SETUP_FLOWS[@]}" -gt 0 ]; then
   stop_window
 fi
 
-echo "[visual] $(( $(date +%s) - START )) s for $(( (${#DARK_FLOWS[@]} + ${#SETUP_FLOWS[@]}) * 2 )) flow runs"
+if [ "${#SWITCH_FLOWS[@]}" -gt 0 ]; then
+  echo "[visual] starting the dark switch window"
+  start_window tests/VisualSwitchesFixture.tsx "$SWITCH_PORT" "$TEMP_ROOT/switches.log"
+  run_flows "$SWITCH_PORT" dark "${SWITCH_FLOWS[@]}"
+  stop_window
+
+  echo "[visual] starting the light switch window"
+  start_window tests/VisualSwitchesLight.tsx "$SWITCH_LIGHT_PORT" "$TEMP_ROOT/switches-light.log"
+  run_flows "$SWITCH_LIGHT_PORT" light "${SWITCH_FLOWS[@]}"
+  stop_window
+fi
+
+echo "[visual] $(( $(date +%s) - START )) s for $(( (${#DARK_FLOWS[@]} + ${#SETUP_FLOWS[@]} + ${#SWITCH_FLOWS[@]}) * 2 )) flow runs"

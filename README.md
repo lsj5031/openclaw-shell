@@ -55,12 +55,12 @@ Settings.
 
 **The session list.** Chats are grouped under **Pinned**, **Needs attention**,
 **Running** and **Recent**. The search box above the list filters by title and by
-message text. **New chat** starts a session. The arrow beside **Recent** flips
-the order between newest and oldest. A right-click on a chat copies its session
-ID, its title or its latest message, or deletes the chat.
+message text. **New chat** starts a session. The unfilled **Newest** / **Oldest**
+control beside **Recent** flips the order. A right-click on a chat copies its
+session ID, its title or its latest message, or deletes the chat.
 
 **The conversation.** Replies come as real text: headings, lists, tables, links
-and code blocks, with a copy button on each code block. A picture appears inline;
+and code blocks, each with a labelled **Copy** button. A picture appears inline;
 select it to enlarge it, and press Escape to return. A file the agent reports
 shows as a card: select it to open it, use the down arrow to save it, and the copy
 button to copy its path. A PDF from the gateway is saved to `state\artifacts\`
@@ -79,8 +79,8 @@ with that chat when you switch chats or reopen the window.
 **Approvals.** When the gateway asks to run an action, a card above the composer
 shows the details with **Deny** and **Allow once**. Keyboard focus moves to
 **Deny** when the card appears: press **Tab** to reach **Allow once**, then **Enter**
-to confirm. In Settings, the two command switches each say what they allow in one
-line.
+to confirm. In Settings, **Run shell commands** is indented under **Remote commands**
+and is available only while **Remote commands** is on.
 
 **The tray icon.** A click opens a small panel with the state of the chat
 connection and of the node, the buttons **Open chat** and **Restart node** (or
@@ -98,8 +98,9 @@ The gear in the header opens Settings on the right side.
   entered here.
 - **Remote commands** — lets the paired gateway run a program on this PC as your
   Windows user. Off by default.
-- **Run shell commands** — lets remote commands use `cmd`, `powershell`, `pwsh`,
-  `wsl`, `sh` or `bash`. Off by default.
+- **Run shell commands** — sits under **Remote commands**; lets remote commands use
+  `cmd`, `powershell`, `pwsh`, `wsl`, `sh` or `bash`. Off by default, and turning
+  **Remote commands** off turns this off too.
 - **Start hidden in tray** — starts the app with no window.
 
 ![Settings: the gateway connection, remote commands, and the shell-access switch](docs/screenshots/03-settings.png)
@@ -136,8 +137,9 @@ and approve **OpenClaw Shell**. The app connects by itself after that.
 **The header says "Connection failed".** Check the address and the token. Use
 `wss://` and the gateway's port. Remove any username or password from the
 address, and enter the token in its own field. A `ws://` address works only on
-this PC (loopback) or after you allow that host: the warning bar offers **Allow
-this host**.
+this PC (loopback) or after you switch on **Allow unencrypted ws://** for that
+host on the setup card; the warning bar also offers **Allow this host** for a
+saved gateway.
 
 **"Permission denied" or the app cannot save its state.** Move the app folder to
 a place you own, such as your user folder or Documents. A folder under

@@ -11,9 +11,9 @@
 // the scripted gateway starts a run it can stop, so the picture shows the
 // normal Stop button and no busy notice.
 
-import { effect, mount, setColorScheme } from "nsh";
+import { effect, mount, setColorScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { profile, start, startScriptedChat } from "../lib/state";
+import { banner, profile, setupBusy, setupDetail, setupOpen, start, startScriptedChat, stop } from "../lib/state";
 import { applyWindowChrome } from "../lib/ui/window-chrome";
 import { ChatWindow } from "../windows/ChatWindow";
 import { fixtureProfile } from "./fixture-profile";
@@ -308,6 +308,18 @@ export function startVisualWindow(scheme: "light" | "dark", options: { firstRun?
     start();
   }
 
+  // Leave setup between visual flows without re-reading the machine's real profile: restore
+  // the same scripted demo gateway and saved name the window started with.
+  function resetDemo(): void {
+    stop();
+    setupBusy.set(false);
+    setupDetail.set("");
+    banner.set(null);
+    setupOpen.set(false);
+    startScriptedChat({ ...fixtureProfile, gatewayUrl: endpoint }, () => "visual-fixture");
+    profile.set({ ...fixtureProfile, gatewayUrl: demoUrl, friendlyName: "Demo gateway" });
+  }
+
   // `nsh.json` opens the main window hidden: the tray shows it after a moment.
   // The script waits for this line before it attaches.
   function FixtureWindow() {
@@ -321,7 +333,19 @@ export function startVisualWindow(scheme: "light" | "dark", options: { firstRun?
       }, 250);
       return () => clearTimeout(timer);
     });
-    return <ChatWindow />;
+    return (
+      <View style={{ flex: 1 }}>
+        <ChatWindow />
+        {/* Test-only hook: 1 point and transparent, so it never shows in a picture. */}
+        <View
+          role="button"
+          focusable
+          accessibilityLabel="Visual reset"
+          onPress={resetDemo}
+          style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, backgroundColor: "transparent" }}
+        />
+      </View>
+    );
   }
 
   mount(FixtureWindow);

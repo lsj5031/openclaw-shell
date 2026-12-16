@@ -21,7 +21,8 @@ test("native PNG send recovers before ACK or tokens, stops exactly once, and fol
   await app.press("label:Send");
   await app.wait(1400);
   expect(app.texts()).toContain("Sockets 2 · Sends 1 · Admissions 1 · Stops 0");
-  expect(app.count("label:Reply in progress")).toBe(1);
+  expect(app.count("label:Reply in progress")).toBe(0);
+  expect(app.count("label:Stop")).toBe(1);
   expect(app.texts()).not.toContain("Starting");
   expect(app.texts().filter((text) => text === prompt).length).toBe(1);
   expect(app.texts().filter((text) => text === imageName).length).toBe(1);
