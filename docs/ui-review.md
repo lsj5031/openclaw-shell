@@ -1,13 +1,14 @@
 # UI review
 
-Round 2, round 3, round 4, round 5 and round 6 passes over the Windows app. Every screen and
+Round 2, round 3, round 4, round 5, round 6 and round 7 passes over the Windows app. Every screen and
 reachable state is inventoried in `docs/ui-checklist.md`, shot by the app's own visual harness
 (`scripts/visual.sh`) at 1440 × 900 and at the app's narrow 760 × 520, in both the
 dark and the light scheme, and reviewed against the real token values. Round 3 is a
 designer critique of the finished screens: every picture was looked at before the
-docs were re-read, and findings were graded P1/P2/P3. Round 4, round 5 and round 6 are
+docs were re-read, and findings were graded P1/P2/P3. Round 4, round 5, round 6 and round 7 are
 the next designer critiques; their findings and fixes are below. Round 6 reviewed the
-120 round-5 pictures and added the two mixed-state/column-edge sets.
+120 round-5 pictures and added the two mixed-state/column-edge sets. Round 7 reviewed
+the 128 round-6 pictures at both widths and themes.
 
 The 32 picture sets are in `docs/screenshots/` (128 files). Each set has four files:
 the dark normal picture (`NAME.png`), the light normal picture (`NAME-light.png`),
@@ -20,6 +21,29 @@ manual cells** and **48 not-applicable cells**. Every manual cell has a one-line
 reason in `docs/ui-checklist.md`. Round 1 had 106 shot / 306 manual / 60 N/A cells;
 the round-2 pass converted 24 more rows (96 cells) to real pictures, and round 6
 added the two rows for `31-switch-states` and `32-column-edges`.
+
+## Round 7 designer critique
+
+Round 7 looked at all 128 pictures from the round-6 set. It fixed three findings at the
+shared layer and re-shot all 32 sets at both widths in both themes.
+
+| # | Priority | Screen / state | Finding | Fix |
+| --- | --- | --- | --- | --- |
+| 1 | P2 | 28-approval-narrow | Approval card touched the narrow pane edge and clipped its right corner; it was wider than the composer column. | New `lib/ui/column.ts` holds the shared `CHAT_COLUMN_MAX_WIDTH` (860) and `CHAT_COLUMN_INSET` (16), plus `chatColumn` and `chatColumnFrame`. `Turn`, `ApprovalCard` and the composer inner column all use `chatColumn`; the composer and the new `ApprovalCard` frame use `chatColumnFrame`. The approval card now has the same 16pt side inset as the transcript/composer column and keeps its right margin and rounded corner in the narrow window. Headless `daily-console-ui` asserts card and composer column share x/width with a 16pt window margin at 760px. |
+| 2 | P2 | 21-tooltip-status (all four variants) | Focus ring sat tight on the status text and cut through the final "d". | Shared `components/ui/status.tsx` adds 6pt horizontal and 4pt vertical padding to the status row, and the title-bar status wrapper uses the full capsule radius token (`CAPSULE_RADIUS`). The same 2px brand inset focus ring now sits clear of the dot and the word in a capsule shape. Headless `daily-console-ui` asserts the status wrapper leaves at least 6pt right and 4pt bottom padding around the label. |
+| 3 | P3 | 30-setup-busy | Connecting… only dimmed, and its light disabled label had low contrast on light grey. | Setup's Connect button uses the shared `Button` `pending` state (already in `components/ui/button.tsx`): it draws the built-in `Spinner` in the icon's place, stays on the cyan primary face with black primary-foreground ink (spinner and label) in both themes, takes no second press, and exposes the busy state. The shared button's primary face is not dimmed while pending. Headless `setup-ui` asserts the button is busy, not disabled, and its label keeps opacity 1. |
+
+### Notes from the round-7 pass
+
+- Round 6 #2 set the approval card to `maxWidth: 860` and added composer padding, but did
+  not give the approval card the 16pt frame; round 7 adds the shared frame and column
+  module so the three chat blocks cannot drift again.
+- Round 6 #3 replaced the in-card progress bar with the dimmed disabled Connecting… label;
+  round 7 gives that button the shared `pending` spinner and high-contrast primary face.
+- The docs counts are unchanged: 32 picture sets, 128 files, 120 matrix rows (480 cells:
+  214 shot, 218 manual, 48 not-applicable). All 128 pictures were re-shot from round 7.
+- The fixture's `Visual reset` hook now renders only in the console windows; the
+  first-run window (`04-first-run`) has no reset hook and stays on the setup card.
 
 ## Round 6 designer critique
 

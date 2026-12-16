@@ -59,16 +59,16 @@ The full set, in product-demo order:
 18-row-hover            a session row under the pointer: hover wash and preview-only solid tooltip beside the row (narrow flips above)
 19-focus-ring           keyboard focus on a session row: 2px brand ring inset at offset -4 and preview-only tooltip (narrow flips above)
 20-message-copy-hover   the message copy control under the pointer, beside the assistant name
-21-tooltip-status       keyboard focus on the status chip: transparent chip, solid foreground endpoint tooltip to the right
+21-tooltip-status       keyboard focus on the status chip: padded capsule focus ring clear of “Connected”, transparent chip, solid foreground endpoint tooltip to the right
 22-settings-hover       Change gateway under the pointer: hover face and input border; composer clear of drawer; one-line switch rows
 23-settings-focus       keyboard focus on Close settings: one brand ring, no selected border ring on the gear, 28pt target plus slop
 24-tooltip-info         keyboard focus on the thinking info trigger: arrowed solid tooltip anchored above the icon inside the drawer
 25-image                an inline PNG in the transcript with matching labelled Download and Copy buttons
 26-image-viewer         one card with 40pt muted header bar, image in padded muted mat with hairline, whole-window scrim, 28pt close target
 27-image-viewer-hover   the image viewer close control under the pointer inside the fixed header bar, larger hit area
-28-approval             raised neutral card with line border, bright command, Deny focused outside its border, aligned to the 860 column
+28-approval             raised neutral card with line border, bright command, Deny focused outside its border; shares the chat column and 16pt side inset (narrow right margin intact)
 29-setup-hover          saved-profile setup filled with enabled primary hover on Connect, neutral rest fields, Name ring, visible secondary borders
-30-setup-busy           Connecting…: no progress bar, separate Cancel and Use saved gateway, disabled fields keeping real values in normal ink
+30-setup-busy           Connecting…: shared pending button spinner and readable black label on cyan, separate Cancel and Use saved gateway, disabled fields keeping real values in normal ink
 31-switch-states        two switches on and two off in one row: black knob right on cyan, left on grey, both themes
 32-column-edges         Window tour with transcript and composer sharing the same left and right column edges
 ```
@@ -130,7 +130,8 @@ next state, and `openChat` presses a row again if the first press only dismissed
 focused row's tooltip. When setup is open, the reset presses the fixture's test-only
 `Visual reset` hook (`tests/visual-console-window.tsx`), which stops the sockets and
 restores the scripted demo gateway and saved name directly, so the real machine's
-profile is never read between flows.
+profile is never read between flows. The hook renders only in the console windows;
+the first-run window (`04-first-run`) has no hook and stays on the setup card.
 Without that reset, the search from `07-search-empty` hides every row from the next
 flow (the reset presses the search field's Clear search button), the sort from
 `17-sort-oldest` reorders later pictures, and the setup error from `14-setup-error`

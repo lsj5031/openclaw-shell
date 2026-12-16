@@ -58,7 +58,7 @@ export async function openApp(options: { simple?: boolean } = {}): Promise<App> 
   // The flows share one window: leave the previous flow's search, draft, sidebar
   // and setup behind before the next state is built. The fixture restores the
   // scripted demo profile (saved name and URL) instead of re-reading real state.
-  if (app.shows("label:Gateway address")) {
+  if (app.shows("label:Gateway address") && app.shows("label:Visual reset")) {
     await app.press("label:Visual reset");
     await app.waitUntil(() => !app.shows("label:Gateway address"), { timeout: 10_000 });
     await settle(app);

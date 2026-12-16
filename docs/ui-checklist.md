@@ -35,9 +35,9 @@ The 32 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Main window · transcript | narrow | — | — | [x] | [x] | 01, 02, 05, 06, 08 and every set narrow |
 | Main window · transcript | light / dark | [x] | [x] | [x] | [x] | Every set in both schemes |
 | Main window · transcript | running · reply streaming, Stop | [x] | [x] | [x] | [x] | 02-running-session (inline text-ink caret and Stop only; no progress bar, Running tag or waiting placeholder) |
-| Main window · transcript | column edges · transcript and composer | [x] | [x] | [x] | [x] | 32-column-edges (both share maxWidth 860 and 16pt side padding) |
+| Main window · transcript | column edges · transcript and composer | [x] | [x] | [x] | [x] | 32-column-edges (shared `chatColumn`: maxWidth 860 and 16pt side padding) |
 | Main window · transcript | rich content · fenced code + artifact | [x] | [x] | [x] | [x] | 06-rich-content (matching labelled Download and Copy secondary buttons on both) |
-| Main window · transcript | approval · gateway execution approval | [x] | [x] | [x] | [x] | 28-approval (raised neutral card, line border, bright command, Deny focus outside border, aligned column) |
+| Main window · transcript | approval · gateway execution approval | [x] | [x] | [x] | [x] | 28-approval (raised neutral card, line border, bright command, Deny focus outside border; shares `chatColumn` and the 16pt frame with the composer, right margin intact at narrow) |
 | Main window · transcript | image · attachment + viewer | [x] | [x] | [x] | [x] | 25-image, 26-image-viewer (fixed muted header bar and mat with hairline) |
 | Main window · transcript | older history · load earlier page | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Fixture transcripts fit one history page. |
 | Main window · composer | default · empty draft, Send disabled | [x] | [x] | [x] | [x] | 01-console, 05-session (placeholder "Message") |
@@ -68,7 +68,7 @@ The 32 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Setup card | filled · address, token, name | [x] | [x] | [x] | [x] | 12-setup-filled (prefilled name cleared before typing Home gateway; filled fields rest neutral; only the focused field has the brand ring) |
 | Setup card | plaintext · ws:// consent switch | [x] | [x] | [x] | [x] | 13-setup-plaintext (default off: grey track, black knob left; on shows one-line consequence; straight quotes) |
 | Setup card | error · validation / connection | [x] | [x] | [x] | [x] | 14-setup-error (inline destructive error under the token field, no far band) |
-| Setup card | busy · Connecting… | [x] | [x] | [x] | [x] | 30-setup-busy (no progress bar; separate Cancel and Use saved gateway, disabled Connecting…, fields keep normal ink) |
+| Setup card | busy · Connecting… | [x] | [x] | [x] | [x] | 30-setup-busy (shared Button pending state: spinner and black label on cyan in both themes; separate Cancel and Use saved gateway; fields keep normal ink) |
 | Setup card | disabled · fields while busy | [x] | [x] | [x] | [x] | 30-setup-busy (real values stay in normal ink; placeholders stay faint) |
 | Setup card | focused · field | [x] | [x] | [x] | [x] | 04-first-run (Gateway address first), 12-setup-filled, 29-setup-hover |
 | Setup card | hover · button | [x] | [x] | [x] | [x] | 29-setup-hover (lighter primary hover face) |
@@ -114,7 +114,7 @@ The 32 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Image viewer | narrow | — | — | [x] | [x] | 26, 27 narrow |
 | Image viewer | light / dark | [x] | [x] | [x] | [x] | 26, 27 in both schemes |
 | Tooltip | default · session preview | [x] | [x] | [x] | [x] | 19-focus-ring (preview sentence only, no repeated title; narrow flips above the row) |
-| Tooltip | default · endpoint (status) | [x] | [x] | [x] | [x] | 21-tooltip-status (status chip stays transparent; solid foreground tooltip to the right, clear of search) |
+| Tooltip | default · endpoint (status) | [x] | [x] | [x] | [x] | 21-tooltip-status (padded status mark keeps the capsule brand focus ring clear of “Connected”; transparent chip; solid foreground tooltip to the right, clear of search) |
 | Tooltip | default · settings info | [x] | [x] | [x] | [x] | 24-tooltip-info (focused info trigger; arrowed tooltip sideOffset 4 inside drawer, clear of switch and Connection) |
 | Tooltip | hover | [x] | [x] | [x] | [x] | 18-row-hover (pointer on Window tour shows the preview only; 19, 21 and 24 cover keyboard focus) |
 | Tooltip | focused · info trigger | [x] | [x] | [x] | [x] | 24-tooltip-info |

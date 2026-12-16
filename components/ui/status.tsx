@@ -66,9 +66,9 @@ export function Status(props: StatusProps) {
 /** The dot's diameter; half of it is its corner, a full circle. */
 const dotSide = 7;
 
-/** The row: a dot and its word, 6 points apart. */
+/** The row: a dot and its word, 6 points apart, with padding so an inset focus ring around a focusable status clears the word. */
 function statusRow(): ViewStyle {
-  return { flexDirection: "row", alignItems: "center", gap: 6 };
+  return { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 6, paddingVertical: 4 };
 }
 
 /** The dot, in the tone when one matters, else the faint ink. */

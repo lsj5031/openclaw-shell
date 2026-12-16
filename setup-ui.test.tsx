@@ -43,7 +43,10 @@ test("setup hides chat with a retained profile and can cancel pairing or show re
   await app.press(connect);
   expect(app.texts()).toContain(pairing);
   expect(app.enabled(address)).toBe(false);
-  expect(app.enabled("text:Connecting…")).toBe(false);
+  const connecting = app.accessibility("role:button[Connecting…]");
+  expect(connecting?.busy).toBe(true);
+  expect(connecting?.disabled).toBe(false);
+  expect(app.viewStyle("text:Connecting…")?.effectiveOpacity).toBe(1);
   expect(app.enabled("text:Cancel")).toBe(true);
   expect(app.enabled("text:Use saved gateway")).toBe(true);
   await app.press("text:Deny pairing");

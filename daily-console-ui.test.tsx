@@ -165,6 +165,33 @@ test("an approval event keeps its baseline controls across reconnect and clears 
   expect(app.shows("text:Approval needed")).toBe(false);
 });
 
+test("the approval card keeps the composer column and its side margin in a narrow window", async () => {
+  const app = await openConsole(760, 520);
+  await app.host.send("connect");
+  await app.press("label:Open Release checklist, Approval needed");
+  await app.waitFor("text:Gateway execution approval");
+  const card = app.layout("id:approval-card");
+  const column = app.layout("id:composer-column");
+  expect(card).not.toBeNull();
+  expect(column).not.toBeNull();
+  expect(card!.clipped).toBe(false);
+  expect(card!.x).toBe(column!.x);
+  expect(card!.x + card!.width).toBe(column!.x + column!.width);
+  expect(760 - (card!.x + card!.width)).toBe(16);
+});
+
+test("the connection status leaves padding for its focus ring", async () => {
+  const app = await openConsole(760, 520);
+  await app.host.send("connect");
+  await app.waitFor("text:Connected");
+  const status = app.layout("id:connection-status");
+  const label = app.layout("text:Connected");
+  expect(status).not.toBeNull();
+  expect(label).not.toBeNull();
+  expect(status!.x + status!.width - (label!.x + label!.width)).toBeGreaterThanOrEqual(6);
+  expect(status!.y + status!.height - (label!.y + label!.height)).toBeGreaterThanOrEqual(4);
+});
+
 test("a pending approval expires while offline", async () => {
   const app = await openConsole();
   await app.host.send("approval-short-expiry");

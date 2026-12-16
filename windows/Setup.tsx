@@ -228,7 +228,7 @@ export function Setup() {
                 Use saved gateway
               </Button>
             </If>
-            <Button onPress={() => void connect()} disabled={setupBusy()}>
+            <Button onPress={() => void connect()} pending={setupBusy()}>
               {setupBusy() ? "Connecting…" : "Connect"}
             </Button>
           </View>

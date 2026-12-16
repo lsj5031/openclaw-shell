@@ -336,14 +336,17 @@ export function startVisualWindow(scheme: "light" | "dark", options: { firstRun?
     return (
       <View style={{ flex: 1 }}>
         <ChatWindow />
-        {/* Test-only hook: 1 point and transparent, so it never shows in a picture. */}
-        <View
-          role="button"
-          focusable
-          accessibilityLabel="Visual reset"
-          onPress={resetDemo}
-          style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, backgroundColor: "transparent" }}
-        />
+        {/* Test-only hook for console flows: 1 point and transparent, never in a picture. The
+            first-run window has no saved profile to reset to, so it stays on the setup card. */}
+        <If when={!options.firstRun}>
+          <View
+            role="button"
+            focusable
+            accessibilityLabel="Visual reset"
+            onPress={resetDemo}
+            style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, backgroundColor: "transparent" }}
+          />
+        </If>
       </View>
     );
   }

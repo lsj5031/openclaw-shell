@@ -49,7 +49,8 @@ import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Icon } from "../lib/ui/icons";
 import { useCopied } from "../lib/ui/copied";
 import { backdrop } from "../lib/ui/popup";
-import { alpha, animate, colors, feedback, font, motion, rounded, shape, stroke, surfaceShadow } from "../lib/ui/theme";
+import { CAPSULE_RADIUS, alpha, animate, colors, feedback, font, motion, rounded, shape, stroke, surfaceShadow } from "../lib/ui/theme";
+import { CHAT_COLUMN_INSET, chatColumn, chatColumnFrame } from "../lib/ui/column";
 import { animateLayoutOn, enter } from "../lib/ui/enter";
 import { fieldTextClass } from "../lib/ui/field-look";
 import { fieldFocusRing } from "../lib/ui/field-edge";
@@ -773,7 +774,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
   return (
     <View
       testID={`chat-turn-${props.message.id}`}
-      style={[entrance?.style ?? null, { width: "100%", maxWidth: 860, alignSelf: "center", flexDirection: "column" }]}
+      style={[entrance?.style ?? null, chatColumn, { flexDirection: "column" }]}
       onMouseEnter={() => over.set(true)}
       onMouseMove={(event) => { if (event.pointerType === "mouse") touched.set(false); }}
       onMouseLeave={() => over.set(false)}
@@ -1253,14 +1254,15 @@ function ApprovalCard(props: { item: () => ApprovalItem }) {
     denyButton?.focus();
   });
   return (
-    <View style={{ width: "100%", maxWidth: 860, alignSelf: "center", marginBottom: 6 }}>
+    <View style={[chatColumnFrame, { marginBottom: 6 }]}>
       <View
-        style={{
+        testID="approval-card"
+        style={[chatColumn, {
           gap: 8, padding: 12,
           ...rounded(shape.container), backgroundColor: colors.card,
           borderWidth: stroke.hairline, borderColor: colors.line,
           boxShadow: surfaceShadow("card") ?? "none",
-        }}
+        }]}
       >
         <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.mutedForeground }}>
           Gateway execution approval
@@ -1494,9 +1496,10 @@ function ChatContent(props: ChatWindowProps) {
           />
           {/* The endpoint stays at hand in the status line's tooltip, not as a second label. */}
           <View
+            testID="connection-status"
             focusable
             desktop={{ windowDrag: false }}
-            style={{ flexShrink: 0, backgroundColor: "transparent", ...rounded(shape.container) }}
+            style={{ flexShrink: 0, backgroundColor: "transparent", ...rounded(CAPSULE_RADIUS) }}
             hoverStyle={{ backgroundColor: "transparent" }}
             focusVisibleStyle={feedback.focusRing()}
             tooltip={<TooltipContent side="right" align="center" collisionPadding={8}>{endpoint()}</TooltipContent>}
@@ -1705,7 +1708,7 @@ function ChatContent(props: ChatWindowProps) {
                 each={timelineRows()}
                 keyExtractor={(row) => row.key}
                 onScroll={props.onTimelineScroll}
-                contentStyle={{ padding: 16, gap: 28 }}
+                contentStyle={{ padding: CHAT_COLUMN_INSET, gap: 28 }}
                 onLoadMoreAtStart={() => {
                   if (hasOlderHistory() && !loadingHistory()) void loadHistory(true);
                 }}
@@ -1729,17 +1732,18 @@ function ChatContent(props: ChatWindowProps) {
       {/* The composer sits in the chat column, below the messages. */}
       <View
         onLayout={props.onChatLayout ? ({ bounds }) => props.onChatLayout?.("composer", bounds) : undefined}
-        style={{
-          width: "100%",
-          flexDirection: "column",
-          flexShrink: 0,
-          paddingHorizontal: 16,
-          paddingVertical: 8,
-          borderTopWidth: stroke.hairline,
-          borderTopColor: colors.line,
-        }}
+        style={[
+          chatColumnFrame,
+          {
+            flexDirection: "column",
+            flexShrink: 0,
+            paddingVertical: 8,
+            borderTopWidth: stroke.hairline,
+            borderTopColor: colors.line,
+          },
+        ]}
       >
-        <View style={{ width: "100%", maxWidth: 860, alignSelf: "center", flexDirection: "column" }}>
+        <View testID="composer-column" style={[chatColumn, { flexDirection: "column" }]}>
           <If when={!!controlStatus() || controls().unavailable || controls().expired ||
             (pendingImages().length > 0 && !controls().imageAvailable && operatorState() === "ready")}>
             <View style={{ gap: 4, paddingBottom: 6 }}>
