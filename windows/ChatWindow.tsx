@@ -21,7 +21,7 @@ import {
   windowSize,
 } from "nsh";
 import { decodeChatPng } from "../lib/gateway/chat-protocol";
-import { AlertDialog, Collapsible, ContextMenu, Input, MenuItem, TextView } from "nsh/base";
+import { AlertDialog, Collapsible, ContextMenu, MenuItem, TextView } from "nsh/base";
 import { Dialog, DialogContent } from "../components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
 import { Progress } from "../components/ui/progress";
@@ -30,10 +30,11 @@ import { Toast } from "../components/ui/toast";
 import { Toolbar } from "../components/ui/toolbar";
 import { windowState } from "nsh/desktop";
 import type { Bounds, InputRef, PixelSize, ScrollEvent, ViewRef, ViewStyle } from "nsh";
-import { ArrowDown, ArrowUp, Check, Copy, Download, FileArchive, FileCode, FileImage, FileText, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, SearchX, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Download, FileArchive, FileCode, FileImage, FileText, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, SearchX, Settings as SettingsIcon, SquarePen, Trash2, X } from "../lib/ui/lucide";
 import { NodeSettings } from "./NodeSettings";
 import { Setup } from "./Setup";
 import { Button, IconButton } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { MessageScroller, MessageScrollerViewport, MessageScrollerButton } from "../components/ui/message-scroller";
 
 import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/title-bar";
@@ -187,14 +188,24 @@ type SidebarEntry = { key: string } & (
   | { kind: "more"; group: SessionGroup; hidden: number }
 );
 
-const sidebarEntries = computed(() => filteredGroups().flatMap((group): SidebarEntry[] => {
-  const rows = visibleRows(group);
-  const hidden = group.rows.length - rows.length;
-  const entries: SidebarEntry[] = [{ kind: "heading", key: `heading:${group.key}`, group, shown: rows.length }];
-  for (const session of rows) entries.push({ kind: "session", key: `session:${session.key}`, session });
-  if (hidden > 0) entries.push({ kind: "more", key: `more:${group.key}`, group, hidden });
-  return entries;
-}));
+const sidebarEntries = computed(() => {
+  if (sessionQuery().trim()) {
+    const rows = filteredGroups().flatMap((group) => visibleRows(group));
+    if (!rows.length) return [];
+    const group: SessionGroup = { key: "results", label: "Results", rows };
+    const entries: SidebarEntry[] = [{ kind: "heading", key: "heading:results", group, shown: rows.length }];
+    for (const session of rows) entries.push({ kind: "session", key: `session:${session.key}`, session });
+    return entries;
+  }
+  return filteredGroups().flatMap((group): SidebarEntry[] => {
+    const rows = visibleRows(group);
+    const hidden = group.rows.length - rows.length;
+    const entries: SidebarEntry[] = [{ kind: "heading", key: `heading:${group.key}`, group, shown: rows.length }];
+    for (const session of rows) entries.push({ kind: "session", key: `session:${session.key}`, session });
+    if (hidden > 0) entries.push({ kind: "more", key: `more:${group.key}`, group, hidden });
+    return entries;
+  });
+});
 
 /** The rows whose previews need fetching; the state batches them after the list paints. */
 const previewCandidates = computed(() => {
@@ -417,9 +428,10 @@ function ArtifactCard(props: { file: () => CardFile; compact?: boolean }) {
       </If>
       <IconButton
         size="sm"
-        variant="ghost"
+        variant="secondary"
         icon={Download}
         accessibilityLabel={`Download ${name()}`}
+        tooltip={<TooltipContent side="top">Download file</TooltipContent>}
         onPress={() => void press("save")}
       />
       <IconButton
@@ -427,6 +439,7 @@ function ArtifactCard(props: { file: () => CardFile; compact?: boolean }) {
         variant="ghost"
         icon={copied.copied() ? Check : Copy}
         accessibilityLabel="Copy artifact path"
+        tooltip={<TooltipContent side="top">{copied.copied() ? "Copied" : "Copy path"}</TooltipContent>}
         onPress={copy}
       />
     </View>
@@ -568,8 +581,8 @@ function InlineImage(props: { file: () => CardFile }) {
     const size = ready()?.size;
     return size ? size.width / size.height : 1;
   };
-  // The dialog caps its card at 90% of the window; the picture must fit inside that card.
-  const fitWidth = () => Math.max(1, Math.min(windowSize().width * 0.9 - 48, (windowSize().height - 100) * ratio()));
+  // The dialog caps its card at 90% of the window; the picture fits inside the card's 16pt inset.
+  const fitWidth = () => Math.max(1, Math.min(windowSize().width * 0.9 - 32, (windowSize().height - 120) * ratio()));
   const viewImage = (viewing: boolean) => {
     const image = ready();
     if (image && image.viewing !== viewing) preview.set({ ...image, viewing });
@@ -654,19 +667,21 @@ function InlineImage(props: { file: () => CardFile }) {
         >
           <DialogContent
             scroll={false}
-            width={Math.max(200, fitWidth()) + 48}
+            width={Math.max(200, fitWidth()) + 32}
             accessibilityLabel={`Image ${name()}`}
             backdropStyle={backdrop()}
-            style={{ alignItems: "center", gap: 8, padding: 12 }}
+            style={{ alignItems: "stretch", gap: 12, padding: 16 }}
           >
-          <View style={{ width: Math.max(176, fitWidth()), flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text style={{ flex: 1, minWidth: 0, fontSize: 13, color: colors.foreground, numberOfLines: 1 }}>{name()}</Text>
             <IconButton ref={(node) => { closeButton = node; }} size="sm" variant="ghost" icon={X}
               accessibilityLabel="Close image viewer" onPress={dismiss} />
           </View>
-          <Image src={ready()?.url ?? ""} fadeDuration={0} accessibilityLabel={name()}
-            onError={() => { const image = ready(); if (image) fail(image.url); }}
-            style={{ width: fitWidth(), height: fitWidth() / ratio(), objectFit: "contain" }} />
+          <View style={{ alignSelf: "center", ...rounded(shape.container), overflow: "hidden", borderWidth: stroke.hairline, borderColor: colors.line }}>
+            <Image src={ready()?.url ?? ""} fadeDuration={0} accessibilityLabel={name()}
+              onError={() => { const image = ready(); if (image) fail(image.url); }}
+              style={{ width: fitWidth(), height: fitWidth() / ratio(), objectFit: "contain" }} />
+          </View>
           </DialogContent>
         </Dialog>
       </If>
@@ -832,10 +847,38 @@ function SessionButton(props: { session: SessionSummary }) {
   const sink = pressSink();
   let row: ViewRef | undefined;
   let focused = false;
+  const tipAbove = signal(false);
   const reveal = () => row?.reveal({ vertical: "nearest", animated: false });
   const initial = () => props.session.name.trim().slice(0, 1).toUpperCase() || "?";
   // Every row names its chat; the preview stays in the tooltip.
   const line = () => props.session.name;
+  // The preview tooltip opens beside the row; near the bottom it flips above so it never covers the composer.
+  const placeTooltip = () => {
+    const node = row;
+    if (!node) return;
+    void node.measure().then((box) => {
+      if (!box) return;
+      const bottom = box.pagePosition.y + box.bounds.size.height;
+      tipAbove.set(bottom + 50 > windowSize().height);
+    }).catch(() => {});
+  };
+  // The matched part of the name keeps the search term visible in the filtered list.
+  const nameParts = () => {
+    const text = line();
+    const query = sessionQuery().trim();
+    if (!query) return [{ text, match: false }];
+    const lower = text.toLowerCase();
+    const needle = query.toLowerCase();
+    const parts: { text: string; match: boolean }[] = [];
+    let from = 0;
+    for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, from + needle.length)) {
+      if (at > from) parts.push({ text: text.slice(from, at), match: false });
+      parts.push({ text: text.slice(at, at + needle.length), match: true });
+      from = at + needle.length;
+    }
+    if (from < text.length) parts.push({ text: text.slice(from), match: false });
+    return parts.length ? parts : [{ text, match: false }];
+  };
   return (
     <View
       role="button"
@@ -844,22 +887,21 @@ function SessionButton(props: { session: SessionSummary }) {
       onPress={() => void openSession(props.session.key)}
       focusable
       ref={(ref) => { row = ref; }}
-      onFocus={() => { focused = true; reveal(); }}
+      onFocus={() => { focused = true; reveal(); placeTooltip(); }}
       onBlur={() => { focused = false; }}
-      onLayout={() => { if (focused) reveal(); }}
+      onMouseEnter={placeTooltip}
+      onLayout={() => { if (focused) reveal(); placeTooltip(); }}
       tooltip={
         <TooltipContent
           rich
-          side="right"
+          side={tipAbove() ? "top" : "right"}
           sideOffset={8}
           delay={450}
           style={{ maxWidth: 320 }}
           onOpen={() => requestSessionPreviews([props.session.key])}
         >
-          <View style={{ width: 280, gap: 4 }}>
-            <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: font.weight("label"), color: surface("inverse").ink }}>
-              {props.session.name}
-            </Text>
+          {/* Only the preview: the row title is already on screen. */}
+          <View style={{ width: 280 }}>
             <Text style={{ fontSize: 11, lineHeight: 16, color: alpha(surface("inverse").ink, 0.72), numberOfLines: 6 }}>
               {props.session.preview ?? props.session.firstMessage ?? "No message preview yet."}
             </Text>
@@ -922,7 +964,13 @@ function SessionButton(props: { session: SessionSummary }) {
             numberOfLines: 1,
           }}
         >
-          {line()}
+          <Each of={nameParts()} key="index">
+            {(part) => (
+              <Text style={part().match ? { color: colors.brand, fontWeight: font.weight("title") } : undefined}>
+                {part().text}
+              </Text>
+            )}
+          </Each>
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text style={{ fontSize: 11, color: colors.mutedForeground, fontVariant: ["tabular-nums"] }}>
@@ -1072,6 +1120,38 @@ function SessionRow(props: { session: SessionSummary }) {
   );
 }
 
+/** A sidebar action row beside the session rows: same shape, left aligned, full width. */
+function SidebarAction(props: { children: string; accessibilityLabel?: string; onPress: () => void }) {
+  const sink = pressSink();
+  return (
+    <View
+      role="button"
+      focusable
+      accessibilityLabel={props.accessibilityLabel ?? props.children}
+      onPress={props.onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+        ...rounded(shape.container),
+        ...pressTransition("background-color, opacity"),
+      }}
+      hoverStyle={{ backgroundColor: rowHoverFill() }}
+      activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
+      focusVisibleStyle={feedback.focusRing()}
+    >
+      <View style={{ width: 28, height: 28, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+        <Icon icon={ChevronDown} size={13} tint={colors.mutedForeground} />
+      </View>
+      <Text style={{ fontSize: font.size("label"), color: colors.mutedForeground, numberOfLines: 1 }}>
+        {props.children}
+      </Text>
+    </View>
+  );
+}
+
 function SidebarEntryView(props: { entry: () => SidebarEntry }) {
   const heading = () => {
     const entry = props.entry();
@@ -1112,19 +1192,15 @@ function SidebarEntryView(props: { entry: () => SidebarEntry }) {
         {(entry) => <SessionRow session={entry().session} />}
       </If>
       <If when={more()}>
-        {(entry) => <View style={{ paddingHorizontal: 4, paddingTop: 4 }}>
-          <Button
-            size="sm"
-            variant="ghost"
-            accessibilityLabel={`Show more ${entry().group.label} sessions`}
-            onPress={() => expandedGroups.update((values) => ({
-              ...values,
-              [entry().group.key]: (values[entry().group.key] ?? 0) + PREVIEW_ROWS,
-            }))}
-          >
-            {`Show ${Math.min(PREVIEW_ROWS, entry().hidden)} more`}
-          </Button>
-        </View>}
+        {(entry) => <SidebarAction
+          accessibilityLabel={`Show more ${entry().group.label} sessions`}
+          onPress={() => expandedGroups.update((values) => ({
+            ...values,
+            [entry().group.key]: (values[entry().group.key] ?? 0) + PREVIEW_ROWS,
+          }))}
+        >
+          {`Show ${Math.min(PREVIEW_ROWS, entry().hidden)} more`}
+        </SidebarAction>}
       </If>
     </>
   );
@@ -1141,7 +1217,7 @@ function SettingsPanel() {
         return "No thinking text in the loaded messages.";
       }
     }
-    return "Shows the thinking text the model sends, when it sends any.";
+    return "Thinking text from the model.";
   };
   const switchRow: ViewStyle = {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12,
@@ -1172,7 +1248,7 @@ function SettingsPanel() {
                   focusable
                   hitSlop={4}
                   accessibilityLabel="About thinking text"
-                  tooltip={<TooltipContent side="bottom" align="start" collisionPadding={20}>{thinkingHint()}</TooltipContent>}
+                  tooltip={<TooltipContent side="bottom" align="end" collisionPadding={20}>{thinkingHint()}</TooltipContent>}
                   style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center", ...rounded(shape.container) }}
                   focusVisibleStyle={feedback.focusRing()}
                 >
@@ -1419,13 +1495,14 @@ function ChatContent(props: ChatWindowProps) {
             >
               <Icon icon={Search} size={sidebarControlIconSize} tint={colors.faint} />
               <Input
+                variant="embedded"
                 value={sessionQuery()}
                 onChange={(event) => sessionQuery.set(event.value)}
                 placeholder="Search sessions"
                 accessibilityLabel="Search sessions"
                 style={{
                   flex: 1, minWidth: 0, alignSelf: "stretch", fontSize: sidebarControlFontSize,
-                  paddingHorizontal: 0, borderWidth: 0, backgroundColor: "transparent",
+                  paddingHorizontal: 0,
                 }}
               />
               <If when={!!sessionQuery()}>
@@ -1467,9 +1544,7 @@ function ChatContent(props: ChatWindowProps) {
                 {(entry) => <SidebarEntryView entry={entry} />}
               </Each>
               <If when={moreSessions()}>
-                <View style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
-                  <Button size="sm" variant="ghost" onPress={loadMoreSessions}>More sessions</Button>
-                </View>
+                <SidebarAction onPress={loadMoreSessions}>More sessions</SidebarAction>
               </If>
             </View>
           </Scroll>
@@ -1483,15 +1558,18 @@ function ChatContent(props: ChatWindowProps) {
               <Text style={{ fontSize: 13, color: colors.mutedForeground }}>Loading messages…</Text>
             </View>
           </If>
+          {/* The empty state keeps the message column's height while it has nothing to say. */}
           <If when={!loadingHistory() && timeline().length === 0}>
             <Empty style={{ flex: 1, justifyContent: "center", padding: 24 }}>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Logo size={29} tint={LOGO_CLAW} />
-                </EmptyMedia>
-                <EmptyTitle>{emptyTitle()}</EmptyTitle>
-              </EmptyHeader>
-              <If when={operatorState() === "ready" && !activeKey()}>
+              <If when={!draft().trim() && pendingImages().length === 0}>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Logo size={29} tint={LOGO_CLAW} />
+                  </EmptyMedia>
+                  <EmptyTitle>{emptyTitle()}</EmptyTitle>
+                </EmptyHeader>
+              </If>
+              <If when={operatorState() === "ready" && !activeKey() && !draft().trim() && pendingImages().length === 0}>
                 <EmptyContent>
                   <Button icon={Plus} disabled={creatingSession()} onPress={createChat}>
                     New chat
@@ -1677,6 +1755,7 @@ function ChatContent(props: ChatWindowProps) {
                 onPress={() => void pickImages()}
               />
               <Input
+                variant="embedded"
                 ref={(ref) => { editor = ref; }}
                 value={draft()}
                 onChange={(event) => editDraft(event.value)}
@@ -1689,7 +1768,13 @@ function ChatContent(props: ChatWindowProps) {
                 onPaste={(event) => {
                   if (event.files.length > 0) void readDraftImages(event.files, captureAttachmentScope());
                 }}
-                placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : "Message OpenClaw…"}
+                placeholder={
+                  !!controls().target || controls().stopping
+                    ? "Waiting for the reply…"
+                    : operatorState() !== "ready" && timeline().length > 0
+                      ? "Waiting for the gateway…"
+                      : "Message OpenClaw…"
+                }
                 accessibilityLabel="Message OpenClaw"
                 accessibilityHint="Enter to send. Shift+Enter for a new line."
                 multiline
@@ -1703,9 +1788,7 @@ function ChatContent(props: ChatWindowProps) {
                   maxHeight: 140,
                   paddingHorizontal: 6,
                   paddingVertical: 6,
-                  borderWidth: 0,
-                  backgroundColor: "transparent",
-                  placeholderColor: colors.mutedForeground,
+                  placeholderColor: colors.faint,
                   caretColor: colors.brand,
                   selectionColor: colors.brand,
                 }}

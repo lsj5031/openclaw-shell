@@ -12,7 +12,14 @@ test("a session mid-run", async () => {
   // reads that report, which makes the app's Stop target real.
   // The pointer rests on the row after the first press; its tooltip would take the next press.
   await app.hover("text:OpenClaw Shell");
-  await app.press(`label:Open ${RUNNING}`);
-  await app.waitFor("label:Stop", { timeout: 60_000 });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await app.press(`label:Open ${RUNNING}`);
+    try {
+      await app.waitFor("label:Stop", { timeout: attempt === 3 ? 60_000 : 3_000 });
+      break;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
   await shot(app, "02-running-session.png");
 }, 240_000);

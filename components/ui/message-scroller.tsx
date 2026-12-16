@@ -15,7 +15,7 @@ import type {
 // `nsh`'s virtualized `List`, so only the turns near the screen exist, however long it grows.
 import { cleanup, context, List, signal, split, View } from "nsh";
 
-import { CAPSULE_RADIUS, colors, follow, motion, stroke, surfaceShadow } from "../../lib/ui/theme";
+import { CAPSULE_RADIUS, colors, controlHeight, follow, motion, stroke, surfaceShadow } from "../../lib/ui/theme";
 import {
   Button,
   buttonGlyph,
@@ -241,7 +241,10 @@ export function MessageScrollerViewport<T>(props: MessageScrollerViewportProps<T
         props.onViewableItemsChange?.(info);
       }}
       style={[messageScrollerLook.viewport, props.style ?? null]}
-      contentStyle={{ ...messageScrollerLook.content, ...props.contentStyle }}
+      contentStyle={{
+        ...messageScrollerLook.content,
+        ...props.contentStyle,
+      }}
     >
       {props.children}
     </List>
@@ -381,6 +384,12 @@ const itemGap = 32;
 /** How far a scroller's button sits from the edge it points past: 16 points. */
 const buttonInset = 16;
 
+/** The room one chip needs at an end of the turn column: its inset, its height and a clear gap. */
+function chipGutter(): number {
+  return buttonInset + controlHeight.sm + 8;
+}
+
+
 /** A row's key the way the list names it: its `key`, its `id`, or its index. */
 function defaultKey(item: unknown, index: number): string {
   if (typeof item === "object" && item !== null) {
@@ -481,7 +490,7 @@ interface MessageScrollerLook {
   readonly root: ViewStyle;
   /** The viewport (`MessageScrollerViewport`): the room left by the frame, the list's own. */
   readonly viewport: ViewStyle;
-  /** The content (`MessageScrollerViewport`): rows 32 points apart. */
+  /** The content (`MessageScrollerViewport`): rows 32 points apart, clear of the chip gutters. */
   readonly content: ListContentStyle;
   /** A turn (`MessageScrollerItem`): never narrower nor shorter than what is in it. */
   readonly item: ViewStyle;
@@ -509,6 +518,9 @@ const messageScrollerLook: MessageScrollerLook = {
       width: "100%",
       position: "relative",
       overflow: "hidden",
+      // Bands at both ends hold the floating chips; the viewport lays out between them.
+      paddingTop: chipGutter(),
+      paddingBottom: chipGutter(),
     };
   },
   get viewport(): ViewStyle {

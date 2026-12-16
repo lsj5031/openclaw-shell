@@ -41,6 +41,7 @@ export type InputProps = Omit<BaseInputProps, "readonly"> & {
   /** The id a `Label htmlFor` or a `FieldLabel` uses to focus this input. */
   id?: string;
   /** Default `default`: the field's fill and edge. `ghost`: nothing at rest, the focus ring kept.
+   * `embedded`: text only, no frame, hover or focus mark (inside a compound field that draws them).
    * @default "default"
    */
   variant?: InputVariant;

@@ -2,7 +2,7 @@ import type { SessionSummary } from "../state";
 
 export type AttentionReason = "Approval needed" | "Unread";
 export type SessionGroup = {
-  key: "attention" | "pinned" | "running" | "recent";
+  key: "attention" | "pinned" | "running" | "recent" | "results";
   label: string;
   rows: SessionSummary[];
 };

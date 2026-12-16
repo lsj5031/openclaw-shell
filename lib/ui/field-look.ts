@@ -101,15 +101,17 @@ export const fieldSize = terminal
       pad: pointer ? 10 : 14,
     };
 
-/** A field's variants: `default` the field's fill and edge, `ghost` neither until the keys are in it. */
-export type InputVariant = "default" | "ghost";
+/** A field's variants: `default` the field's fill and edge, `ghost` neither until the keys are in it, `embedded` no frame or focus mark at all (a compound field around it draws the one). */
+export type InputVariant = "default" | "ghost" | "embedded";
 
 /** Options of `fieldLook` and `inputLook`. */
 export interface FieldLookOptions {
   /**
    * `default`: the field's fill and edge. `ghost`: nothing at rest — no fill, no edge — with
    * the text and the placeholder as they are and the focus ring kept (a search field, a title
-   * that turns into a field); disabled and invalid still show.
+   * that turns into a field); disabled and invalid still show. `embedded`: the text alone, with
+   * no fill, edge, hover or focus mark, for a control inside a compound field whose frame draws
+   * the one focus treatment.
    */
   variant?: Live<InputVariant | undefined>;
   /** Edged in the danger tone, its focus edge too. */
@@ -140,12 +142,14 @@ export interface FieldLookOptions {
 /** Resolved boolean state flags of `FieldLookOptions`. */
 function fieldFlags(o: FieldLookOptions | undefined) {
   const invalid = !!read(o?.invalid);
-  const ghost = (read(o?.variant) ?? "default") === "ghost";
+  const variant = read(o?.variant) ?? "default";
+  const ghost = variant === "ghost";
+  const embedded = variant === "embedded";
   const disabled = !!read(o?.disabled);
   const readOnly = !!read(o?.readOnly);
-  const flat = readOnly || disabled;
+  const flat = readOnly || disabled || embedded;
   const focused = !!read(o?.focused);
-  return { invalid, ghost, disabled, flat, focused };
+  return { invalid, ghost, embedded, disabled, flat, focused };
 }
 
 /**
@@ -153,7 +157,8 @@ function fieldFlags(o: FieldLookOptions | undefined) {
  * disabled, and transparent while `ghost` or painted by `field.disabled.face`.
  */
 function fieldEdge(o: FieldLookOptions | undefined): string {
-  const { invalid, ghost, disabled, flat } = fieldFlags(o);
+  const { invalid, ghost, embedded, disabled, flat } = fieldFlags(o);
+  if (embedded) return wellEdgeClasses({ rest: "border-transparent" });
   if (invalid) return wellEdgeClasses({ rest: "border-destructive", invalid });
   if (ghost) return wellEdgeClasses({ rest: "border-transparent" });
   if (disabled && feedback.disabled.replaceFace) {
@@ -176,7 +181,8 @@ export function insetShade(): ViewStyle {
 
 /** A field with the keys: the theme's focus ground (a ghost field keeps none) and focus edge. */
 function fieldFocus(o: FieldLookOptions | undefined): ViewStyle {
-  const { invalid, ghost } = fieldFlags(o);
+  const { invalid, ghost, embedded } = fieldFlags(o);
+  if (embedded) return {};
   const field = fieldDrawn(control("field"));
   const tone = fieldFocusTone(field, invalid);
   if (terminal) return { borderColor: tone };
@@ -188,7 +194,8 @@ function fieldFocus(o: FieldLookOptions | undefined): ViewStyle {
  * focus ring and inset shade. `fieldLook` adds the row; `inputLook` spreads this under the text.
  */
 export function fieldFrame(o: FieldLookOptions | undefined): ViewStyle {
-  const { invalid, ghost, disabled, flat, focused } = fieldFlags(o);
+  const { invalid, ghost, embedded, disabled, flat, focused } = fieldFlags(o);
+  if (embedded) return { borderWidth: 0, backgroundColor: "transparent", outlineStyle: "none", outlineWidth: 0 };
   const field = fieldDrawn(control("field"));
   // A theme that states the ground a field that cannot be used turns over to draws the whole box in
   // it (edge and all) rather than fading it, as WinUI's disabled brushes do.
@@ -251,8 +258,8 @@ export function fieldLook(o?: FieldLookOptions) {
     terminal ? fieldFocus(o) : (lookClasses(fieldFocus(o), state).rest ?? {});
   // The hover fill and edge: none while the field has the keys, is invalid, ghost, disabled or flat.
   const hover = (): ViewStyle | undefined => {
-    const { invalid, ghost, disabled, flat, focused } = fieldFlags(o);
-    if (focused || invalid || ghost || disabled || flat) return undefined;
+    const { invalid, ghost, embedded, disabled, flat, focused } = fieldFlags(o);
+    if (focused || invalid || ghost || embedded || disabled || flat) return undefined;
     const field = fieldDrawn(control("field"));
     const { hoverGround } = field;
     if (hoverGround && read(o?.hasKeys)) return undefined;
@@ -326,9 +333,10 @@ export function fieldTextClass(o?: FieldTextOptions): string {
 }
 
 /**
- * An input's text in a field: the field's size and padding, the placeholder in the muted colour
- * (shadcn's `muted-foreground`), the caret and selection in the accent. Call it where the style is
- * read, so it follows the theme. The ink is `fieldTextClass`, a class on the same node.
+ * An input's text in a field: the field's size and padding, the placeholder in the faint colour
+ * (visibly lighter than the value in both schemes, still at 4.5:1 on the field ground), the caret
+ * and selection in the accent. Call it where the style is read, so it follows the theme. The ink
+ * is `fieldTextClass`, a class on the same node.
  */
 export function fieldText(o?: FieldTextOptions): InputStyle {
   const field = fieldDrawn(control("field"));
@@ -362,7 +370,7 @@ export function fieldText(o?: FieldTextOptions): InputStyle {
     flex: 1,
     paddingHorizontal: fieldSize.pad,
     fontSize: fieldSize.font,
-    placeholderColor: colors.mutedForeground,
+    placeholderColor: colors.faint,
     caretColor: colors.brand,
     selectionColor: colors.brand,
     // The text starts where the writing direction does: a right-to-left app types from the right.

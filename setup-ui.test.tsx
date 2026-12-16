@@ -44,14 +44,14 @@ test("setup hides chat with a retained profile and can cancel pairing or show re
   expect(app.texts()).toContain(pairing);
   expect(app.enabled(address)).toBe(false);
   expect(app.enabled("text:Connecting…")).toBe(false);
-  expect(app.enabled("text:Cancel and retry existing profile")).toBe(true);
+  expect(app.enabled("text:Cancel and use saved gateway")).toBe(true);
   await app.press("text:Deny pairing");
   expect(app.texts()).toContain("pairing denied");
   expect(app.texts()).not.toContain(pairing);
   expect(app.enabled(connect)).toBe(true);
   await app.press(connect);
   expect(app.texts()).toContain(pairing);
-  await app.press("text:Cancel and retry existing profile");
+  await app.press("text:Cancel and use saved gateway");
   expect(app.count("label:Message OpenClaw")).toBe(1);
   expect(app.shows(address)).toBe(false);
 });

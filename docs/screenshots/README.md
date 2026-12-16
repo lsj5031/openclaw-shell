@@ -40,26 +40,26 @@ The full set, in product-demo order:
 02-running-session      Packaging mid-run, "Responding", streamed reply and Stop
 03-settings             the settings sheet below the title bar: connection, remote commands, shell access
 04-first-run            clean machine's first-run card (no saved profile)
-05-session              Window tour transcript: day divider, markdown, list markers
-06-rich-content         fenced tsx code block with copy, and build.zip artifact card
+05-session              Window tour transcript: day divider, markdown, list markers, chips in reserved bands
+06-rich-content         fenced tsx code block with copy, and build.zip card with Download (secondary) and Copy (ghost)
 07-search-empty         search with no match: artwork, "No matching chats" and Reset filter
 08-sidebar-collapsed    the sidebar hidden, transcript full width
 09-composer-draft       a draft in the focused composer, Send enabled
 10-hover-send           the pointer over the enabled Send button
-11-setup-change         setup reached from Settings, with Retry existing profile
+11-setup-change         setup reached from Settings, with Use saved gateway
 12-setup-filled         address, token and name typed, Connect enabled
 13-setup-plaintext      ws:// address asks for the unencrypted-host consent
 14-setup-error          Connect with no token: the destructive validation box
-15-search-match         search with matches: the filtered session list
+15-search-match         search with matches: Results heading and highlighted term
 16-more-sessions        recent sessions expanded with Show more
 17-sort-oldest          recent chats sorted oldest first
-18-row-hover            a session row under the pointer: lighter hover wash and preview tooltip beside the row
-19-focus-ring           keyboard focus on a session row, with its preview tooltip beside the row
+18-row-hover            a session row under the pointer: hover wash only and preview-only tooltip beside the row
+19-focus-ring           keyboard focus on a session row: ring and preview-only tooltip (narrow flips it above the row)
 20-message-copy-hover   the message copy control under the pointer, beside the assistant name
 21-tooltip-status       keyboard focus on the status label: endpoint tooltip
 22-settings-hover       the Change gateway button under the pointer, with its visible hover face
 23-settings-focus       keyboard focus ring on Close settings
-24-tooltip-info         keyboard focus on the thinking info trigger: its tooltip below the trigger, inside the sheet
+24-tooltip-info         keyboard focus on the thinking info trigger: one-line tooltip below the trigger, inside the sheet
 25-image                an inline PNG in the transcript with its file actions
 26-image-viewer         the image viewer open, the picture fitted inside its dialog card
 27-image-viewer-hover   the image viewer close control under the pointer
@@ -70,7 +70,7 @@ The full set, in product-demo order:
 
 `04-first-run.png` is the card of a window with **no saved profile**, so it needs a
 window of its own. `11-setup-change.png` is the setup card reached by **Change
-gateway**; it keeps the saved profile and its retry button, so it runs in the console
+gateway**; it keeps the saved profile and its Use saved gateway button, so it runs in the console
 window and is not the first-run picture. `29-setup-hover.png` and
 `30-setup-busy.png` run in the first-run window.
 
@@ -117,16 +117,20 @@ pictures. In the first-run window, the fixture holds the socket handshake open f
 Connecting… state.
 
 The flows run in one window, so `openApp` resets the previous flow's search, draft,
-sidebar, sort order, open viewer and setup fields before it builds the next state,
+sidebar (expands it), sort order, open viewer and setup fields before it builds the next state,
 and `openChat` presses a row again if the first press only dismissed a focused
 row's tooltip.
 Without that reset, the search from `07-search-empty` hides every row from the next
 flow (the reset presses the search field's Clear search button), the sort from
 `17-sort-oldest` reorders later pictures, and the setup error from `14-setup-error`
 would stay on the next setup card (the card clears it on any field change too).
+`sidebar-collapsed` also moves the pointer off the toggle after the press (`clearHover`),
+so 08 captures the toggle at rest rather than with its hover box.
 
 The pointer-hover tooltip is captured in `18-row-hover` at both widths: the pointer
-rests on Window tour and its preview tooltip opens beside the row, to the right. The
+rests on Window tour and its preview-only tooltip opens beside the row, to the right;
+near the bottom of the list the tooltip flips above the row so it never covers the
+composer (the row title stays in the row, never in the tooltip). The
 endpoint and settings-info tooltips use the keyboard-focus path (`21`, `24`); the
 status label is focusable so its endpoint tooltip is reachable from the keyboard, and
 the settings info tooltip opens below its trigger inside the sheet. Every manual cell

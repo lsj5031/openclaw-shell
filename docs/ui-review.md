@@ -1,11 +1,12 @@
 # UI review
 
-Round 2 and round 3 passes over the Windows app. Every screen and reachable state is
+Round 2, round 3 and round 4 passes over the Windows app. Every screen and reachable state is
 inventoried in `docs/ui-checklist.md`, shot by the app's own visual harness
 (`scripts/visual.sh`) at 1440 × 900 and at the app's narrow 760 × 520, in both the
 dark and the light scheme, and reviewed against the real token values. Round 3 is a
 designer critique of the finished screens: every picture was looked at before the
-docs were re-read, and findings were graded P1/P2/P3.
+docs were re-read, and findings were graded P1/P2/P3. Round 4 is the next designer
+critique of the same 120 pictures; its findings and fixes are below.
 
 The 30 picture sets are in `docs/screenshots/` (120 files). Each set has four files:
 the dark normal picture (`NAME.png`), the light normal picture (`NAME-light.png`),
@@ -50,7 +51,7 @@ are fixed in shared code below. No P1 was found: no screen blocks its task.
   now marks the token `invalid` and moves focus there.
 - **24-tooltip-info** — the hint explained a limitation ("Only thinking text supplied
   by the model is available."). It now reads "Shows the thinking text the model sends,
-  when it sends any."
+  when it sends any." (Round 4 shortened it again to "Thinking text from the model.")
 - **28-approval** — the approval command was 11px muted sans. It is now 12px mono in
   foreground ink.
 
@@ -61,9 +62,6 @@ are fixed in shared code below. No P1 was found: no screen blocks its task.
   arrow with its tooltip carries the order; renaming the group would tie its identity
   to the sort, and a second label in the narrow sidebar header would crowd the search
   field.
-- **15-search-match** — matched characters are not highlighted. This is a simple
-  session-name filter and the one matching row is visible in full; a second emphasis
-  layer adds no clarity.
 - **06-rich-content** — the artifact card stays capped at 540px while fenced code
   fills the column. This is the documented round-2 decision: the card is a file item,
   not a second code block.
@@ -78,6 +76,49 @@ Re-shooting the keyboard-focus states exposed two harness dependencies, now hand
 `scripts/visual.sh` runs `scripts/focus-window.ps1` to bring the demo window to the
 front before the keyboard flows, because Windows sends Tab traversal only to the
 active window.
+
+## Round 4 designer critique
+
+Round 4 looked at all 120 round-3 pictures. Each P1/P2 finding was fixed in shared
+components or tokens, or in the visual harness where a picture carried the previous
+flow's state. Three claims did not reproduce in the round-3 PNGs: `18-row-hover`
+already showed only the 5% hover wash with no outline (the white 2px ring is the
+keyboard focus ring in `19-focus-ring`, drawn only by `focusVisibleStyle` on
+`SessionButton`); `07-search-empty` already showed one 2px brand ring (the search and
+composer fields now use the shared `Input`'s `embedded` variant, so only the field
+wrapper can draw focus); and `13-setup-plaintext` has no red error band (the band is
+in `14-setup-error`, and fields and the band already measured equal at
+`shape.control`). The fixes below are still applied where meaningful.
+
+### P1/P2 findings fixed
+
+| # | Screen / state | Finding | Fix |
+| --- | --- | --- | --- |
+| 1 | 18-row-hover, 19-focus-ring | A hovered row looked focused with a white 2px outline that outranked the selected row. | Checked: the hovered row paints only the 5% wash; the 2px ring is `focusVisibleStyle` on the keyboard-focused row in 19. The 18/19 pictures keep that split; no ring is drawn on hover. |
+| 2 | 19-focus-ring narrow, 18-row-hover narrow | The row tooltip repeated the title and near the bottom opened over the composer. | `SessionButton` in `windows/ChatWindow.tsx` shows the preview only (no title, width 280). `placeTooltip()` measures the row on layout, enter and focus; when less than 50pt remains below, `side` flips to `top`. `Bubble` in `components/ui/tooltip.tsx` now paints a solid `colors.popover` ground so a flipped bubble stays readable over a row. |
+| 3 | 19-focus-ring narrow, 05-session narrow | The scroll chips floated on top of message text and bubbles. | `MessageScroller` root reserves `chipGutter()` (48pt) top and bottom; the list scrolls between those bands and clips there, so the chips always sit in clear space. |
+| 4 | 26-image-viewer | The image ran flush to the card's left, right and bottom edges while the header kept 16pt padding. | `InlineImage` fits the image inside `min(window * 0.9 - 32, (windowH - 120) * ratio)`, wraps it in a `shape.container` rounded, hairline-bordered view and uses 16pt card padding and a 12pt gap; the header stretches to the same width. |
+| 5 | 04-first-run | Focus landed in optional Name while Gateway token was empty and had no hint. | `Setup.tsx` focuses the first empty required field on mount (`address`, else `token`). The token placeholder reads "Paste your gateway token" and the hint "Found in the gateway's setup output." follows the field. |
+| 6 | 04-first-run | The Name placeholder was the same colour as a real value in Gateway address. | `fieldText().placeholderColor` is `colors.faint` (contrast 5.31 light / 4.79 dark on the field ground); `ChatWindow` composer sets the same `colors.faint`. Values stay `colors.foreground`. |
+| 7 | 11-setup-change | "Retry existing profile" was jargon and appeared as an unexplained second button. | The button now reads "Use saved gateway" (busy: "Cancel and use saved gateway") and the subtitle with a saved profile reads "Enter a new address and token, or use the saved gateway." The setup and headless tests use the new label. |
+| 8 | 07-search-empty | Search focus looked like a doubled ring. | `ChatWindow` now uses the shared `Input` component with the new `variant="embedded"` (text only, no frame, hover or focus mark) inside the search and composer wrappers; the wrapper's `fieldFocusRing()` is the one ring. |
+| 9 | 06-rich-content | The two 12px artifact icons looked alike and had no labels. | Download is `variant="secondary"` with tooltip "Download file"; Copy stays ghost with tooltip "Copy path" / "Copied". Shape and weight now differ at a glance. |
+| 10 | 09-composer-draft | The wide shot kept the sidebar collapsed from the previous flow; the empty state showed while a draft existed. | `openApp()` in `test/.visual/lib.ts` expands the sidebar (and clears sort, search, draft, viewer and setup fields). `ChatWindow` hides the empty-state header/content when `draft().trim()` or staged images exist, while keeping the `Empty` column at `flex: 1` so the composer stays at the bottom. |
+| 11 | 02-running-session | "Responding", Stop and "Message OpenClaw…" sent three different signals. | The composer placeholder is "Waiting for the reply…" while a run is targeted or stopping; "Waiting for the gateway…" when not ready with a transcript; otherwise "Message OpenClaw…". |
+| 12 | 15-search-match | The filtered list kept the RECENT heading and did not highlight the match. | A search groups all matches under the heading "Results" (no sort icon; `SessionGroup` gains the `results` key) and each row highlights the matched substring in `colors.brand` with title weight. Headless tests expect `RESULTS` while filtering. |
+| 13 | 01-console, 08-sidebar-collapsed | "Show 2 more" was centered body text, unlike every other action. | New `SidebarAction` row: full width, a 28pt icon box with `ChevronDown`, label at `font.size("label")` in `colors.mutedForeground`, hover wash, focus ring and the row press style. |
+| 14 | 08-sidebar-collapsed | After collapsing, the toggle showed a bordered hover box around the panel glyph, reading as a doubled glyph. | The `sidebar-collapsed` flow now calls `clearHover()` after the press so the pointer rests on the title instead of the toggle; 08 shows the toggle at rest with its `PanelLeftOpen` glyph only. |
+| 15 | 24-tooltip-info narrow | The info tooltip still covered its row and wrapped to three lines. | The hint is shortened to "Thinking text from the model." (fits one line), `TooltipContent` opens `side="bottom" align="end" collisionPadding={20}`, and the tooltip test waits for the new text. |
+
+### P3 findings fixed
+
+- **14-setup-error** — the red band text is 13px over 18px line height and the band
+  takes the field's own corners via `fieldCorners(fieldDrawn(control("field")))`.
+  `destructive / tint.destructive` measures 4.79:1 light / 6.61:1 dark, above 4.5:1.
+- **Error and warning tint radius** — fields and the setup error band both draw the
+  field corner token (`shape.control`, 4pt = 8 device px at 2x); the band now derives
+  its corners from the field helper, so the two cannot diverge. The approval card keeps
+  its container radius.
 
 ## Contrast
 
@@ -123,7 +164,7 @@ are at least 8.30:1; the selected-row bar on its new fill is 7.76 / 9.75.
 | mutedForeground / tint.warning | 6.08 | 7.42 | 4.5 | pass |
 | mutedForeground / chrome (neutral status) | 5.59 | 10.84 | 4.5 | pass |
 | mutedForeground / modal (sheet hint) | 6.03 | 10.15 | 4.5 | pass |
-| mutedForeground / field ground (placeholder) | 6.46 | 10.15 | 4.5 | pass |
+| faint / field ground (placeholder) | 5.31 | 4.79 | 4.5 | pass |
 | foreground / field ground (input text) | 16.82 | 16.29 | 4.5 | pass |
 | faint / background (Thinking label) | 4.96 | 5.51 | 4.5 | pass |
 | faint / card | 5.32 | 4.79 | 4.5 | pass |
@@ -259,52 +300,65 @@ visible geometry stays compact; the hit target is larger.
 ## Per-image review
 
 - **01-console** — app at rest on the empty Scratchpad pane. Sidebar has Needs
-  attention (Release brief, unread 2) and seven Recent rows folded to "Show 2 more";
+  attention (Release brief, unread 2) and seven Recent rows folded to a "Show 2 more" row with its chevron;
   selected row has the 7.5% fill and brand bar, gear is calm, the composer shows
   "Message OpenClaw…" above the readable disabled Send. No approval is present.
 - **02-running-session** — Packaging mid-run. "RUNNING" group with cyan dot, streaming
-  reply, Stop beside the composer. Light and narrow keep the same layout.
+  reply, Stop beside the composer and the placeholder "Waiting for the reply…". Light
+  and narrow keep the same layout.
 - **03-settings** — Settings sheet below the 48px title bar; window controls visible;
   gear shows the selected brand tint; Remote commands copy fits two lines; switches
   and connection section read in order.
 - **04-first-run** — clean first-run card with matching ground, 16px rhythm, title
-  weight, token radii and the 48px title bar.
+  weight, token radii and the 48px title bar. Focus starts in Gateway address (the first
+  empty required field), Gateway token shows "Paste your gateway token" with "Found in
+  the gateway's setup output." beneath it, and all placeholders use the faint colour,
+  visibly lighter than a value.
 - **05-session** — Window tour transcript. Every row shows its session name; attentive
   Release brief shows "Release brief" with preview only in the tooltip; calm gear;
-  empty composer shows "Message OpenClaw…".
+  empty composer shows "Message OpenClaw…". The scroll chips sit in the reserved
+  top/bottom bands, clear of the text in the narrow pair.
 - **06-rich-content** — Build notes with full-width fenced `tsx` block and the
-  `build.zip` artifact card. Archive tile is 36px with an 18px glyph, and the download
-  and copy buttons have readable 24px boxes plus slop.
+  `build.zip` artifact card. Archive tile is 36px with an 18px glyph, and Download is a
+  secondary button ("Download file" tooltip) and Copy is a ghost button ("Copy path" /
+  "Copied"), so the two actions differ in weight and shape.
 - **07-search-empty** — focused search with "no such chat": brand field outline,
   SearchX artwork, "No matching chats", the next-step line and Reset filter, centered
   compact. Sidebar has an empty-list state, not a dead end.
 - **08-sidebar-collapsed** — sidebar hidden; transcript and composer full width; the
-  collapse button shows its selected state; disabled Send reads clearly.
-- **09-composer-draft** — draft with caret, enabled Send; the composer ring is a
-  single clean brand outline (no double border).
+  toggle rests bare (no hover box) and shows only the `PanelLeftOpen` glyph; disabled
+  Send reads clearly.
+- **09-composer-draft** — sidebar expanded, draft with caret, enabled Send; the
+  empty-state line is hidden while the draft exists and the composer stays at the
+  bottom; the outer field draws one clean brand ring.
 - **10-hover-send** — pointer on Send; enabled Send keeps its primary fill with the
   hover face, composer focused.
-- **11-setup-change** — setup reached from Settings with Retry existing profile; same
-  ground, rhythm, title and 48px bar.
-- **12-setup-filled** — address, token, name filled; last field focus line; Connect
-  enabled.
+- **11-setup-change** — setup reached from Settings: "Use saved gateway" beside
+  Connect, with "Enter a new address and token, or use the saved gateway." as the
+  subtitle; focus starts in Gateway address; same ground, rhythm, title and 48px bar.
+- **12-setup-filled** — address, token and name filled; the token field shows its
+  masked value and the address/name values are foreground ink; last field focus line;
+  Connect enabled.
 - **13-setup-plaintext** — ws:// address; unencrypted-host consent switch above the
   actions; fits both widths.
 - **14-setup-error** — Connect with no token; the token field is marked invalid and
-  focused, beside the destructive validation box.
-- **15-search-match** — search "Build" keeps Build notes and hides non-matching rows;
-  the focused search shows the brand field outline and the Clear search control.
+  focused, beside the destructive validation band (13px text, field corners, 4.79:1 /
+  6.61:1 contrast).
+- **15-search-match** — search "Build" shows one row under the heading "Results"
+  (no sort icon), with "Build" highlighted in brand ink; the focused search shows one
+  brand field outline and the Clear search control.
 - **16-more-sessions** — Recent expanded with Show more while Packaging runs; the
   last hidden row, Keyboard audit, appears below the first five.
 - **17-sort-oldest** — sort flips to "Oldest first" with the up arrow; Recent rows run
   from Keyboard audit to Build notes.
 - **18-row-hover** — pointer on Window tour while Scratchpad is selected; both the
   normal and narrow pairs show the unselected row's 5% hover wash (lighter than the
-  selected row's 7.5% fill) and its preview tooltip, which opens beside the row on the
-  right. No picture matches `01-console`.
-- **19-focus-ring** — keyboard focus on the Changelog draft row: focus ring around
-  the row and the preview tooltip opened from focus beside the row on the right
-  (inside the transcript edge, not over the sidebar rows).
+  selected row's 7.5% fill) and its preview-only tooltip beside the row on the right,
+  with no focus ring on the hovered row. No picture matches `01-console`.
+- **19-focus-ring** — keyboard focus on the Changelog draft row: 2px white focus ring
+  around the row and the preview-only tooltip. In the narrow pair the tooltip flips
+  above the row (no room below), clear of the composer; in the wide pair it opens
+  beside the row on the right.
 - **20-message-copy-hover** — pointer on the Window tour assistant turn's Copy
   message control; Copy sits beside the assistant name and time (not at the far right
   edge), with its hover face and 32pt hit target. In the narrow pair the floating
@@ -317,14 +371,14 @@ visible geometry stays compact; the hit target is larger.
 - **23-settings-focus** — keyboard focus on Close settings; clear 2px focus ring in
   the sheet header, controls still below the title bar.
 - **24-tooltip-info** — keyboard focus on the thinking info trigger: ring around the
-  info target and the thinking-hint tooltip below it and inside the sheet (start
-  aligned, 20pt from the window edge), title "Settings" readable; the hint reads
-  "Shows the thinking text the model sends, when it sends any."
+  info target and the one-line thinking-hint tooltip "Thinking text from the model."
+  below it and inside the sheet (end aligned, 20pt from the window edge); the row it
+  describes stays readable above it.
 - **25-image** — Screenshot review transcript with the inline PNG preview, filename
   and download/copy actions; image has a zoom cursor and 8px container corners.
-- **26-image-viewer** — viewer open with the full-resolution 2x demo image fitted
-  inside the 90% dialog card (no overflow), filename caption, close control focused,
-  backdrop scrim.
+- **26-image-viewer** — viewer open with the full-resolution 2x demo image inset 16pt
+  inside the 90% dialog card in a rounded, hairline-bordered frame (bottom corners
+  match the card), filename caption, close control focused, backdrop scrim.
 - **27-image-viewer-hover** — pointer on Close image viewer: the close control's hover
   face reads clearly against the viewer header.
 - **28-approval** — Keyboard audit row moved to Needs attention with the "Approval

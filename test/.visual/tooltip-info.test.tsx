@@ -13,6 +13,6 @@ test("the settings info tooltip", async () => {
   await app.keyboard.press("tab");
   await app.wait(400);
   // Only the focused info trigger shows this hint; the wait fails instead of capturing a missing tooltip.
-  await app.waitFor("text:Shows the thinking text the model sends, when it sends any.", { timeout: 5_000 });
+  await app.waitFor("text:Thinking text from the model.", { timeout: 5_000 });
   await shot(app, "24-tooltip-info.png");
 }, 240_000);

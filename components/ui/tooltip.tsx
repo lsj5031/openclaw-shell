@@ -10,7 +10,7 @@ import {
   type TooltipProps as BaseTooltipProps,
 } from "nsh/base";
 
-import { alpha, font, rounded, shape, surface, surfaceBorderWidth } from "../../lib/ui/theme";
+import { alpha, colors, font, rounded, shape, surface, surfaceBorderWidth } from "../../lib/ui/theme";
 import { Button, type ButtonProps } from "./button";
 import { type PopupAlign, type PopupPositioning, type PopupSide } from "../../lib/ui/popup";
 import {
@@ -258,6 +258,10 @@ function tooltipLook(o?: TooltipLookOptions) {
       ? "gap-2 rounded-(--radius-lg) p-2.5"
       : "flex-row items-center gap-2 rounded-(--radius-md) px-2 py-1",
     style: {
+      // A solid ground keeps the bubble readable where it lies over text.
+      get backgroundColor() {
+        return colors.popover;
+      },
       get boxShadow() {
         return surface("inverse").style.boxShadow ?? "none";
       },

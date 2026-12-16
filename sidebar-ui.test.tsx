@@ -39,7 +39,7 @@ test("sessions group by attention and search narrows the list", async () => {
   expect(text()).toContain("Gamma notes");
 
   await app.type("label:Search sessions", "Beta");
-  expect(text()).toContain("RUNNING");
+  expect(text()).toContain("RESULTS");
   expect(text()).toContain("Beta build");
   expect(text()).not.toContain("Alpha needs you");
   expect(text()).not.toContain("Gamma notes");

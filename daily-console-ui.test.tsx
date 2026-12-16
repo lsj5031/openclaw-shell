@@ -122,7 +122,7 @@ test("attention reasons follow filtering, expansion and resolution", async () =>
   expect(app.texts()).not.toContain("Packaging");
   await app.host.send("approval-resolved");
   expect(app.texts()).not.toContain("Approval needed");
-  expect(app.texts()).toContain("RECENT");
+  expect(app.texts()).toContain("RESULTS");
   await app.host.send("mark-review-unread");
   await app.waitFor("label:Open Release checklist, Unread");
 });

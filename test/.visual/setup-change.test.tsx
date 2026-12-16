@@ -1,4 +1,4 @@
-// Setup reached from Settings: the saved profile keeps its retry action.
+// Setup reached from Settings: the saved gateway stays one press away.
 import { test } from "nsh/test";
 import { openApp, shot } from "./lib";
 

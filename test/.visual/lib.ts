@@ -56,14 +56,15 @@ export async function openApp(): Promise<App> {
   }
   // The flows share one window: leave the previous flow's search, draft, sidebar
   // and setup behind before the next state is built.
-  if (app.shows("text:Retry existing profile")) {
-    await app.press("text:Retry existing profile");
+  if (app.shows("text:Use saved gateway")) {
+    await app.press("text:Use saved gateway");
     await settle(app);
   }
   if (app.shows("label:Gateway address")) {
-    await app.clear("label:Gateway address");
-    await app.clear("label:Gateway token");
-    await app.clear("label:Gateway name");
+    // Clear only what a flow typed, in reverse order, so the first required field keeps the focus.
+    if (app.value("label:Gateway name")) await app.clear("label:Gateway name");
+    if (app.value("label:Gateway token")) await app.clear("label:Gateway token");
+    if (app.value("label:Gateway address")) await app.clear("label:Gateway address");
     await settle(app);
   }
   if (app.shows("label:Expand sidebar")) {
@@ -116,29 +117,32 @@ export async function waitForWindowFocus(app: App, timeout = 8_000): Promise<voi
 
 /** Opens one demo session and waits until its transcript is on screen. */
 export async function openChat(app: App, name: string, text: string): Promise<void> {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // A focused row's tooltip can swallow the press that dismisses it; rest the pointer and press again.
+    if (attempt > 0) await clearHover(app);
     await app.press(`label:Open ${name}`);
     try {
-      await app.waitUntil(() => app.texts().some((line) => line.includes(text)), { timeout: attempt === 2 ? 60_000 : 3_000 });
+      await app.waitUntil(() => app.texts().some((line) => line.includes(text)), { timeout: attempt === 3 ? 60_000 : 3_000 });
       await settle(app);
       return;
     } catch (error) {
-      // A focused row's tooltip can swallow the press that dismisses it; press again.
-      if (attempt === 2) throw error;
+      if (attempt === 3) throw error;
     }
   }
 }
 
 /** Opens the empty Scratchpad chat, retrying once if a focused tooltip swallowed the press. */
 export async function openEmptyChat(app: App, name = "Scratchpad"): Promise<void> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // A row tooltip left by the previous step can swallow the press; rest the pointer first.
+    if (attempt > 0) await clearHover(app);
     await app.press(`label:Open ${name}`);
     try {
-      await app.waitFor("text:Send your first message", { timeout: 2500 });
+      await app.waitFor("text:Send your first message", { timeout: 3000 });
       await settle(app);
       return;
     } catch (error) {
-      if (attempt === 1) throw error;
+      if (attempt === 3) throw error;
     }
   }
 }

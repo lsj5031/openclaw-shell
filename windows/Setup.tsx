@@ -12,7 +12,8 @@ import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
 import { Logo } from "../lib/ui/logo-mark";
 import { enter } from "../lib/ui/enter";
 import { banner, config, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
-import { colors, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
+import { colors, control, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
+import { fieldCorners, fieldDrawn } from "../lib/ui/field-edge";
 
 const rootFont = () => ({ fontFamily: font.sans }) as unknown as ViewStyle;
 
@@ -41,6 +42,7 @@ export function Setup() {
   const name = signal("");
   const plaintextOverrides = signal(new Map<string, boolean>());
   const error = signal("");
+  let addressField: InputRef | undefined;
   let tokenField: InputRef | undefined;
   const rootEnter = enter("fadeIn");
   const cardEnter = enter("fadeInUp", 40);
@@ -51,6 +53,13 @@ export function Setup() {
   };
   let attempt = 0;
   cleanup(() => { attempt++; });
+  // Start where the user has to type: the first empty required field, never the optional name.
+  let focusedFirst = false;
+  effect(() => {
+    if (focusedFirst) return;
+    focusedFirst = true;
+    (url().trim() ? (!token().trim() ? tokenField : undefined) : addressField)?.focus();
+  });
   const connect = async () => {
     if (setupBusy()) return;
     error.set("");
@@ -112,7 +121,7 @@ export function Setup() {
                 Connect to your gateway
               </Text>
               <Text style={{ fontSize: 12, color: colors.mutedForeground }}>
-                Enter the address and token once.
+                {profile() ? "Enter a new address and token, or use the saved gateway." : "Enter the address and token once."}
               </Text>
             </View>
           </View>
@@ -120,6 +129,7 @@ export function Setup() {
           <View style={field}>
             <Text style={labelStyle()}>Gateway address</Text>
             <Input
+              ref={(ref) => { addressField = ref; }}
               value={url()}
               onChange={(event) => { url.set(event.value); if (error()) error.set(""); }}
               onSubmit={() => void connect()}
@@ -137,6 +147,7 @@ export function Setup() {
               value={token()}
               onChange={(event) => { token.set(event.value); if (error()) error.set(""); }}
               onSubmit={() => void connect()}
+              placeholder="Paste your gateway token"
               accessibilityLabel="Gateway token"
               invalid={error() === "Enter the gateway token." && !token().trim()}
               masked
@@ -180,18 +191,19 @@ export function Setup() {
           </If>
 
           <If when={!!status()}>
-            <View style={{ padding: 8, ...rounded(shape.control), backgroundColor: setupBusy() ? tints.info : tints.destructive }}>
-              <Text style={{ fontSize: 12, color: setupBusy() ? colors.foreground : colors.destructive }}>
+            {/* The tinted notice takes the field's own corners, so it lines up with the fields above. */}
+            <View style={{ padding: 10, ...fieldCorners(fieldDrawn(control("field"))), backgroundColor: setupBusy() ? tints.info : tints.destructive }}>
+              <Text style={{ fontSize: 13, lineHeight: 18, color: setupBusy() ? colors.foreground : colors.destructive }}>
                 {status()}
               </Text>
             </View>
           </If>
 
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
-            {/* A first run has no saved profile to return to; a gateway change does. */}
+            {/* A first run has no saved gateway to return to; a gateway change does. */}
             <If when={!!profile()}>
               <Button variant="secondary" onPress={retry}>
-                {setupBusy() ? "Cancel and retry existing profile" : "Retry existing profile"}
+                {setupBusy() ? "Cancel and use saved gateway" : "Use saved gateway"}
               </Button>
             </If>
             <Button onPress={() => void connect()} disabled={setupBusy()}>
