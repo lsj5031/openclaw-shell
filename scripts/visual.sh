@@ -45,6 +45,18 @@ TEMP_ROOT="${TEMP:-${TMPDIR:-/tmp}}/openclaw-shell-visual"
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
 
+# Keyboard focus states (the row, status and settings rings) need the demo window to be the
+# foreground window: Windows sends Tab traversal only to the active window. The helper
+# activates it by its window title just before those flows, so a run started from a
+# background terminal still captures them.
+FOCUS_PS1_WIN="$(cygpath -w "$(pwd)/scripts/focus-window.ps1" 2>/dev/null || echo "scripts/focus-window.ps1")"
+keyboard_flow() {
+  case "$1" in
+    focus-ring|tooltip-status|settings-focus|tooltip-info) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Keep the whole previous set, not only the README's four names.
 for file in "$OUT"/*.png; do
   [ -e "$file" ] || continue
@@ -94,7 +106,26 @@ run_flows() { # port, scheme, then the flows
   shift 2
   for flow in "$@"; do
     echo "[visual] $flow ($scheme)"
-    if ! VISUAL_SCHEME="$scheme" nsh test "test/.visual/$flow.test.tsx" --attach="$port"; then
+    local attempts=1
+    if keyboard_flow "$flow"; then attempts=4; fi
+    local ok=0
+    local attempt
+    for attempt in $(seq 1 "$attempts"); do
+      local hold_pid=""
+      if keyboard_flow "$flow"; then
+        # Hold the demo window in front while the flow runs; the flow waits for focus
+        # before its keys and fails if it never gets it, so the attempt can be retried.
+        command -v powershell.exe >/dev/null 2>&1 && \
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$FOCUS_PS1_WIN" -HoldMs 20000 >/dev/null 2>&1 &
+        hold_pid=$!
+      fi
+      if VISUAL_SCHEME="$scheme" nsh test "test/.visual/$flow.test.tsx" --attach="$port"; then ok=1; fi
+      if [ -n "$hold_pid" ]; then kill "$hold_pid" 2>/dev/null || true; wait "$hold_pid" 2>/dev/null || true; fi
+      if [ "$ok" -eq 1 ]; then break; fi
+      echo "[visual] $flow ($scheme) attempt $attempt did not get keyboard focus; retrying"
+      sleep 1
+    done
+    if [ "$ok" -ne 1 ]; then
       restore
       echo "[visual] $flow failed; the previous pictures are back in $OUT" >&2
       exit 1

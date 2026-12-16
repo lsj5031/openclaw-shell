@@ -351,6 +351,7 @@ function Bubble(props: BubbleProps) {
     "title",
     "class",
     "side",
+    "align",
     "sideOffset",
     "collisionPadding",
   ]);
@@ -358,6 +359,10 @@ function Bubble(props: BubbleProps) {
   return (
     <BaseTooltip
       {...rest}
+      placement={props.placement ?? props.side}
+      align={props.align}
+      offset={props.offset ?? props.sideOffset}
+      margin={props.margin ?? props.collisionPadding}
       class={joinClass(`${look.class} ${bubbleColors()}`, props.class)}
       style={[look.style, props.style ?? null]}
     >

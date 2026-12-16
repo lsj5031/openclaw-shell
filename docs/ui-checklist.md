@@ -20,7 +20,7 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Main window · sidebar | more sessions · expanded | [x] | [x] | [x] | [x] | 16-more-sessions (Keyboard audit revealed) |
 | Main window · sidebar | sort recent · oldest first | [x] | [x] | [x] | [x] | 17-sort-oldest |
 | Main window · sidebar | new chat · creating | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Transient; the fixture answers sessions.create at once. |
-| Main window · sidebar | hover · session row | [x] | [x] | [x] | [x] | 18-row-hover (hover wash and preview tooltip in both widths) |
+| Main window · sidebar | hover · session row | [x] | [x] | [x] | [x] | 18-row-hover (5% hover wash under the 7.5% selected fill; preview tooltip opens beside the row in both widths) |
 | Main window · sidebar | keyboard focus ring · row / control | [x] | [x] | [x] | [x] | 19-focus-ring, 23-settings-focus |
 | Main window · sidebar | narrow | — | — | [x] | [x] | 01, 05, 07, 08 and every set narrow |
 | Main window · sidebar | light / dark | [x] | [x] | [x] | [x] | Every set in both schemes |
@@ -30,7 +30,7 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Main window · transcript | error · send error / connection notice | [ ] manual | [ ] manual | [ ] manual | [ ] manual | The visual fixture accepts every send and stays connected. |
 | Main window · transcript | disabled · approval / Stop unavailable | [ ] manual | [ ] manual | [ ] manual | [ ] manual | 28 shows the approval with its actions enabled; denied, expired and non-abortable branches need another gateway reply. |
 | Main window · transcript | focused · message copy control | [ ] manual | [ ] manual | [ ] manual | [ ] manual | The shared focus ring is shown on a row (19) and settings (23); the copy control's own focused frame is not staged. |
-| Main window · transcript | hover · message copy control | [x] | [x] | [x] | [x] | 20-message-copy-hover |
+| Main window · transcript | hover · message copy control | [x] | [x] | [x] | [x] | 20-message-copy-hover (Copy beside the assistant name; narrow shows the opaque scroll chip) |
 | Main window · transcript | keyboard focus ring · copy control | [ ] manual | [ ] manual | [ ] manual | [ ] manual | The shared focus ring is shown on a row (19) and settings (23); the copy control's own focused frame is not staged. |
 | Main window · transcript | narrow | — | — | [x] | [x] | 01, 02, 05, 06, 08 and every set narrow |
 | Main window · transcript | light / dark | [x] | [x] | [x] | [x] | Every set in both schemes |
@@ -39,7 +39,7 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Main window · transcript | approval · gateway execution approval | [x] | [x] | [x] | [x] | 28-approval |
 | Main window · transcript | image · attachment + viewer | [x] | [x] | [x] | [x] | 25-image, 26-image-viewer |
 | Main window · transcript | older history · load earlier page | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Fixture transcripts fit one history page. |
-| Main window · composer | default · empty draft, Send disabled | [x] | [x] | [x] | [x] | 01-console, 05-session |
+| Main window · composer | default · empty draft, Send disabled | [x] | [x] | [x] | [x] | 01-console, 05-session (placeholder "Message OpenClaw…") |
 | Main window · composer | disabled · Send | [x] | [x] | [x] | [x] | 01-console, 05-session |
 | Main window · composer | focused · draft in the field | [x] | [x] | [x] | [x] | 09-composer-draft |
 | Main window · composer | hover · Send under the pointer | [x] | [x] | [x] | [x] | 10-hover-send |
@@ -56,7 +56,7 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Settings sheet | error · node setting save fails | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Needs a read-only state file. |
 | Settings sheet | disabled · switch while saving | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Needs an in-flight config write; fixture writes settle at once. |
 | Settings sheet | focused · info / switch | [x] | [x] | [x] | [x] | 24-tooltip-info (focused info trigger) |
-| Settings sheet | hover · switch / button | [x] | [x] | [x] | [x] | 22-settings-hover (Change gateway under the pointer) |
+| Settings sheet | hover · switch / button | [x] | [x] | [x] | [x] | 22-settings-hover (Change gateway under the pointer, visible hover face) |
 | Settings sheet | keyboard focus ring · close / switch | [x] | [x] | [x] | [x] | 23-settings-focus (Close settings ring) |
 | Settings sheet | narrow | — | — | [x] | [x] | 03, 22, 23, 24 narrow |
 | Settings sheet | light / dark | [x] | [x] | [x] | [x] | 03, 22, 23, 24 in both schemes |
@@ -65,8 +65,8 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Setup card | change gateway · saved profile, Retry | [x] | [x] | [x] | [x] | 11-setup-change |
 | Setup card | filled · address, token, name | [x] | [x] | [x] | [x] | 12-setup-filled |
 | Setup card | plaintext · ws:// consent switch | [x] | [x] | [x] | [x] | 13-setup-plaintext |
-| Setup card | error · validation / connection | [x] | [x] | [x] | [x] | 14-setup-error |
-| Setup card | busy · Connecting… | [x] | [x] | [x] | [x] | 30-setup-busy |
+| Setup card | error · validation / connection | [x] | [x] | [x] | [x] | 14-setup-error (token marked invalid and focused) |
+| Setup card | busy · Connecting… | [x] | [x] | [x] | [x] | 30-setup-busy (the button carries the busy state; no duplicate banner) |
 | Setup card | disabled · fields while busy | [x] | [x] | [x] | [x] | 30-setup-busy |
 | Setup card | focused · field | [x] | [x] | [x] | [x] | 12-setup-filled, 29-setup-hover |
 | Setup card | hover · button | [x] | [x] | [x] | [x] | 29-setup-hover |
@@ -111,9 +111,9 @@ The 30 picture sets are listed in `docs/screenshots/README.md`: `01-console`, `0
 | Image viewer | keyboard focus ring | [ ] manual | [ ] manual | [ ] manual | [ ] manual | Close takes focus on open (26) and hover is 27; a separate keyboard-only frame is not staged. |
 | Image viewer | narrow | — | — | [x] | [x] | 26, 27 narrow |
 | Image viewer | light / dark | [x] | [x] | [x] | [x] | 26, 27 in both schemes |
-| Tooltip | default · session preview | [x] | [x] | [x] | [x] | 19-focus-ring (focused Changelog draft row shows its preview tooltip) |
+| Tooltip | default · session preview | [x] | [x] | [x] | [x] | 19-focus-ring (the focused row shows its preview tooltip beside the row) |
 | Tooltip | default · endpoint (status) | [x] | [x] | [x] | [x] | 21-tooltip-status (focused status shows the endpoint) |
-| Tooltip | default · settings info | [x] | [x] | [x] | [x] | 24-tooltip-info (focused info trigger) |
+| Tooltip | default · settings info | [x] | [x] | [x] | [x] | 24-tooltip-info (focused info trigger; tooltip below it, inside the sheet) |
 | Tooltip | hover | [x] | [x] | [x] | [x] | 18-row-hover (pointer on Window tour shows its preview tooltip; 19, 21 and 24 cover keyboard focus) |
 | Tooltip | focused · info trigger | [x] | [x] | [x] | [x] | 24-tooltip-info |
 | Tooltip | narrow | — | — | [x] | [x] | 19, 21, 24 narrow |
@@ -142,5 +142,5 @@ Every manual cell has a one-line reason in the Notes column. Manual states are r
 - `scripts/visual.sh` starts a dark window and a light window, runs all 24 console flows against both, then does the same for the six first-run flows with no saved profile.
 - Every flow writes four pictures: normal dark, normal light, narrow dark, narrow light. The dark window writes the base name; the light window adds `-light`. 30 sets × 4 = 120 pictures.
 - The fixture pins its scheme before mount; the light window really is the app's light tokens. The two schemes are separate windows because a runtime `setColorScheme` cannot change a pinned fixture.
-- The flows reset shared window state (search, draft, sidebar, sort, viewer, setup fields) so one flow does not leak into the next.
+- The flows reset shared window state (search, draft, sidebar, sort, viewer, setup fields) so one flow does not leak into the next; `scripts/focus-window.ps1` brings the demo window to the front before the keyboard-focus flows so Tab traversal is delivered.
 - A failed run restores the whole previous picture set; the script removes dead `*.png` files on a successful run.

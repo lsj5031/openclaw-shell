@@ -568,7 +568,8 @@ function InlineImage(props: { file: () => CardFile }) {
     const size = ready()?.size;
     return size ? size.width / size.height : 1;
   };
-  const fitWidth = () => Math.max(1, Math.min(windowSize().width - 48, (windowSize().height - 100) * ratio()));
+  // The dialog caps its card at 90% of the window; the picture must fit inside that card.
+  const fitWidth = () => Math.max(1, Math.min(windowSize().width * 0.9 - 48, (windowSize().height - 100) * ratio()));
   const viewImage = (viewing: boolean) => {
     const image = ready();
     if (image && image.viewing !== viewing) preview.set({ ...image, viewing });
@@ -761,7 +762,7 @@ function Turn(props: { message: ChatMessage; day?: string }) {
               width: "100%",
               flexDirection: "row",
               alignItems: "center",
-              justifyContent: mine() ? "flex-end" : "space-between",
+              justifyContent: mine() ? "flex-end" : "flex-start",
               gap: 6,
             }}
           >
@@ -821,6 +822,10 @@ function TimelineRowView(props: { row: TimelineRow }) {
   return <Turn message={props.row.message} day={props.row.day} />;
 }
 
+/** Row fills: the selected row is stronger than the hover wash, in both schemes. */
+const selectedRowFill = () => alpha(colors.foreground, 0.075);
+const rowHoverFill = () => alpha(colors.foreground, 0.05);
+
 function SessionButton(props: { session: SessionSummary }) {
   const selected = () => activeKey() === props.session.key;
   const reason = () => attentionReason(props.session, sessionApprovals());
@@ -868,16 +873,16 @@ function SessionButton(props: { session: SessionSummary }) {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        backgroundColor: selected() ? colors.accent : "transparent",
+        backgroundColor: selected() ? selectedRowFill() : "transparent",
         ...pressTransition("background-color, opacity"),
       }}
-      // The accent fill means selected; a lighter wash marks the row under the pointer.
-      hoverStyle={selected() ? undefined : { backgroundColor: alpha(colors.foreground, 0.07) }}
+      // The stronger fill means selected (with the brand bar); a lighter wash marks the row under the pointer.
+      hoverStyle={selected() ? undefined : { backgroundColor: rowHoverFill() }}
       activeStyle={[sink.activeStyle, { opacity: 0.82 }]}
       focusVisibleStyle={feedback.focusRing()}
     >
-      {/* The selected row keeps WinUI's leading indicator: the accent fill alone is 1.2:1 on the
-          card, below the 3:1 a selected state needs, and the 3-point accent bar clears it. */}
+      {/* The selected row keeps WinUI's leading indicator: the fill alone is below the 3:1 a
+          selected state needs, and the 3-point brand bar clears it. */}
       <If when={selected()}>
         <View
           style={{
@@ -1136,7 +1141,7 @@ function SettingsPanel() {
         return "No thinking text in the loaded messages.";
       }
     }
-    return "Only thinking text supplied by the model is available.";
+    return "Shows the thinking text the model sends, when it sends any.";
   };
   const switchRow: ViewStyle = {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12,
@@ -1167,7 +1172,7 @@ function SettingsPanel() {
                   focusable
                   hitSlop={4}
                   accessibilityLabel="About thinking text"
-                  tooltip={<TooltipContent side="bottom">{thinkingHint()}</TooltipContent>}
+                  tooltip={<TooltipContent side="bottom" align="start" collisionPadding={20}>{thinkingHint()}</TooltipContent>}
                   style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center", ...rounded(shape.container) }}
                   focusVisibleStyle={feedback.focusRing()}
                 >
@@ -1410,7 +1415,7 @@ function ChatContent(props: ChatWindowProps) {
                 paddingLeft: 9,
                 paddingRight: 4,
               }}
-              focusWithinStyle={feedback.focusRing()}
+              focusWithinStyle={fieldFocusRing()}
             >
               <Icon icon={Search} size={sidebarControlIconSize} tint={colors.faint} />
               <Input
@@ -1524,7 +1529,7 @@ function ChatContent(props: ChatWindowProps) {
                   <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: colors.foreground }}>Gateway execution approval</Text>
                   <Badge tone="warning" variant="outline" size="sm">action needed</Badge>
                 </View>
-                <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>{item().details}</Text></Scroll>
+                <Scroll style={{ maxHeight: 120 }}><Text style={{ fontSize: 12, lineHeight: 17, fontFamily: font.mono, color: colors.foreground }}>{item().details}</Text></Scroll>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   <Button size="sm" variant="secondary" disabled={operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "deny")}>Deny</Button>
                   <Button size="sm" disabled={!item().allowOnce || operatorState() !== "ready"} onPress={() => void decideChatApproval(item().id, "allow-once")}>Allow once</Button>
@@ -1684,8 +1689,7 @@ function ChatContent(props: ChatWindowProps) {
                 onPaste={(event) => {
                   if (event.files.length > 0) void readDraftImages(event.files, captureAttachmentScope());
                 }}
-                // The empty pane above already asks for the first message.
-                placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : ""}
+                placeholder={operatorState() !== "ready" && timeline().length > 0 ? "Waiting for the gateway…" : "Message OpenClaw…"}
                 accessibilityLabel="Message OpenClaw"
                 accessibilityHint="Enter to send. Shift+Enter for a new line."
                 multiline

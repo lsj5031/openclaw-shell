@@ -15,7 +15,7 @@ import type {
 // `nsh`'s virtualized `List`, so only the turns near the screen exist, however long it grows.
 import { cleanup, context, List, signal, split, View } from "nsh";
 
-import { CAPSULE_RADIUS, follow, motion } from "../../lib/ui/theme";
+import { CAPSULE_RADIUS, colors, follow, motion, stroke, surfaceShadow } from "../../lib/ui/theme";
 import {
   Button,
   buttonGlyph,
@@ -302,6 +302,8 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
     >
       <View style={{ pointerEvents: "box-none", opacity: slide }}>
         <If when={away()}>
+        {/* The face is opaque so a day divider or line under the floating chip cannot bleed through. */}
+        <View style={messageScrollerLook.buttonFace}>
         <Button
           {...rest}
           variant={variant()}
@@ -323,6 +325,7 @@ export function MessageScrollerButton(props: MessageScrollerButtonProps) {
             />
           )}
         </Button>
+        </View>
         </If>
         <View style={{ position: "absolute", top: 0, end: 0, pointerEvents: "none" }}>
           {props.indicator}
@@ -487,6 +490,8 @@ interface MessageScrollerLook {
   slot(direction: MessageScrollerDirection): ViewStyle;
   /** The button itself: raised, hidden until there is somewhere to go. */
   readonly button: ViewStyle;
+  /** The opaque chip behind the button, so the content scrolling under it never shows through. */
+  readonly buttonFace: ViewStyle;
 }
 
 /**
@@ -526,5 +531,14 @@ const messageScrollerLook: MessageScrollerLook = {
   }),
   get button(): ViewStyle {
     return { borderRadius: CAPSULE_RADIUS };
+  },
+  get buttonFace(): ViewStyle {
+    return {
+      borderRadius: CAPSULE_RADIUS,
+      backgroundColor: colors.popover,
+      borderWidth: stroke.hairline,
+      borderColor: colors.line,
+      boxShadow: surfaceShadow("inverse") ?? "none",
+    };
   },
 };

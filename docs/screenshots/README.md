@@ -53,19 +53,19 @@ The full set, in product-demo order:
 15-search-match         search with matches: the filtered session list
 16-more-sessions        recent sessions expanded with Show more
 17-sort-oldest          recent chats sorted oldest first
-18-row-hover            a session row under the pointer, with its hover wash and preview tooltip
-19-focus-ring           keyboard focus on a session row, with its preview tooltip
-20-message-copy-hover   the message copy control under the pointer
+18-row-hover            a session row under the pointer: lighter hover wash and preview tooltip beside the row
+19-focus-ring           keyboard focus on a session row, with its preview tooltip beside the row
+20-message-copy-hover   the message copy control under the pointer, beside the assistant name
 21-tooltip-status       keyboard focus on the status label: endpoint tooltip
-22-settings-hover       the Change gateway button under the pointer
+22-settings-hover       the Change gateway button under the pointer, with its visible hover face
 23-settings-focus       keyboard focus ring on Close settings
-24-tooltip-info         keyboard focus on the thinking info trigger: its tooltip
+24-tooltip-info         keyboard focus on the thinking info trigger: its tooltip below the trigger, inside the sheet
 25-image                an inline PNG in the transcript with its file actions
-26-image-viewer         the image viewer open at fit-to-window size
+26-image-viewer         the image viewer open, the picture fitted inside its dialog card
 27-image-viewer-hover   the image viewer close control under the pointer
 28-approval             gateway execution approval card and the approval row
 29-setup-hover          the Connect button under the pointer
-30-setup-busy           Connecting…: busy status, disabled fields and disabled Connect
+30-setup-busy           Connecting…: disabled fields and disabled Connect, the button carrying the busy state
 ```
 
 `04-first-run.png` is the card of a window with **no saved profile**, so it needs a
@@ -85,6 +85,15 @@ really painted. `app.setColorScheme` and the environment are not used for this.
 replaces the set with that flow's pictures; run the whole set to restore the rest. If
 a flow fails, the script puts the whole previous set back and prints which flow
 stopped.
+
+The keyboard-focus flows (`focus-ring`, `tooltip-status`, `settings-focus`,
+`tooltip-info`) need the demo window to be the foreground window: Windows delivers
+Tab traversal only to the active window. For each of those flows the script runs
+`scripts/focus-window.ps1`, which brings the demo window titled "OpenClaw Shell" to
+the front and holds it there while the flow runs. The flow waits for that focus and
+asserts its focused state appeared (the preview tooltip, the endpoint tooltip, the
+hint, or Enter closing the sheet from the focused Close control); a failed attempt
+is retried before the whole set would be restored.
 
 The fixture is a scripted operator socket in the test file: no gateway, no real
 shell, no real names or paths, and no network. `test/.visual/` starts with a dot on
@@ -108,13 +117,17 @@ pictures. In the first-run window, the fixture holds the socket handshake open f
 Connecting… state.
 
 The flows run in one window, so `openApp` resets the previous flow's search, draft,
-sidebar, sort order, open viewer and setup fields before it builds the next state.
+sidebar, sort order, open viewer and setup fields before it builds the next state,
+and `openChat` presses a row again if the first press only dismissed a focused
+row's tooltip.
 Without that reset, the search from `07-search-empty` hides every row from the next
-flow, the sort from `17-sort-oldest` reorders later pictures, and the setup error
-from `14-setup-error` leaks into the next setup card.
+flow (the reset presses the search field's Clear search button), the sort from
+`17-sort-oldest` reorders later pictures, and the setup error from `14-setup-error`
+would stay on the next setup card (the card clears it on any field change too).
 
 The pointer-hover tooltip is captured in `18-row-hover` at both widths: the pointer
-rests on Window tour and its preview tooltip opens. The endpoint and settings-info
-tooltips use the keyboard-focus path (`21`, `24`); the status label is focusable so
-its endpoint tooltip is reachable from the keyboard. Every manual cell has a one-line
-reason in `docs/ui-checklist.md` and `docs/ui-review.md`.
+rests on Window tour and its preview tooltip opens beside the row, to the right. The
+endpoint and settings-info tooltips use the keyboard-focus path (`21`, `24`); the
+status label is focusable so its endpoint tooltip is reachable from the keyboard, and
+the settings info tooltip opens below its trigger inside the sheet. Every manual cell
+has a one-line reason in `docs/ui-checklist.md` and `docs/ui-review.md`.

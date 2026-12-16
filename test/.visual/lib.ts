@@ -74,8 +74,13 @@ export async function openApp(): Promise<App> {
     await app.press("label:Sort recent chats, oldest first");
     await settle(app);
   }
-  if (app.value("label:Search sessions")) {
+  if (app.shows("label:Clear search")) {
+    await app.press("label:Clear search");
+    await app.waitFor("label:Open Window tour", { timeout: 10_000 }).catch(() => {});
+    await settle(app);
+  } else if (app.value("label:Search sessions")) {
     await app.clear("label:Search sessions");
+    await app.waitFor("label:Open Window tour", { timeout: 10_000 }).catch(() => {});
     await settle(app);
   }
   if (app.value(EDITOR)) {
@@ -96,11 +101,32 @@ export async function closeSettings(app: App): Promise<void> {
   await clearHover(app);
 }
 
+/**
+ * Waits until the demo window reports keyboard focus. Windows delivers Tab traversal only
+ * to the foreground window; `scripts/focus-window.ps1` puts it there before the flow.
+ */
+export async function waitForWindowFocus(app: App, timeout = 8_000): Promise<void> {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    if (app.window("main").state()?.focused) return;
+    await app.wait(100);
+  }
+  throw new Error("visual: the demo window is not the foreground window; run scripts/focus-window.ps1");
+}
+
 /** Opens one demo session and waits until its transcript is on screen. */
 export async function openChat(app: App, name: string, text: string): Promise<void> {
-  await app.press(`label:Open ${name}`);
-  await app.waitUntil(() => app.texts().some((line) => line.includes(text)), { timeout: 60_000 });
-  await settle(app);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await app.press(`label:Open ${name}`);
+    try {
+      await app.waitUntil(() => app.texts().some((line) => line.includes(text)), { timeout: attempt === 2 ? 60_000 : 3_000 });
+      await settle(app);
+      return;
+    } catch (error) {
+      // A focused row's tooltip can swallow the press that dismisses it; press again.
+      if (attempt === 2) throw error;
+    }
+  }
 }
 
 /** Opens the empty Scratchpad chat, retrying once if a focused tooltip swallowed the press. */

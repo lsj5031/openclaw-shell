@@ -271,12 +271,13 @@ export const winui = defineTheme({
       surface: {
         shadow: null,
         light: {
-          background: "oklch(0.98211 0 0 / 0.502)",
+          // WCAG: the raised hover face steps clearly away from the white rest face (254 -> 238).
+          background: "oklch(0.945 0 0 / 0.95)",
           border: "oklch(0 0 0 / 0.059)",
           borderBottom: "oklch(0 0 0 / 0.161)",
         },
         dark: {
-          background: "oklch(1 0 0 / 0.082)",
+          background: "oklch(1 0 0 / 0.13)",
           border: "oklch(1 0 0 / 0.071)",
           borderTop: "oklch(1 0 0 / 0.094)",
         },

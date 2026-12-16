@@ -9,6 +9,6 @@ test("the setup card while connecting", async () => {
   await app.type("label:Gateway token", "demo-token");
   await app.waitUntil(() => app.enabled("text:Connect"), { timeout: 30_000 });
   await app.press("text:Connect");
-  await app.waitFor("text:Connecting to the gateway…", { timeout: 30_000 });
+  await app.waitFor("text:Connecting…", { timeout: 30_000 });
   await shot(app, "30-setup-busy.png");
 }, 240_000);

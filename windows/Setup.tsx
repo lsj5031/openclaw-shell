@@ -1,7 +1,7 @@
 // First run, or a gateway change: one card that stores this shell's own
 // identity and gateway, then connects. The companion app is not required.
 
-import { Scroll, Text, View, announce, cleanup, effect, signal, type TextStyle, type ViewStyle } from "nsh";
+import { Scroll, Text, View, announce, cleanup, effect, signal, type InputRef, type TextStyle, type ViewStyle } from "nsh";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -41,6 +41,7 @@ export function Setup() {
   const name = signal("");
   const plaintextOverrides = signal(new Map<string, boolean>());
   const error = signal("");
+  let tokenField: InputRef | undefined;
   const rootEnter = enter("fadeIn");
   const cardEnter = enter("fadeInUp", 40);
   const plaintextHost = () => needsPlaintextConsent(url()) ? gatewayHost(url()) : null;
@@ -55,6 +56,7 @@ export function Setup() {
     error.set("");
     if (!token().trim()) {
       error.set("Enter the gateway token.");
+      tokenField?.focus();
       return;
     }
     const current = ++attempt;
@@ -71,9 +73,13 @@ export function Setup() {
     error.set("");
     retryProfile();
   };
-  const status = () => setupBusy() ? setupDetail() || "Connecting to the gateway…" : error() || banner() || "";
+  // The button already says "Connecting…"; the banner only shows a more specific busy detail.
+  const status = () =>
+    setupBusy()
+      ? setupDetail() && setupDetail() !== "Connecting to the gateway…" ? setupDetail() : ""
+      : error() || banner() || "";
   effect(() => {
-    const message = status();
+    const message = setupBusy() ? setupDetail() || "Connecting to the gateway…" : status();
     if (message) announce(message);
   });
   return (
@@ -115,7 +121,7 @@ export function Setup() {
             <Text style={labelStyle()}>Gateway address</Text>
             <Input
               value={url()}
-              onChange={(event) => url.set(event.value)}
+              onChange={(event) => { url.set(event.value); if (error()) error.set(""); }}
               onSubmit={() => void connect()}
               placeholder="wss://gateway.example.com:18789"
               accessibilityLabel="Gateway address"
@@ -127,10 +133,12 @@ export function Setup() {
           <View style={field}>
             <Text style={labelStyle()}>Gateway token</Text>
             <Input
+              ref={(ref) => { tokenField = ref; }}
               value={token()}
-              onChange={(event) => token.set(event.value)}
+              onChange={(event) => { token.set(event.value); if (error()) error.set(""); }}
               onSubmit={() => void connect()}
               accessibilityLabel="Gateway token"
+              invalid={error() === "Enter the gateway token." && !token().trim()}
               masked
               autoComplete="off"
               disabled={setupBusy()}
@@ -145,7 +153,7 @@ export function Setup() {
             <Text style={labelStyle()}>Name (optional)</Text>
             <Input
               value={name()}
-              onChange={(event) => name.set(event.value)}
+              onChange={(event) => { name.set(event.value); if (error()) error.set(""); }}
               onSubmit={() => void connect()}
               placeholder="Home gateway"
               accessibilityLabel="Gateway name"
@@ -172,7 +180,7 @@ export function Setup() {
           </If>
 
           <If when={!!status()}>
-            <View style={{ padding: 8, ...rounded(shape.control), backgroundColor: setupBusy() ? tints.warning : tints.destructive }}>
+            <View style={{ padding: 8, ...rounded(shape.control), backgroundColor: setupBusy() ? tints.info : tints.destructive }}>
               <Text style={{ fontSize: 12, color: setupBusy() ? colors.foreground : colors.destructive }}>
                 {status()}
               </Text>
