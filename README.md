@@ -19,7 +19,9 @@ program that you install and run yourself.
 
 This app is built for Windows only. No other system has a package.
 
-This repository has no tags and no release workflow. Build the zip yourself:
+Download `OpenClaw Shell.zip` from the
+[Releases page](https://github.com/lsj5031/openclaw-shell/releases/latest), or build the
+zip yourself:
 
 1. Install Node.js 24 or later.
 2. Install the Rust toolchain. The build needs `cargo`.
