@@ -215,9 +215,33 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
   // The packager also writes an Inno Setup script: this app ships a portable zip only, no installer.
   removeInstallerScripts(buildRoot);
 
+  // `nsh package` embeds one resample of the icon. Replace the exe's icon group with the
+  // full size set, put the same multi-size .ico in nsh\, then rebuild the zip from the
+  // patched folder so the portable archive carries the same icon as the installed app.
+  const buildDir = path.join(buildRoot, name);
+  const buildExe = path.join(buildDir, `${name}.exe`);
+  const python = process.env.PYTHON ?? "python";
+  for (const [script, args] of [
+    ["embed-icon.py", [buildExe]],
+    ["zip-dist.py", [buildDir, path.join(buildRoot, `${name}.zip`)]],
+  ] as [string, string[]][]) {
+    if (script === "zip-dist.py") {
+      fs.copyFileSync(path.join(appRoot, "assets", "icon.ico"), path.join(buildDir, "nsh", "icon.ico"));
+    }
+    const step = spawnSync(python, [path.join(appRoot, "tools", script), ...args], { stdio: "inherit" });
+    if (step.error) {
+      console.error(`package: ${script} could not start: ${step.error.message}`);
+      process.exit(2);
+    }
+    if (step.status !== 0) {
+      console.error(`package: ${script} exited with code ${step.status}; nothing was installed`);
+      process.exit(2);
+    }
+  }
+
   try {
     const result = installBuild({
-      buildDir: path.join(buildRoot, name),
+      buildDir,
       installDir,
       entries: [`${name}.exe`, "nsh"],
     });

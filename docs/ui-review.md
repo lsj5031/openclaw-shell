@@ -339,8 +339,8 @@ The scrim is `oklch(0 0 0 / 0.45)` in both schemes; primary hover uses the 84% f
 | destructive / accent | 4.71 | 6.32 | 4.5 | pass |
 | destructive / tint.destructive (setup error) | 4.79 | 6.61 | 4.5 | pass |
 | primaryForeground / primary (Send) | 6.31 | 11.67 | 4.5 | pass |
-| unread badge: LOGO_INK / LOGO_CLAW | 6.45 | 6.45 | 4.5 | pass |
-| avatar initial: LOGO_CLAW / LOGO_INK | 6.45 | 6.45 | 4.5 | pass |
+| unread badge: BRAND_TILE_DEEP / BRAND_CLAW | 6.78 | 6.78 | 4.5 | pass |
+| avatar initial: BRAND_CLAW / BRAND_TILE_DEEP | 6.78 | 6.78 | 4.5 | pass |
 | disabled label / disabled face | 4.75 | 4.98 | 4.5 | pass |
 | focus ring: brand / background | 8.99 | 12.17 | 3.0 | pass |
 | focus ring: brand / card | 9.64 | 10.57 | 3.0 | pass |

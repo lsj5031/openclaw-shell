@@ -5,8 +5,7 @@ import { Scroll, Text, View } from "nsh";
 import { Application, Window, currentWindow } from "nsh/desktop";
 
 import { Status } from "../components/ui/status";
-import { Logo } from "../lib/ui/logo-mark";
-import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
+import { BrandLockup } from "../lib/ui/brand";
 import type { ViewStyle } from "nsh";
 
 import { Button } from "../components/ui/button";
@@ -75,12 +74,7 @@ export function TrayPanel() {
       ]}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: 24, height: 24, ...rounded(shape.control), backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
-          <Logo size={18} tint={LOGO_CLAW} />
-        </View>
-        <Text style={{ fontSize: 13, fontWeight: font.weight("label"), color: colors.foreground, flexShrink: 1 }}>
-          OpenClaw Shell
-        </Text>
+        <BrandLockup height={22} />
       </View>
       <Scroll style={{ flex: 1, minHeight: 0 }}>
         <View style={{ gap: 8 }}>

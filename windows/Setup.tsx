@@ -8,8 +8,7 @@ import { Input } from "../components/ui/input";
 import { Switch } from "../components/ui/switch";
 import { TitleBar, WindowControls, WindowResizeEdges } from "../components/ui/title-bar";
 import { gatewayHost, needsPlaintextConsent } from "../lib/gateway/setup";
-import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
-import { Logo } from "../lib/ui/logo-mark";
+import { BrandLockup, BrandMark } from "../lib/ui/brand";
 import { enter } from "../lib/ui/enter";
 import { banner, cancelConnect, connectGateway, profile, retryProfile, setupBusy, setupDetail } from "../lib/state";
 import { colors, control, feedback, font, rounded, shape, stroke, tints } from "../lib/ui/theme";
@@ -102,12 +101,7 @@ export function Setup() {
     <View testID="app-root" style={[rootEnter, { flex: 1, backgroundColor: colors.background, ...rootFont() }]}>
       <TitleBar style={{ height: 48 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ width: 24, height: 24, ...rounded(shape.control), backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
-            <Logo size={18} tint={LOGO_CLAW} />
-          </View>
-          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("title"), color: colors.foreground }}>
-            OpenClaw Shell
-          </Text>
+          <BrandLockup height={24} />
         </View>
         {/* The window buttons sit where Windows puts them, as in the chat header: at the bar's end. */}
         <View style={{ flex: 1, minWidth: 8 }} />
@@ -120,9 +114,7 @@ export function Setup() {
       <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
         <View style={[cardStyle(), cardEnter]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <View style={{ width: 38, height: 38, ...rounded(shape.container), backgroundColor: LOGO_INK, alignItems: "center", justifyContent: "center" }}>
-              <Logo size={29} tint={LOGO_CLAW} />
-            </View>
+            <BrandMark size={40} />
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               <Text style={{ fontSize: 20, fontWeight: font.weight("title"), color: colors.foreground }}>
                 Connect to your gateway

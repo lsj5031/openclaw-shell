@@ -44,8 +44,7 @@ import { Message, MessageAvatar, MessageContent } from "../components/ui/message
 import { Bubble, BubbleContent } from "../components/ui/bubble";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
 import { Status } from "../components/ui/status";
-import { Logo } from "../lib/ui/logo-mark";
-import { LOGO_CLAW, LOGO_INK } from "../lib/ui/logo";
+import { BRAND_CLAW, BRAND_TILE_DEEP, BrandLockup, BrandMark } from "../lib/ui/brand";
 import { Icon } from "../lib/ui/icons";
 import { useCopied } from "../lib/ui/copied";
 import { backdrop } from "../lib/ui/popup";
@@ -787,9 +786,9 @@ function Turn(props: { message: ChatMessage; day?: string }) {
         <If when={!mine()}>
           <MessageAvatar
             accessibilityLabel="OpenClaw"
-            style={{ width: 28, height: 28, ...rounded(shape.container), backgroundColor: LOGO_INK, alignSelf: "flex-start", marginTop: 1 }}
+            style={{ width: 28, height: 28, ...rounded(shape.container), alignSelf: "flex-start", marginTop: 1 }}
           >
-            <Logo size={28} tint={LOGO_CLAW} />
+            <BrandMark size={28} />
           </MessageAvatar>
         </If>
         <MessageContent style={{ gap: 6 }}>
@@ -968,12 +967,12 @@ function SessionButton(props: { session: SessionSummary }) {
           flexShrink: 0,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: selected() ? LOGO_INK : colors.card,
+          backgroundColor: selected() ? BRAND_TILE_DEEP : colors.card,
           borderWidth: stroke.hairline,
-          borderColor: selected() ? LOGO_INK : colors.line,
+          borderColor: selected() ? BRAND_TILE_DEEP : colors.line,
         }}
       >
-        <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: selected() ? LOGO_CLAW : colors.mutedForeground }}>
+        <Text style={{ fontSize: 12, fontWeight: font.weight("label"), color: selected() ? BRAND_CLAW : colors.mutedForeground }}>
           {initial()}
         </Text>
       </View>
@@ -1019,10 +1018,10 @@ function SessionButton(props: { session: SessionSummary }) {
             borderRadius: 9,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: LOGO_CLAW,
+            backgroundColor: BRAND_CLAW,
           }}
         >
-          <Text style={{ fontSize: 11, fontWeight: font.weight("label"), color: LOGO_INK, fontVariant: ["tabular-nums"] }}>
+          <Text style={{ fontSize: 11, fontWeight: font.weight("label"), color: BRAND_TILE_DEEP, fontVariant: ["tabular-nums"] }}>
             {props.session.unread > 99 ? "99+" : props.session.unread}
           </Text>
         </View>
@@ -1481,12 +1480,7 @@ function ChatContent(props: ChatWindowProps) {
     <View testID="app-root" style={[rootEnter, { flex: 1, flexDirection: "column", alignItems: "stretch", backgroundColor: colors.background, ...rootFont() }]}>
       <TitleBar style={{ height: 48, gap: 10, paddingEnd: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
-          <View style={{ width: 24, height: 24, ...rounded(shape.control), backgroundColor: LOGO_INK, borderWidth: stroke.hairline, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
-            <Logo size={18} tint={LOGO_CLAW} />
-          </View>
-          <Text style={{ fontSize: font.size("body"), fontWeight: font.weight("title"), color: colors.foreground, flexShrink: 0 }}>
-            OpenClaw Shell
-          </Text>
+          <BrandLockup height={24} />
           <IconButton
             size="lg"
             icon={sidebarOpen() ? PanelLeftClose : PanelLeftOpen}
@@ -1678,9 +1672,7 @@ function ChatContent(props: ChatWindowProps) {
             <Empty style={{ flex: 1, justifyContent: "center", padding: 24 }}>
               <If when={!draft().trim() && pendingImages().length === 0}>
                 <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <Logo size={29} tint={LOGO_CLAW} />
-                  </EmptyMedia>
+                  <BrandLockup variant="stacked" height={120} />
                   <EmptyTitle>{emptyTitle()}</EmptyTitle>
                 </EmptyHeader>
               </If>
