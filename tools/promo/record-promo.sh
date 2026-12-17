@@ -11,7 +11,7 @@
 # topmost and fills the screen; the window is surrounded by captions, a title card
 # and an end card only in the compose step.
 #
-# Needs: nsh 0.9.0, ffmpeg/ffprobe with libx264 and (for the WebM) libvpx-vp9,
+# Needs: nsh 0.10.0, ffmpeg/ffprobe with libx264 and (for the WebM) libvpx-vp9,
 # Python with Pillow and numpy, and the Windows desktop this repo's visual
 # screenshots are taken on. Close any other OpenClaw Shell window first.
 set -euo pipefail

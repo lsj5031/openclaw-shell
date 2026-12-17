@@ -43,11 +43,11 @@ jobs:
         run: python -m pip install --disable-pip-version-check --quiet pillow
 
       # The install script puts `nsh` in %LOCALAPPDATA%\nsh\bin; the next steps need it on PATH.
-      # This app is built for nsh 0.9.0, so install that release, not the latest.
+      # This app is built for nsh 0.10.0, so install that release, not the latest.
       - name: Install nsh (Windows)
         shell: pwsh
         run: |
-          $env:NSH_VERSION = 'v0.9.0'
+          $env:NSH_VERSION = 'v0.10.0'
           irm https://nsh.dev/install.ps1 | iex
           "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
