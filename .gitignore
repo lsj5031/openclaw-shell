@@ -6,3 +6,9 @@ target/
 /dist/
 /hwnd.png
 /hwnd-live.png
+
+# Local env and machine-specific overrides
+.env
+.env.*
+!.env.example
+*.local

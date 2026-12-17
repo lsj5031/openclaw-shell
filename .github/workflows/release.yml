@@ -1,0 +1,177 @@
+name: Release
+
+# Pushing a tag `v*` builds the Windows portable zip from that tag and publishes it
+# as a GitHub release named after the tag. A manual run (workflow_dispatch) builds
+# the same zip and keeps it as a workflow artifact. A manual run never publishes:
+# if it runs on a ref that carries a `v*` tag it stops with a message, because a
+# release comes from a new tag.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Read-only for the whole workflow; the publish job asks for the one write scope it needs.
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # `tools/package.ts` runs directly under Node 24, which strips the type annotations.
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # `nsh package` builds the Rust crate, so make stable the default toolchain.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # `embed-icon.py` writes the exe's icon group from the brand icon set with Pillow.
+      - name: Python dependencies
+        shell: bash
+        run: python -m pip install --disable-pip-version-check --quiet pillow
+
+      # The install script puts `nsh` in %LOCALAPPDATA%\nsh\bin; the next steps need it on PATH.
+      - name: Install nsh (Windows)
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install nsh (check)
+        shell: bash
+        run: nsh --version
+
+      # The same command a person runs locally. It packages the portable folder and
+      # writes `.nsh/build/OpenClaw Shell.zip`, with no installer.
+      - name: Package
+        shell: bash
+        run: node tools/package.ts
+
+      - name: Verify the portable archive
+        shell: bash
+        run: |
+          python - <<'PY'
+          import zipfile
+
+          path = ".nsh/build/OpenClaw Shell.zip"
+          with zipfile.ZipFile(path) as archive:
+              names = archive.namelist()
+          exe = "OpenClaw Shell/OpenClaw Shell.exe"
+          icon = "OpenClaw Shell/nsh/icon.ico"
+          if exe not in names:
+              raise SystemExit(f"missing {exe} in {path}")
+          if icon not in names:
+              raise SystemExit(f"missing {icon} in {path}")
+          if any(name.lower().endswith((".iss", ".msi")) for name in names):
+              raise SystemExit(f"installer entry found in {path}")
+          print(f"{len(names)} entries; {exe} and {icon} present; no installer entry")
+          PY
+          ls -l ".nsh/build/OpenClaw Shell.zip"
+          sha256sum ".nsh/build/OpenClaw Shell.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenClaw-Shell-windows
+          path: .nsh/build/OpenClaw Shell.zip
+          if-no-files-found: error
+
+  # A manual run on a `v*` tag must not touch the release that tag already published.
+  # Nothing else in this workflow publishes on `workflow_dispatch`, so this job is the
+  # one place that has to say so out loud.
+  refuse-manual-publish:
+    name: Refuse to publish from a manual run
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Say why
+        shell: bash
+        run: |
+          echo "::error::A manual run cannot publish a release for $GITHUB_REF_NAME. Push a new tag to publish, or run on a branch to build the zip as an artifact only."
+          exit 1
+
+  release:
+    name: Publish the release
+    needs: package
+    # A tag push, and nothing else. `workflow_dispatch` is absent from this condition, so a
+    # manual run cannot reach any step below that writes the release or its asset.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its asset
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenClaw-Shell-windows
+          path: assets
+
+      # A published release is not a scratch space. If it already holds assets, stop and
+      # name them instead of replacing them with whatever this run built.
+      - name: Check the release for existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "No release for $tag yet; this run creates it."
+            exit 0
+          fi
+          existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          if [ -z "$existing" ]; then
+            echo "Release $tag has no assets yet; this run adds the asset."
+            exit 0
+          fi
+          echo "Release $tag already holds:"
+          printf '%s\n' "$existing"
+          echo "::error::Release $tag already holds assets. This run will not replace them. Push a new tag for a new release."
+          exit 1
+
+      - name: Write the notes
+        shell: bash
+        run: |
+          cat > notes.md <<'EOF'
+          OpenClaw Shell — a native chat window for an OpenClaw gateway on Windows.
+
+          **Download:** `OpenClaw Shell.zip` — Windows 10 or 11, 64-bit. Unzip the whole archive and keep the `nsh` folder next to `OpenClaw Shell.exe`. Start the exe. There is no installer and no setup wizard.
+
+          **What it does:** one window connects to your OpenClaw gateway, with a session list, native chat view, inline images and file cards, approvals and a tray icon. The gateway is a separate program that you install and run yourself.
+
+          **What is new:** the K. Lobster Glee logo and app icon across the window, setup card, tray panel and avatars, with light and dark logo lockups.
+
+          **Needs:** Windows 10 or 11, and a gateway address and token. On first run, enter the address and token, press **Connect**, and approve **OpenClaw Shell** in the gateway's device pairing view.
+
+          **Good to know:** the exe is not code-signed, so Windows may warn on first start. Choose **More info**, then **Run anyway**, if you trust where the zip came from. Remote commands are off by default. Keep the `state` folder when you update the app: it holds the device key and saved token. This release is for Windows only.
+
+          The full guide and troubleshooting are in the repository's README.
+          EOF
+          cat notes.md
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # No checkout in this job, so name the repository explicitly.
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # The asset check above stopped unless the release has no assets.
+            gh release upload "$tag" "assets/OpenClaw Shell.zip"
+          else
+            gh release create "$tag" "assets/OpenClaw Shell.zip" --title "OpenClaw Shell $tag" --notes-file notes.md
+          fi
+          gh release view "$tag" --json tagName,isDraft,isPrerelease,assets --jq '{tag: .tagName, draft: .isDraft, prerelease: .isPrerelease, assets: [.assets[] | {name, size}]}'
