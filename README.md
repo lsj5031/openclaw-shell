@@ -10,6 +10,16 @@ program that you install and run yourself.
 
 ![The console: sessions on the left, the chat pane at rest](docs/screenshots/01-console.png)
 
+## Promo video
+
+[![OpenClaw Shell promo video: a live chat run with Stop beside the composer](docs/media/openclaw-shell-promo-poster.png)](docs/media/openclaw-shell-promo.mp4)
+
+A 33-second silent tour of the app, recorded from the real chat window: the chat,
+code blocks and file cards, inline images, a streaming reply, the approval card,
+Settings and session search. [MP4](docs/media/openclaw-shell-promo.mp4) ·
+[WebM](docs/media/openclaw-shell-promo.webm). Record and compose it again with
+`bash tools/promo/record-promo.sh`.
+
 ## What you need
 
 - Windows 10 or 11.
