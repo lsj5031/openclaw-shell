@@ -53,6 +53,14 @@ fix it inside an unrelated change.
 The counts above are from 2026-12-13. If you add a test, the count moves; say so
 in the commit body.
 
+For UI changes, run
+`node D:/Code/nsh-devtools/bin/nsh-devtools.mjs lint . --entry App.tsx --size
+1040x720` first, then follow `D:/Code/nsh-devtools/docs/ui-self-review.md`: look at the real window at
+wide and narrow sizes, check first load, dialogs, empty/error/pending/retry
+states and every reachable control. The report names the screens and states you
+looked at; tests and lint alone, or your own "looks fine", are not a finished
+review.
+
 ## Gateway rule
 
 Qualify a Gateway by its handshake, never by a version allowlist.
